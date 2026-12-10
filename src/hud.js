@@ -1,0 +1,94 @@
+// DOM overlay HUD.
+import * as THREE from 'three';
+import { PRIMARIES, SECONDARIES } from './weapons.js';
+
+const _p = new THREE.Vector3();
+
+// Pickup flashes (see Hud.flash): colour, and how long it takes to fade.
+const PICKUP_FLASH = { shield: 'rgba(60,130,255,.75)', energy: 'rgba(255,215,50,.75)', weapon: 'rgba(60,240,90,.75)' };
+const PICKUP_FLASH_TIME = 0.5;
+
+// The fusion charge's screen tint: its strength at FUSION_TINT_SAFE seconds
+// (the end of the safe charge), growing to FUSION_TINT_MAX after.
+const FUSION_TINT = 0.3, FUSION_TINT_MAX = 0.45, FUSION_TINT_SAFE = 2;
+
+export class Hud {
+	constructor() {
+		const $ = id => document.getElementById(id);
+		this.el = {
+			shield: $('shield'), shieldBar: $('shieldBar'),
+			energy: $('energy'), energyBar: $('energyBar'),
+			weapon: $('weapon'), missiles: $('missiles'), secondaryName: $('secondaryName'),
+			score: $('score'), sector: $('sector'),
+			message: $('message'), hurt: $('hurt'), pickup: $('pickupFlash'), fusion: $('fusionTint'), lock: $('lock'),
+			fps: $('fps'), countdown: $('countdown'), powers: $('powers'),
+		};
+		this.msgTimer = 0;
+		this.frames = 0; this.fpsTime = 0;
+	}
+
+	message(html, seconds = 0) {
+		this.el.message.innerHTML = html;
+		this.el.message.style.opacity = html ? 1 : 0;
+		this.msgTimer = seconds;
+	}
+
+	// A brief coloured flash at the screen's edges for a pickup: 'shield'
+	// (blue), 'energy' (yellow) or 'weapon' (green).
+	flash(kind) {
+		const color = PICKUP_FLASH[kind];
+		if (!color) return;
+		// A deep glow from the edges, over a faint tint of the whole screen.
+		this.el.pickup.style.boxShadow = `inset 0 0 35vmin 12vmin ${color}`;
+		this.el.pickup.style.background = color.replace(/[\d.]+\)$/, '.22)');
+		this.pickupTimer = PICKUP_FLASH_TIME;
+	}
+
+	update(dt, g) {
+		const p = g.player, e = this.el;
+		this.pickupTimer = Math.max(0, (this.pickupTimer || 0) - dt);
+		e.pickup.style.opacity = this.pickupTimer / PICKUP_FLASH_TIME;
+		e.shield.textContent = Math.ceil(p.shields);
+		e.shieldBar.style.width = Math.min(100, p.shields / 2) + '%';
+		e.energy.textContent = Math.floor(p.energy);
+		e.energyBar.style.width = Math.min(100, p.energy / 2) + '%';
+		const a = g.arsenal, pi = a.primary;
+		e.weapon.textContent = pi === 0 ? `${p.quad ? 'QUAD ' : ''}LASER ${p.laserLevel}`
+			: PRIMARIES[pi].ammo ? `${PRIMARIES[pi].name} ${p.vulcanAmmo}`
+			: PRIMARIES[pi].name;
+		// Charging the fusion cannon tints the screen purple (FUSION_TINT).
+		const c = a.charge;
+		e.fusion.style.background = c < 0 ? 'none' : `rgba(170,40,255,${(c < FUSION_TINT_SAFE ? FUSION_TINT * c / FUSION_TINT_SAFE
+			: Math.min(FUSION_TINT_MAX, FUSION_TINT + 0.05 * (c - FUSION_TINT_SAFE))).toFixed(3)})`;
+		e.secondaryName.textContent = SECONDARIES[a.secondary].name;
+		e.missiles.textContent = p.secondary[a.secondary];
+		e.score.textContent = g.enemies.score;
+		e.sector.textContent = g.depth;
+		e.hurt.style.opacity = Math.min(1, p.hurtTimer * 2.5);
+		// Cloak and invulnerability: seconds left.
+		e.powers.textContent = [p.invulnerable > 0 && `INVULNERABLE ${Math.ceil(p.invulnerable)}`, p.cloak > 0 && `CLOAKED ${Math.ceil(p.cloak)}`].filter(Boolean).join('   ');
+		// Self-destruct countdown, once the reactor is destroyed.
+		const live = g.counting && g.state === 'playing';
+		e.countdown.style.display = live ? 'block' : 'none';
+		if (live) e.countdown.textContent = `SELF-DESTRUCT ${Math.max(0, Math.ceil(g.countdown))}`; // (0 through the grace second)
+
+		const t = g.arsenal.lockTarget;
+		if (t && p.alive) {
+			_p.copy(t.position).project(g.camera);
+			e.lock.style.display = 'block';
+			e.lock.style.left = ((_p.x + 1) / 2 * innerWidth) + 'px';
+			e.lock.style.top = ((1 - _p.y) / 2 * innerHeight) + 'px';
+		} else e.lock.style.display = 'none';
+
+		if (this.msgTimer > 0) {
+			this.msgTimer -= dt;
+			if (this.msgTimer <= 0) this.message('');
+		}
+
+		this.frames++; this.fpsTime += dt;
+		if (this.fpsTime >= 0.5) {
+			e.fps.textContent = Math.round(this.frames / this.fpsTime) + ' fps';
+			this.frames = 0; this.fpsTime = 0;
+		}
+	}
+}

@@ -1,0 +1,169 @@
+# Undermine
+
+A six-degrees-of-freedom tunnel shooter that runs in the browser. It uses
+Three.js r187, which is vendored in `lib/`, so there's no build step and no
+install.
+
+## Run it
+
+ES modules don't load from `file://`, so serve this folder over HTTP:
+
+```
+python -m http.server 8000
+```
+
+Then open <http://localhost:8000>. Any static server works, including the IIS
+setup in the parent folder.
+
+URL options:
+- `?sector=3` starts at `assets/levels/level03.rdl`, the third level.
+- `?level=name` plays only `assets/levels/name.rdl`.
+- `?seed=123` fixes the game's random numbers (robot aim, drops, timing).
+- `?px=1` sets the pixel ratio (default: the screen's, at most 1.5).
+
+## Assets
+
+`assets/` holds everything extracted from the PIG, plus the levels:
+
+| Path | Contents |
+|---|---|
+| `assets/levels/` | Levels (`.rdl`) |
+| `assets/textures/` | Every PIG image as PNG (walls, sprites, HUD, cockpits) |
+| `assets/sounds/` | Sounds as WAV |
+| `assets/models/` | Models as glTF (`model_NN.gltf`); they load images from `../textures/`, so keep the folders side by side |
+| `assets/gamedata.json` | The PIG's game-data tables (`textures`, `wall_anims`, `robots`, `powerups`, `vclips`, `models`, `effects`, `weapons`, ...), keyed by the ids RDL files use. File paths in it are relative to `assets/`. |
+
+Positions in `gamedata.json` and the RDL files use the original left-handed
+coordinates. The glTF models have Z flipped to make them right-handed, while
+`src/rdl.js` mirrors X instead, so models need a 180° turn about Y (or the
+level a Z flip) to line up.
+
+## Levels
+
+Levels are `.rdl` files built in DEVIL, played in order: sector 1 is
+`assets/levels/level01.rdl`, sector 2 is `assets/levels/level02.rdl`, and so on. The run
+ends at the first number with no file. To add a level, save it as the next
+number and run the tests (below), which check every `.rdl` in `assets/levels/`.
+
+`src/rdl.js` reads the file: segments, corners, texture ids, overlay textures
+and their rotation, UVs, per-vertex light, the objects table (player start,
+robots, reactor and hostages), the walls table (doors and similar), triggers
+and matcens. Coordinates are mirrored on X to make them right-handed.
+
+Robots spawn where the level places them, as the robot in `gamedata.json`'s
+`robots` table with that id: its model, strength, speed, guns and so on (see
+`src/robots.js`). Each acts on its behaviour from the level: still, normal,
+run or station (hide and path robots act as normal). Matcens make more once a
+trigger switches them on (`src/matcens.js`). Destroying the reactor starts the
+self-destruct countdown: reach the exit before it ends.
+
+Powerups also appear where the level places them, drawn as camera-facing
+sprites that play their animation from `gamedata.json` (`powerups[id].vclip`
+-> `vclips[n].frames`, sized by `powerups[id].size`). Robot drops use the
+same sprites. `powerupKind()` in `src/levelutil.js` maps each powerup id to
+what it does here: shield, energy or missiles (weapon pickups give energy,
+4-packs count double). Keys open the matching key doors for the rest of the
+sector.
+
+Doors and other special walls come from the level's walls table and are run
+by `src/doors.js`. Each is a quad on each side of an opening, plus two
+collision triangles it switches off while open. Their animations come from
+`gamedata.json`'s `wall_anims`.
+
+| Wall | Behaviour |
+|---|---|
+| Door | Opens when you bump or shoot it. Ships and robots can pass once it's over half open; shots only through its open pixels until it's fully open. Auto doors close 5 s after the doorway is clear. Key doors need the key; locked doors open only from a trigger, or (reactor doors) once the reactor is destroyed. |
+| Blastable | Shows damage as you shoot it, then explodes and stays open. |
+| Illusion | Drawn but never solid; triggers can hide or show it. |
+| Closed | Drawn and always solid. |
+
+Triggers fire when you fly through the side they're on, or shoot it
+(switches): they open doors, toggle illusions, switch on matcens, or drain
+shields or energy.
+
+Images flagged `"supertransparent"` in `gamedata.json` (some door frames,
+fans and grates) use three alpha values: 255 opaque, 0 transparent (shows
+the texture underneath) and 1, a hole through the texture underneath too.
+Doors, illusions and closed walls draw these holes; overlays on ordinary
+walls don't, as there is nothing behind them.
+
+The importer (`src/levelimport.js`) handles the rest:
+- **Neighbors:** it links segments by matching the corners of shared sides.
+- **Point lookup:** it finds which segment a point is in using the segments'
+  side planes, so segments can be any six-sided shape.
+- **Lighting and texture coordinates:** it keeps your per-vertex light and
+  UVs from the editor.
+- **Materials:** `brig*` textures are light panels, drawn at their own
+  light rather than lit by explosions and shots; the rest are walls.
+- **The start:** if your start position is within 3 units of a segment
+  boundary, it moves to that segment's center.
+
+## Controls
+
+| Input | Action |
+|---|---|
+| Mouse | Pitch / yaw |
+| W A S D | Thrust / strafe |
+| Space / C | Slide up / down |
+| Q / E | Roll |
+| Numpad 8 / 2, 4 / 6 | Pitch down / up, yaw left / right |
+| Numpad 7 / 9 | Roll left / right |
+| Numpad 0 / . | Thrust forward / back |
+| Numpad 1 / 3, + / Enter | Slide left / right, up / down |
+| Shift | Afterburner |
+| Left click (or J, Left Ctrl) | Primary weapon |
+| Right click (or K) | Secondary weapon |
+| Middle click (or G, numpad 5) | Flare |
+| Num Lock | Drop a proximity bomb |
+| 1 – 5 | Laser, Vulcan, Spreadfire, Plasma, Fusion (hold to charge) |
+| 6 – 0 | Concussion, Homing, Proximity, Smart, Mega |
+| Tab | Automap (fly it with the same controls) |
+| Enter | Restart after death or the last sector |
+| Y | Invert mouse Y |
+| H / N / L | Debug, with `?debug` in the URL: hitboxes / no-clip / full loadout |
+
+The exit autopilot rolls the ship level with the floor as it flies out.
+Each hostage on board when the ship exits the mine scores 20,000 points;
+hostages are lost with the ship.
+
+## Code map
+
+| File | What it does |
+|---|---|
+| `src/rdl.js` | Reads `.rdl` level files into level data. Pure JS. |
+| `src/levelimport.js` | Turns level data into a playable level: neighbour links, point-in-segment lookup, start, spawns. Pure JS. |
+| `src/levelutil.js` | Seeded random numbers, segment path distances (BFS) and the step down them, powerup kinds, face geometry. Pure JS. |
+| `src/collision.js` | Static-world collision. A spatial hash of triangles, sphere sliding (`moveSphere`), and raycasts (`raycast`, `lineClear`). Pure JS. |
+| `src/world.js` | Builds the render meshes and collision from a level, with the one material walls and doors share (`levelMaterial`): editor light per vertex, overlays in the same pass. |
+| `src/player.js` | Ship flight: quaternion rotation, inertia, and wall slide/bounce. |
+| `src/weapons.js` | Projectiles for both sides. Each frame tests the swept path against walls and target spheres. Also the player's arsenal. |
+| `src/enemies.js` | Robot models, AI, and pickups. Robots fight when they can see you. Otherwise each acts on its behaviour from the level (still, normal, run or station), finding its way along the segment graph. |
+| `src/robots.js`, `src/matcens.js` | What the robot data doesn't say (model scale, glow), and matcens. |
+| `src/effects.js` | Pooled sprites for sparks and explosions, and the lights of explosions, shots and flares. |
+| `src/dynlight.js` | Dynamic lighting: those lights and glowing robots and powerups, added per pixel in the walls' and doors' shaders (no three.js lights). |
+| `src/doors.js` | Doors, blastable, illusion and closed walls, and triggers (see Levels). |
+| `src/walleffects.js` | Monitors that can be shot out, and effect sounds (fans). |
+| `src/automap.js` | The automap. |
+| `src/gltf.js`, `src/hitboxes.js` | The glTF model reader, and the debug hitbox overlay. |
+| `src/textures.js` | Loads `assets/gamedata.json` and the level textures from `assets/textures/`: the `textures` table maps the levels' texture ids to image files, with `frame_time` and `frames` for animations. Also draws the glow sprite. |
+| `src/audio.js` | Sound effects, from the sound files `gamedata.json` lists. |
+| `src/hud.js`, `src/input.js`, `src/main.js` | HUD, input, and the game loop and state. |
+
+## Tests
+
+```
+node test/level.test.mjs
+```
+
+For every `assets/levels/*.rdl`, the tests check that it imports cleanly, every
+texture id is in `gamedata.json`, every segment is reachable, the start is
+clear, walls face inward, and that 1,000 high-speed collisions never let a
+ship escape the level.
+
+## Adding things
+
+- **A new robot.** Add it to `gamedata.json`'s `robots` table (and its model
+  to `models`) and place it in a level. How it's drawn (scale, glow) goes in
+  `MODEL_DEFAULTS` in `src/robots.js` if the default doesn't suit.
+- **A new weapon.** Add an entry to `PRIMARIES` in `weapons.js`, with a `key`
+  to select it.

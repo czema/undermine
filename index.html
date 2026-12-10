@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Undermine</title>
+	<link rel="icon" href="data:,">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<style>
+		html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+		body { font: 600 14px/1.2 ui-monospace, Consolas, monospace; color: #9fe8ff; user-select: none; }
+		#container canvas { display: block; }
+
+		#crosshair { position: fixed; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; pointer-events: none; transform: scale(1.25); }
+		#crosshair::before, #crosshair::after { content: ''; position: absolute; background: rgba(160,240,255,.75); }
+		#crosshair::before { left: 12px; top: 0; width: 2px; height: 8px; box-shadow: 0 18px 0 rgba(160,240,255,.75); }
+		#crosshair::after { top: 12px; left: 0; height: 2px; width: 8px; box-shadow: 18px 0 0 rgba(160,240,255,.75); }
+		#lock { position: fixed; width: 34px; height: 34px; margin: -17px 0 0 -17px; border: 2px solid #ff5a3c; transform: rotate(45deg); display: none; pointer-events: none; }
+
+		.panel { position: fixed; bottom: 18px; padding: 10px 14px; background: rgba(4,14,22,.55); border: 1px solid rgba(120,220,255,.25); min-width: 190px; }
+		#left-panel { left: 18px; }
+		#right-panel { right: 18px; text-align: right; }
+		.label { font-size: 11px; letter-spacing: .15em; opacity: .7; }
+		.value { font-size: 22px; }
+		.bar { height: 5px; background: rgba(255,255,255,.08); margin: 4px 0 8px; }
+		.bar > div { height: 100%; width: 50%; }
+		#shieldBar { background: #4aa3ff; }
+		#energyBar { background: #ffd23a; margin-left: auto; }
+		#top { position: fixed; top: 12px; left: 0; right: 0; display: flex; justify-content: center; gap: 28px; font-size: 13px; letter-spacing: .1em; text-shadow: 0 0 6px #000; }
+		#powers { position: fixed; top: 76px; left: 0; right: 0; text-align: center; font-size: 13px; letter-spacing: .2em; color: #cfe6ff; text-shadow: 0 0 8px #18f; pointer-events: none; }
+		#countdown { position: fixed; top: 40px; left: 0; right: 0; text-align: center; font-size: 26px; letter-spacing: .2em; color: #ff6a4a; text-shadow: 0 0 10px #f30; display: none; pointer-events: none; }
+		#fps { position: fixed; top: 12px; right: 14px; font-size: 11px; opacity: .5; }
+
+		#message { position: fixed; top: 30%; left: 0; right: 0; text-align: center; font-size: 30px; letter-spacing: .2em; color: #e9fbff; text-shadow: 0 0 12px #1ad; transition: opacity .3s; pointer-events: none; }
+		#message small { display: block; font-size: 14px; letter-spacing: .1em; margin-top: 8px; opacity: .8; }
+		#redout { position: fixed; inset: 0; background: #c00; opacity: 0; pointer-events: none; }
+		#fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; }
+		#pickupFlash { position: fixed; inset: 0; pointer-events: none; opacity: 0; }
+		#fusionTint { position: fixed; inset: 0; pointer-events: none; }
+		#hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 140px 30px rgba(255,40,20,.8); }
+
+		#overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(0,4,8,.5); cursor: pointer; text-align: center; text-shadow: 0 1px 3px #000, 0 0 8px #000; }
+		#overlay h1 { font-size: 54px; letter-spacing: .35em; margin: 0 0 6px; color: #dff8ff; text-shadow: 0 0 20px #19c; }
+		#overlay .sub { opacity: .75; margin-bottom: 28px; letter-spacing: .2em; }
+		#overlay table { border-collapse: collapse; color: #bfefff; font-weight: 400; }
+		#overlay td { padding: 3px 14px; text-align: left; }
+		#overlay td:first-child { text-align: right; color: #fff; font-weight: 700; }
+		#overlay .go { margin-top: 26px; font-size: 18px; color: #fff; animation: pulse 1.4s infinite; }
+		@keyframes pulse { 50% { opacity: .35; } }
+		#automapLabel { display: none; position: fixed; top: 14px; left: 0; right: 0; text-align: center; font-size: 14px; letter-spacing: .3em; color: #cfe6ff; pointer-events: none; }
+		#automapLabel small { display: block; margin-top: 6px; font-size: 11px; letter-spacing: .15em; opacity: .7; }
+		body.automap #automapLabel { display: block; }
+		body.automap #crosshair, body.automap #lock, body.automap #top, body.automap .panel, body.automap #powers,
+		body.automap #countdown, body.automap #message, body.automap #pickupFlash, body.automap #fusionTint, body.automap #hurt { display: none; }
+	</style>
+	<script type="importmap">
+		{ "imports": { "three": "./lib/three.module.js" } }
+	</script>
+</head>
+<body>
+	<div id="container"></div>
+
+	<div id="crosshair"></div>
+	<div id="lock"></div>
+	<div id="pickupFlash"></div>
+	<div id="fusionTint"></div>
+	<div id="hurt"></div>
+	<div id="top">
+		<span>SECTOR <b id="sector">1</b></span>
+		<span>SCORE <b id="score">0</b></span>
+	</div>
+	<div id="fps"></div>
+	<div id="countdown"></div>
+	<div id="powers"></div>
+	<div id="message"></div>
+
+	<div class="panel" id="left-panel">
+		<div class="label">SHIELDS</div>
+		<div class="value" id="shield">100</div>
+		<div class="bar"><div id="shieldBar"></div></div>
+		<div class="label">PRIMARY</div>
+		<div class="value" id="weapon">LASER 1</div>
+	</div>
+	<div class="panel" id="right-panel">
+		<div class="label">ENERGY</div>
+		<div class="value" id="energy">100</div>
+		<div class="bar"><div id="energyBar"></div></div>
+		<div class="label" id="secondaryName">CONCUSSION</div>
+		<div class="value" id="missiles">6</div>
+	</div>
+
+	<div id="automapLabel">AUTOMAP<small>TAB TO RETURN</small></div>
+	<div id="redout"></div>
+	<div id="fade"></div>
+	<div id="overlay">
+		<h1>UNDERMINE</h1>
+		<div class="sub">SIX DEGREES OF TROUBLE</div>
+		<table>
+			<tr><td>Mouse</td><td>Pitch / yaw</td></tr>
+			<tr><td>W A S D</td><td>Thrust / strafe</td></tr>
+			<tr><td>Space / C</td><td>Slide up / down</td></tr>
+			<tr><td>Q / E</td><td>Roll</td></tr>
+			<tr><td>Numpad 8 / 2, 4 / 6</td><td>Pitch down / up, yaw left / right</td></tr>
+			<tr><td>Numpad 7 / 9</td><td>Roll left / right</td></tr>
+			<tr><td>Numpad 0 / .</td><td>Thrust forward / back</td></tr>
+			<tr><td>Numpad 1 / 3, + / Enter</td><td>Slide left / right, up / down</td></tr>
+			<tr><td>Shift</td><td>Afterburner</td></tr>
+			<tr><td>Left click</td><td>Fire primary (hold to charge fusion)</td></tr>
+			<tr><td>Right click</td><td>Fire secondary; hold to keep firing (homing missiles lock the boxed target)</td></tr>
+			<tr><td>Middle click / G / numpad 5</td><td>Fire a flare: it sticks to walls and lights them for a few seconds</td></tr>
+			<tr><td>1 &ndash; 5</td><td>Laser, vulcan, spreadfire, plasma, fusion</td></tr>
+			<tr><td>6 &ndash; 0</td><td>Concussion, homing, proximity, smart, mega</td></tr>
+			<tr><td>Num Lock</td><td>Drop a proximity bomb</td></tr>
+			<tr><td>Tab</td><td>Automap: what you've seen of the mine (fly it with the usual controls)</td></tr>
+			<tr><td>Y</td><td>Invert mouse Y</td></tr>
+			<tr><td>H</td><td>Show hitboxes (debug)</td></tr>
+			<tr><td>N</td><td>Fly through walls (debug)</td></tr>
+			<tr><td>L</td><td>Full loadout: every weapon, full ammo (debug)</td></tr>
+			<tr><td>Esc</td><td>Pause</td></tr>
+		</table>
+		<div class="go">CLICK TO LAUNCH</div>
+	</div>
+
+	<script type="module" src="./src/main.js"></script>
+</body>
+</html>
