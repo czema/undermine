@@ -25,14 +25,13 @@ import { trackAnimated } from './textures.js';
 import { gameData } from './data.js';
 import { PRIMARIES, SECONDARIES, LASER_LEVELS, VULCAN_MAX, VULCAN_PICKUP, ROBOT_CHILDREN, weaponStats } from './weapons.js';
 import { MODEL_DEFAULTS, DIFFICULTY, atDifficulty } from './robots.js';
-import { LAVA_SOUND_EVERY } from './player.js';
+import { LAVA_SOUND_EVERY, faceAlong } from './player.js';
 import { slide } from './collision.js';
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _u = new THREE.Vector3();
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
 const _goal = new THREE.Vector3(), _face = new THREE.Vector3(), _side = new THREE.Vector3();
 const _helper = new THREE.Object3D();
-const _m4 = new THREE.Matrix4();
 const _lit = new THREE.Color(), _tint = new THREE.Color();
 const _q = new THREE.Quaternion(), _box = new THREE.Box3();
 const FWD = new THREE.Vector3(0, 0, 1);
@@ -90,6 +89,9 @@ function loadModel(n, glow = MODEL_DEFAULTS.glow) {
 }
 // Model `n`'s template as robots show it, if it's loaded.
 const template = n => loaded.get(`${n}:${MODEL_DEFAULTS.glow}`) ?? null;
+// A copy of model `n` as robots show it, once loaded (null if it won't
+// load). Online, the other ships are player_ship's model.
+export const modelCopy = n => loadModel(n).then(t => t && fromTemplate(t));
 const gunsById = new Map(); // robot id -> gamedata.json gun points [{point, submodel}]
 const shotsById = new Map(); // robot id -> shot settings from its weapon (null: melee, no shots)
 const firingById = new Map(); // robot id -> fire timing from gamedata.json (firing_wait, rapidfire_count)
@@ -284,17 +286,6 @@ function addGuns(mesh, guns) {
 		out.push(m);
 	}
 	mesh.userData.guns = out;
-}
-
-// Turns quaternion `q` to face along `forward` with its top toward `up`
-// (vectors) as nearly as it can: a model's front is its +z (the camera
-// looks down its -z: give it the way back). As it was if they're parallel.
-const _fx = new THREE.Vector3(), _fy = new THREE.Vector3(), _fz = new THREE.Vector3();
-export function faceAlong(q, forward, up) {
-	const z = _fz.copy(forward).normalize(), x = _fx.crossVectors(up, z);
-	if (x.lengthSq() < 1e-12) return q;
-	x.normalize();
-	return q.setFromRotationMatrix(_m4.makeBasis(x, _fy.crossVectors(z, x), z));
 }
 
 // A copy of a loaded model with its own materials (hit flashes are per robot).

@@ -9,7 +9,10 @@ import { Effects } from './effects.js';
 import { DynamicLighting } from './dynlight.js';
 import { Player, thrustInput, boosting } from './player.js';
 import { Projectiles, Arsenal, playerWeaponIds, weaponStats, PRIMARIES, SECONDARIES, LASER_LEVELS, VULCAN_MAX, VOLATILE_CLIP } from './weapons.js';
-import { Enemies, Pickups, robotShots, dropPowerups, explosionClips, loadRobotModels, weaponModel, faceAlong } from './enemies.js';
+import { Enemies, Pickups, robotShots, dropPowerups, explosionClips, loadRobotModels, weaponModel, modelCopy } from './enemies.js';
+import { TICK } from './room.js';
+import { Online } from './net/online.js';
+import { placeOwn } from './net/protocol.js';
 import { DIFFICULTY } from './robots.js';
 import { Hud } from './hud.js';
 import { Doors } from './doors.js';
@@ -20,6 +23,12 @@ import { Matcens, MORPH_CLIP, PLAYER_HIT_CLIP, MATCEN_LIGHT } from './matcens.js
 
 const params = new URLSearchParams(location.search);
 const DEBUG = params.has('debug'); // ?debug: the H, N and L keys and the console logs
+// ?online: play in a room on the game server (server/main.js), at /play
+// beside the page; ?lag=150&jitter=20 tries it as if further away. For now
+// a room has only ships.
+const net = params.has('online') ? new Online(new URL('play', location.href).href.replace(/^http/, 'ws'),
+	{ lag: Number(params.get('lag')) || 0, jitter: Number(params.get('jitter')) || 0 }) : null;
+let otherShip = null; // online: the model the other ships are drawn with (player_ship's)
 
 // ---------------------------------------------------------------- renderer
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: DEBUG });
@@ -64,7 +73,8 @@ const player = new Player();
 const hud = new Hud();
 const hitboxes = new Hitboxes(scene);
 hitboxes.visible = params.has('hitbox'); // H toggles
-player.noclip = params.has('noclip');   // N toggles
+player.noclip = params.has('noclip') && !net; // N toggles
+if (net) net.onClose = () => hud.message('CONNECTION LOST<small>Reloading when the server is back</small>');
 
 const game = {
 	depth: Number(params.get('sector')) || 1,
@@ -230,11 +240,13 @@ async function loadSector() {
 		overlayGo.textContent = 'FAILED TO LOAD';
 		return;
 	}
+	if (net) Object.assign(level, { spawns: [], powerups: [], hostages: [], matcens: [], reactor: null }); // (online: ships only, for now)
 	// The robots' and player's models are started now, so they download
 	// alongside the level's textures (awaited below).
 	const carried = level.spawns.map(s => s.contains).filter(Boolean); // what placed robots carry (see Enemies._leave)
 	const robotsLoaded = loadRobotModels([...level.spawns.map(s => s.id), ...carried.filter(c => c.type === 'robot').map(c => c.id), ...level.matcens.flatMap(m => m.robots)]);
 	const weaponsLoaded = loadPlayerWeapons(gd);
+	const shipLoaded = net && modelCopy(gd.player_ship?.model);
 	sfx.sounds = gd.sounds ?? null;
 	const named = await loadNamedTextures([
 		...level.walls.flatMap(w => [w.texture, w.overlay]),
@@ -249,6 +261,7 @@ async function loadSector() {
 		WallEffects.create(level, world, effects, sfx),
 	]);
 	doors.onExit = startExit;
+	if (net) doors.openAll();
 	if (automap) { setAutomap(false); automap.dispose(); }
 	automap = new Automap(level, doors, glow);
 	levelMeshes.add(doors.group);
@@ -334,26 +347,34 @@ async function loadSector() {
 		laserLevel: player.laserLevel, quad: player.quad, vulcanAmmo: player.vulcanAmmo,
 	} : null;
 	player.level = level;
-	player.reset(level.start.position);
+	player.startAt(level.start);
 	player.keys = new Set(); // keys are per sector
 	player.hostages = 0;     // hostages on board, this sector
 	if (carry) {
 		player.shields = Math.max(100, carry.s); player.energy = Math.max(100, carry.e);
 		Object.assign(player, { primaries: carry.primaries, secondary: carry.secondary, laserLevel: carry.laserLevel, quad: carry.quad, vulcanAmmo: carry.vulcanAmmo });
 	}
-	// Face the way the level's start says (the camera looks down its -z);
-	// a level without one: rotation (0, 0, 0), as player.reset left it.
-	const facing = level.start.facing;
-	if (facing) faceAlong(player.quaternion, new THREE.Vector3().fromArray(facing.forward).negate(), new THREE.Vector3().fromArray(facing.up));
+	// Online the server gives the ship its start; nothing hurts it yet.
+	if (net) try {
+		const w = await net.join(level.name);
+		placeOwn(player, w.you);
+		player.quaternion.fromArray(w.q);
+		player.invuln = Infinity;
+		otherShip = await shipLoaded;
+	} catch (err) {
+		hud.message(`CAN'T PLAY ONLINE<small>${err.message}</small>`);
+		overlayGo.textContent = 'OFFLINE';
+		return;
+	}
 	shipWas.copy(player.position); // (the camera doesn't sweep over from where the last sector ended)
 	placeCamera();
 
 	trackAnimatedIn(scene); // (animated textures switch these materials between frames)
-	await warmShaders([...pw.weapons.values(), ...robotShots()]);
+	await warmShaders([...pw.weapons.values(), ...robotShots(), { model: otherShip }]);
 
 	if (DEBUG) console.log(`sector ${game.depth} (${level.name}): ${level.segments.length} segments, ${level.walls.length} walls, ` +
 		`${level.spawns.length} robots, built in ${(performance.now() - t0).toFixed(0)} ms`);
-	hud.message(`SECTOR ${game.depth}<small>Destroy the ${bossLevel ? 'boss' : 'reactor'}</small>`, 3);
+	hud.message(`SECTOR ${game.depth}<small>${net ? 'Online: just ships, for now' : `Destroy the ${bossLevel ? 'boss' : 'reactor'}`}</small>`, 3);
 	// Out of the black (the exit, the mine's end) at once: seen behind the title screen.
 	fadeEl.style.opacity = 0;
 	redEl.style.opacity = 0;
@@ -397,7 +418,6 @@ loadSector();
 // it; the rest runs each frame (controls, view). The camera is drawn between
 // the ship's last two steps (placeCamera), so it moves smoothly at any frame
 // rate. Slower than 30 frames a second, the game slows down.
-const TICK = 1 / 60;
 const timer = new THREE.Timer();
 timer.connect(document);
 let time = 0;     // game time
@@ -411,9 +431,12 @@ function frame(now) {
 	// A frame within a millisecond of a step counts as exactly one, so a 60 Hz
 	// display runs one step every frame: robots and shots, drawn where their
 	// last step left them, don't hitch as its frames drift across the steps.
-	if (Math.abs(dt - TICK) < 0.001) dt = TICK;
+	// (Online the steps keep to the clock, as the server's do.)
+	if (!net && Math.abs(dt - TICK) < 0.001) dt = TICK;
+	if (net && !loading) net.receive(player, world, shipWas);
 
-	// Tab: the automap, while flying. The game waits while it's up.
+	// Tab: the automap, while flying. The game waits while it's up (online,
+	// just the ship).
 	if (!loading && automap && input.hit('Tab') && (automap.active || (game.state === 'playing' && player.alive))) setAutomap(!automap.active);
 	const running = !loading && game.state !== 'title' && game.state !== 'paused' && !automap?.active;
 	if (running) {
@@ -421,12 +444,17 @@ function frame(now) {
 		for (tickTime += dt; tickTime >= TICK && !loading; tickTime -= TICK) {
 			shipWas.copy(player.position);
 			time += TICK;
-			step(TICK, readCommand());
+			const cmd = readCommand();
+			// Online a step is the ship's flight alone, sent as it's flown.
+			if (net) { net.command(cmd, player.quaternion); player.update(TICK, cmd, world, sfx); }
+			else step(TICK, cmd);
 		}
+		net?.flush();
 	} else {
 		if (!loading && automap?.active && game.state !== 'title' && game.state !== 'paused') automap.update(dt, input, player);
 		input.endTick(); // (presses while the game waits don't count)
 	}
+	if (net && !loading) net.frame(dt, scene, otherShip);
 	if (!loading) placeCamera();
 	if (running && !loading) view(dt);
 	if (DEBUG && input.hit('KeyH')) hitboxes.visible = !hitboxes.visible;
@@ -867,7 +895,7 @@ function segmentLabels() {
 function controls(dt) {
 	if (game.state !== 'exiting' && game.state !== 'mineBlast' && player.alive) player.turn(dt, input);
 	if (input.hit('KeyY')) player.invertY = !player.invertY;
-	if (DEBUG && input.hit('KeyN')) { player.noclip = !player.noclip; say(player.noclip ? 'NO-CLIP ON' : 'NO-CLIP OFF'); }
+	if (DEBUG && !net && input.hit('KeyN')) { player.noclip = !player.noclip; say(player.noclip ? 'NO-CLIP ON' : 'NO-CLIP OFF'); }
 	if (player.noclip && level && !segLabels) segLabels = segmentLabels();
 	if (segLabels) segLabels.visible = player.noclip;
 	if (DEBUG && input.hit('KeyL') && player.alive) {
@@ -976,9 +1004,11 @@ function view(dt) {
 }
 
 // The camera is the ship, drawn between its last two steps, turned as it is
-// now (its turning is each frame: controls).
+// now (its turning is each frame: controls). Online, less what the server
+// corrected lately (easing out: Online.receive).
 function placeCamera() {
 	camera.position.lerpVectors(shipWas, player.position, tickTime / TICK);
+	if (net) camera.position.add(net.correction);
 	camera.quaternion.copy(player.quaternion);
 }
 
@@ -990,5 +1020,6 @@ Object.defineProperties(game, {
 	scene: { value: scene }, renderer: { value: renderer }, headlight: { value: Object.assign(HEADLIGHT, { light: headlight }) }, hitboxes: { value: hitboxes }, automap: { get: () => automap },
 	setAutomap: { value: setAutomap }, sfx: { value: sfx }, wallEffects: { get: () => wallEffects }, pickups: { get: () => pickups }, matcens: { get: () => matcens }, dynamicLighting: { value: dynamicLighting },
 	start: { value: () => setState('playing') }, // lets automated tests skip pointer lock
+	net: { value: net },
 });
 window.game = game;

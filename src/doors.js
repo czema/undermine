@@ -256,6 +256,20 @@ export class Doors {
 		}
 	}
 
+	// Online, until the room runs the doors: every door and
+	// blastable wall open for good, and nothing here stops a ship, as on the
+	// server (room.js). update() isn't run.
+	openAll() {
+		for (const d of this.list) {
+			if (d.def.type === 'door' || d.def.type === 'blastable') {
+				d.state = d.def.type === 'door' ? 'open' : 'blasted';
+				this._setFrame(d, d.frames.length - 1);
+				if (!d.frames.length) this._setVisible(d, false);
+			}
+			this._setSolid(d, false);
+		}
+	}
+
 	// Each frame, with the segments the camera sees into (main.js's
 	// visibleSegments; null: all): only sides facing into those are drawn.
 	cull(vis) {

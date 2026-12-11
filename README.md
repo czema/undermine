@@ -21,6 +21,34 @@ URL options:
 - `?seed=123` fixes the game's random numbers (robot aim, drops, timing).
 - `?px=1` sets the pixel ratio (default: the screen's, at most 1.5).
 
+## Play online
+
+Online, the game runs on a server, and each page flies its own ship there.
+For now a room has only ships: there are no robots, and doors stay open. On
+the live site, add `?online`: <https://chet.us/projects/undermine/?online>.
+
+To run the server yourself, with Node.js 24:
+
+```
+npm install --prefix server
+node --watch server/main.js
+```
+
+Then open <http://localhost:8080/?online> in two tabs. The server also
+serves the game's files. It restarts when its code changes, and open pages
+reload once it's back.
+
+- `?online` joins the room for the level (`?level=` picks it), up to 4 ships.
+- `&lag=150&jitter=20` plays as if the server were further away: each
+  message waits half of 150 ms, plus up to 20 ms more, each way.
+- `game.net.stats`, in the console, counts the bytes and the corrections
+  the server made to the ship.
+
+On the web server, the game server runs as a service (`node --watch
+server/main.js`, in the site's folder), and IIS forwards `/play` to it: the
+rule is in `web.config`. That takes three IIS features: WebSocket Protocol,
+URL Rewrite, and Application Request Routing with its proxy turned on.
+
 ## Assets
 
 `assets/` holds everything extracted from the PIG, plus the levels:
@@ -148,13 +176,18 @@ hostages are lost with the ship.
 | `src/data.js` | Loads `assets/gamedata.json` and the levels through one reader (`fetch` in the browser; `setAssetReader` swaps it). The `textures` table maps the levels' texture ids to image files, with `frame_time` and `frames` for animations. `playableLevel` adds the wall properties (glow, sound, damage). No DOM or three.js. |
 | `src/textures.js` | Loads the level textures from `assets/textures/` and animates them. Also draws the glow sprite. |
 | `src/audio.js` | Sound effects, from the sound files `gamedata.json` lists. |
-| `src/hud.js`, `src/input.js`, `src/main.js` | HUD, input, and the game loop and state. The game runs in fixed steps, 60 a second, each from one command (`readCommand`); the camera is drawn between the last two steps. |
+| `src/hud.js`, `src/input.js`, `src/main.js` | HUD, input, and the game loop and state. The game runs in fixed steps, 60 a second, each from one command (`readCommand`); the camera is drawn between the last two steps. Online, a step is the ship's flight, sent to the server. |
+| `src/room.js` | A running level, stepped in fixed ticks: for now just its ships, each flown by its pilot's commands. The server runs one for each level being played. |
+| `src/net/protocol.js` | The messages between a page and the server: commands up, snapshots down. |
+| `src/net/online.js` | The page's side of online play: the ship flown at once and corrected from snapshots, the other ships drawn between snapshots, and the lag simulator. |
+| `server/main.js`, `server/env.js` | The game server (Node): the rooms, WebSockets at `/play`, and for local development the game's files. `env.js` lets the game's modules run in Node. |
 
 ## Tests
 
 ```
 node test/level.test.mjs
 node test/ship.test.mjs
+node test/online.test.mjs
 ```
 
 For every `assets/levels/*.rdl`, the tests check that it imports cleanly, every
@@ -164,6 +197,10 @@ ship escape the level.
 
 The ship test flies a ship in Node from fixed commands, the way a server
 will: its top speeds, its turning, and the same commands flying the same path.
+
+The online test runs the server and two pages' online code in Node, through
+150 ms of simulated lag. Each ship must end exactly where the server has it,
+with no corrections along the way, and each page must see the other's ship.
 
 ## Adding things
 

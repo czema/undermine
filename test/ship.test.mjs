@@ -1,23 +1,11 @@
 // Run with: node test/ship.test.mjs
 // Flies a ship outside the browser, from fixed commands, as a server will:
 // its top speeds, its turning, and the same commands flying the same path.
-import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
-import { setAssetReader, gameData, levelData, playableLevel } from '../src/data.js';
+import '../server/env.js'; // ('three', and assets from disk)
+import { gameData, levelData, playableLevel } from '../src/data.js';
 import { levelCollision } from '../src/collision.js';
-
-// The page's import map supplies 'three'; three.js's core (no renderer) will do.
-const three = new URL('../lib/three.core.js', import.meta.url).href;
-registerHooks({ resolve: (spec, ctx, next) => spec === 'three' ? { url: three, shortCircuit: true } : next(spec, ctx) });
 const { Player } = await import('../src/player.js');
-
-setAssetReader(async (path, as) => {
-	const file = new URL(`../assets/${path}`, import.meta.url);
-	if (!fs.existsSync(file)) return null;
-	const buf = fs.readFileSync(file);
-	return as === 'json' ? JSON.parse(buf) : buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-});
 
 let failures = 0;
 function test(name, fn) {

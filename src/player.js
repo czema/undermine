@@ -61,6 +61,17 @@ export function thrustInput(input, out) {
 export const boosting = input => input.down('ShiftLeft') || input.down('ShiftRight');
 const ZERO = new THREE.Vector3();
 
+// Turns quaternion `q` to face along `forward` with its top toward `up`
+// (vectors) as nearly as it can: a model's front is its +z (the camera
+// looks down its -z: give it the way back). As it was if they're parallel.
+const _fx = new THREE.Vector3(), _fy = new THREE.Vector3(), _fz = new THREE.Vector3(), _m4 = new THREE.Matrix4();
+export function faceAlong(q, forward, up) {
+	const z = _fz.copy(forward).normalize(), x = _fx.crossVectors(up, z);
+	if (x.lengthSq() < 1e-12) return q;
+	x.normalize();
+	return q.setFromRotationMatrix(_m4.makeBasis(x, _fy.crossVectors(z, x), z));
+}
+
 export class Player {
 	constructor() {
 		this.position = new THREE.Vector3();
@@ -129,6 +140,14 @@ export class Player {
 		this._hazardSfx = 0; // throttles the lava and refuel sounds
 	}
 
+	// A new ship at a player start (level.start, or one of level.starts),
+	// facing its way. `level` must be set.
+	startAt(start) {
+		this.reset(start.position);
+		const f = start.facing;
+		if (f) faceAlong(this.quaternion, _v.fromArray(f.forward).negate(), _up.fromArray(f.up));
+	}
+
 	forward(out) { return out.set(0, 0, -1).applyQuaternion(this.quaternion); }
 
 	// Robots can't see a cloaked ship (they can still hear it).
@@ -159,7 +178,8 @@ export class Player {
 	}
 
 	// One step of flight. `cmd`: the step's controls (main.js readCommand):
-	// thrust ([x, y, z] in ship space, at most 1 long) and boost.
+	// thrust ([x, y, z] in ship space, at most 1 long) and boost; online also
+	// q, the way the pilot had the ship turned ([x, y, z, w]).
 	update(dt, cmd, world, sfx) {
 		this.hurtTimer = Math.max(0, this.hurtTimer - dt);
 		this._hazardSfx = Math.max(0, this._hazardSfx - dt);
@@ -180,6 +200,7 @@ export class Player {
 			return;
 		}
 
+		if (cmd.q) this.quaternion.fromArray(cmd.q);
 		// Thrust in ship space.
 		this.flown += dt;
 		_v.fromArray(cmd.thrust).applyQuaternion(this.quaternion).multiplyScalar(this.thrust * (cmd.boost ? 1.6 : 1) * dt);
