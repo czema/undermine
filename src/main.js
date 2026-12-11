@@ -328,11 +328,11 @@ function frame(now) {
 			shipWas.copy(player.position);
 			time += TICK;
 			const cmd = flying ? readCommand() : { ...IDLE, noclip, waiting: game.state === 'title' };
-			// Online the step is the ship's flight, sent as it's flown; the
-			// server's room does the rest.
+			// Online the step is the ship's flight and its guns, sent as
+			// they're flown; the server's room does the rest.
 			if (net) {
 				net.command(cmd, player.quaternion);
-				if (ownFlight()) player.update(TICK, cmd, world, sfx);
+				if (ownFlight()) { player.update(TICK, cmd, world, sfx); net.fire(cmd, player, room.enemies); }
 			} else {
 				cmd.seq = ++seq;
 				room.command(pilot, cmd);

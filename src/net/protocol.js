@@ -19,7 +19,7 @@ import { PRIMARIES, SECONDARIES } from '../weapons.js';
 
 // A command: [seq, view, qx, qy, qz, qw, tx, ty, tz, buttons, select]. seq
 // counts the page's commands from 1; view is the server tick it was drawing
-// the room at (for lag compensation, to come). buttons: BUTTONS' bits, and
+// the room at (for lag compensation: room.js). buttons: BUTTONS' bits, and
 // the flare (1 by key, 2 by the middle button) above them; select: a weapon
 // key pressed (PRIMARIES then SECONDARIES), -1 none. noclip and loadout are
 // for debugging (main.js: N and L with ?debug); waiting: the page is on the
@@ -139,7 +139,8 @@ export function placeOwn(s, you) {
 //   ships    the other ships: position, orientation, flags (1 flying, 2 cloaked, 4 thrusting, 8 afterburning)
 //   robots   static: robot id, 1 if the reactor. Position, orientation,
 //            flags (1 lit by a hit, 2 a boss dying), how far cloaked (0-255)
-//   shots    static: weapon id, flags (1 a robot's, 2 a blob). Velocity, and
+//   shots    static: weapon id, flags (1 a robot's, 2 a blob), the ship that
+//            fired it (its id; 0 none). Velocity, and
 //            the position at server tick t (from which it flies straight on):
 //            sent again only when the velocity changes
 //   pickups  static: powerup id (65535: a hostage), radius (0: its clip's),
@@ -152,7 +153,7 @@ export function placeOwn(s, you) {
 export const KINDS = [
 	['ships', [], ['f32', 'f32', 'f32', 'q', 'q', 'q', 'q', 'u8']],
 	['robots', ['u16', 'u8'], ['f32', 'f32', 'f32', 'q', 'q', 'q', 'q', 'u8', 'u8']],
-	['shots', ['u16', 'u8'], ['f32', 'f32', 'f32', 'f32', 'f32', 'f32', 'u32'], 3],
+	['shots', ['u16', 'u8', 'u16'], ['f32', 'f32', 'f32', 'f32', 'f32', 'f32', 'u32'], 3],
 	['pickups', ['u16', 'f32', 'f32', 'f32', 'f32', 'q', 'q', 'q'], []],
 	['doors', [], ['u8', 'u8', 'u8']],
 	['walls', [], []],
@@ -178,7 +179,7 @@ export function packRoom(room) {
 	}
 	for (const e of room.enemies.list) add('robots', e.id, [e.robotId ?? 0, e.reactor ? 1 : 0],
 		[...e.position.toArray(), ...e.mesh.quaternion.toArray(), (e.flash > 0 ? 1 : 0) | (e.dying ? 2 : 0), Math.round(e.cloak * 255)]);
-	for (const p of room.projectiles.list) add('shots', p.id, [p.weapon ?? 0, (p.owner === 'enemy' ? 1 : 0) | (p.blob ? 2 : 0)],
+	for (const p of room.projectiles.list) add('shots', p.id, [p.weapon ?? 0, (p.owner === 'enemy' ? 1 : 0) | (p.blob ? 2 : 0), p.ship?.id ?? 0],
 		[...p.vel.toArray(), ...p.pos.toArray(), tick]);
 	for (const p of room.pickups.list) add('pickups', p.id, [p.powerup === 'hostage' ? HOSTAGE : p.powerup, p.size ?? 0,
 		...p.object.position.toArray(), ...(p.up ? p.up.toArray() : [0, 0, 0])], []);

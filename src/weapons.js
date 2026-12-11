@@ -147,9 +147,11 @@ function modelHead(model) {
 	return model.userData.head;
 }
 
-// Shots hit robots (the ships' shots) or ships (the robots'): `ships` below
-// are the room's ships in play (room.js). Ships don't hurt each other: a
-// ship's own missiles hurt only itself.
+// Shots hit robots and ships: `ships` below are the room's ships in play
+// (room.js). A ship's shots hit the other ships too, and its blasts hurt
+// every ship in reach, itself included. A ship's shot is tested against
+// robots and ships where they were `lag` ticks before (lag compensation:
+// `at`, given by the room), so it hits what its pilot saw.
 export class Projectiles {
 	constructor(scene, world, effects, sfx, glow) {
 		this.scene = scene; this.world = world; this.effects = effects; this.sfx = sfx;
@@ -159,6 +161,8 @@ export class Projectiles {
 		this.clips = new Map(); // vclip id (or 'blob:<weapon>') -> sprite texture (shots with opts.clip)
 		this.rand = Math.random; // (the room's, for play: smart missiles' aim)
 		this.lastId = 0;
+		this.lag = 0; // ticks the next shots fired are lag-compensated by (room.js)
+		this.at = t => t.position; // (t, lag): where robot or ship t was lag ticks ago
 	}
 
 	_spriteMat(color) {
@@ -190,7 +194,7 @@ export class Projectiles {
 	//        children ({ stats, count }: bursts into these when it goes off),
 	//        light (the data's light: a light rides along with it),
 	//        stick (a flare: sticks to the wall it hits; see FLARE),
-	//        ship (the ship that fired it, if one did)}
+	//        ship (the ship that fired it, if one did), lag (see `lag`)}
 	// A model shot's position (where it hits) is its head: the model is
 	// drawn behind it.
 	fire(opts) {
@@ -206,6 +210,7 @@ export class Projectiles {
 			// persistent: hits each robot in its way once, and flies on.
 			passed: opts.persistent ? new Set() : null,
 			weapon: opts.weapon ?? null, // gamedata.json weapon id
+			lag: opts.lag ?? this.lag,
 		};
 		p.object = new THREE.Group();
 		p.oriented = !!opts.model;
@@ -234,14 +239,14 @@ export class Projectiles {
 
 	// A ship firing weapon `s` (see weaponStats) from `pos` along unit
 	// `dir`. o: { ship, target (homing target), damageScale, owner (default
-	// 'player'; 'enemy' for a robot's smart missile's blobs) }.
+	// 'player'; 'enemy' for a robot's smart missile's blobs), lag }.
 	// Shots fly straight along `dir` at the weapon's own speed: the ship's
 	// motion doesn't change either.
 	fireWeapon(s, pos, dir, o = {}) {
 		// (Its own vector for the velocity: `pos` may be one of the shared
 		// temporaries, such as a smart missile's blast point.)
 		return this.fire({
-			ship: o.ship, pos, vel: new THREE.Vector3().copy(dir).multiplyScalar(s.speed), owner: o.owner ?? 'player', weapon: s.id,
+			ship: o.ship, pos, vel: new THREE.Vector3().copy(dir).multiplyScalar(s.speed), owner: o.owner ?? 'player', weapon: s.id, lag: o.lag,
 			damage: s.damage * (o.damageScale ?? 1), color: s.color, size: s.size, radius: s.radius,
 			life: s.life, splash: s.splash, maxSpeed: s.speed,
 			homing: s.homing ? (o.target ?? false) : null,
@@ -282,11 +287,12 @@ export class Projectiles {
 			else if (p.homing !== null) this._steer(p, dt, enemies, ships);
 			if (p.drag) p.vel.multiplyScalar(Math.exp(-p.drag * 60 * dt));
 
-			// Bombs go off when a robot comes close, the ship that dropped one
-			// touches it having been clear of it, or a shot hits one (detonate,
-			// below).
+			// Bombs go off when a robot or another ship comes close, the ship
+			// that dropped one touches it having been clear of it, or a shot
+			// hits one (detonate, below).
 			if (p.proximity) {
-				const near = enemies.list.find(e => !e.dead && e.position.distanceTo(p.pos) < e.radius + PROX_RANGE);
+				const near = enemies.list.find(e => !e.dead && e.position.distanceTo(p.pos) < e.radius + PROX_RANGE)
+					|| ships.find(s => s !== p.ship && s.alive && s.position.distanceTo(p.pos) < s.reach + PROX_RANGE);
 				const s = p.ship, touching = !!s?.alive && ships.includes(s) && p.pos.distanceTo(s.position) < s.reach + p.radius;
 				if (!touching) p.armed = true;
 				const touched = touching && p.armed;
@@ -303,12 +309,13 @@ export class Projectiles {
 			const wall = speed > 1e-3 ? this.world.raycast(p.pos.x, p.pos.y, p.pos.z, _d.x, _d.y, _d.z, dist + wr) : null;
 			if (wall) { hitT = Math.max(0, wall.t - wr); hitNormal = _b.set(wall.nx, wall.ny, wall.nz); }
 
-			const targets = p.owner === 'player' ? enemies.list : ships;
-			for (const t of targets) {
-				if (t.dead || t.alive === false || p.passed?.has(t)) continue;
-				const ht = raySphere(p.pos, _d, t.position, t.radius + p.radius);
+			const test = t => {
+				if (t.dead || t.alive === false || t === p.ship || p.passed?.has(t)) return;
+				const ht = raySphere(p.pos, _d, p.lag ? this.at(t, p.lag) : t.position, t.radius + p.radius);
 				if (ht >= 0 && ht <= dist && ht < hitT) { hitT = ht; hitTarget = t; }
-			}
+			};
+			if (p.owner === 'player') enemies.list.forEach(test);
+			ships.forEach(test);
 			// A bomb in the way: any shot (not another bomb) sets it off.
 			let hitBomb = null;
 			if (!p.proximity) for (const b of this.list) {
@@ -430,11 +437,11 @@ export class Projectiles {
 			if (!heard) this.sfx.play('explode', at);
 			fx.flash(at, 0xffaa66, 1500, 0.3);
 			// What it hit takes its full strength; everything else in reach,
-			// less the further from the blast. A ship's own missiles hurt it
-			// too; robots' missiles don't hurt robots.
+			// less the further from the blast. Ships' blasts hurt every ship
+			// (the one that fired too); robots' missiles don't hurt robots.
 			if (target?.isShip) target.damage(p.damage);
 			else if (target) target.damage(p.damage, _push.copy(p.vel).multiplyScalar(p.mass), at, p.ship);
-			this._splash(at, p.damage, p.splash, this._hurts(p, ships), p.owner === 'player' ? enemies : null, target, p.ship);
+			this._splash(at, p.damage, p.splash, ships, p.owner === 'player' ? enemies : null, target, p.ship);
 			return;
 		}
 		if (target) {
@@ -448,10 +455,6 @@ export class Projectiles {
 			fx.flash(at, p.color, 250, 0.12);
 		}
 	}
-
-	// The ships shot `p`'s blast can hurt: any, for a robot's; for a ship's,
-	// only itself.
-	_hurts(p, ships) { return p.owner === 'player' ? ships.filter(s => s === p.ship) : ships; }
 
 	// Splash damage around `at`: `damage` at the blast, falling to nothing at
 	// `radius` (measured to each one's centre, as the original), for the
@@ -475,13 +478,12 @@ export class Projectiles {
 	}
 
 	// A shot going off on a volatile wall (lava): a blast that hurts
-	// everything around it, robots and ships alike (of the ships, only its
-	// own, if a ship fired it).
+	// everything around it, robots and ships alike.
 	_volatile(p, at, ships, enemies) {
 		const size = (p.impact?.size ?? 2) + VOLATILE_SIZE;
 		this.effects.playClip(VOLATILE_CLIP, at, size);
 		this.sfx.play('explode', at);
-		this._splash(at, p.damage / 4 + VOLATILE_DAMAGE, p.splash + VOLATILE_RADIUS, this._hurts(p, ships), enemies, null, p.ship);
+		this._splash(at, p.damage / 4 + VOLATILE_DAMAGE, p.splash + VOLATILE_RADIUS, ships, enemies, null, p.ship);
 	}
 
 	// A smart missile going off, as the original's: up to BURST_TARGETS
@@ -501,7 +503,7 @@ export class Projectiles {
 			const target = near.length ? near[Math.floor(this.rand() * near.length)] : false;
 			const dir = randomUnit(new THREE.Vector3(), this.rand);
 			if (target) dir.multiplyScalar(BURST_NOISE).add(_b.subVectors(target.position, at).normalize()).normalize();
-			const c = this.fireWeapon(stats, at, dir, { target, owner: p.owner, ship: p.ship });
+			const c = this.fireWeapon(stats, at, dir, { target, owner: p.owner, ship: p.ship, lag: p.lag });
 			// A blob: slow at first, bouncing while it flies straight (see BLOB_START).
 			c.blob = true;
 			c.vel.multiplyScalar(stats.thrust > 0 ? BLOB_START / 2 : BLOB_START);

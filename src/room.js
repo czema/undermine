@@ -54,12 +54,20 @@ const POWERUP_GONE_CLIP = 62;
 const SOUND_CLOAK_OFF = 161, SOUND_INVULNERABLE_OFF = 163;
 // Robots within this distance hear a ship fire or hit a wall.
 const FIRE_NOISE = 90, BUMP_NOISE = 60;
+// Lag compensation: a ship's shots are tested against robots and ships
+// where they were when its pilot fired (its command's view: the tick its
+// page drew them at), up to MAX_LAG ticks (200 ms) back. Where they were is
+// kept for HISTORY ticks.
+const MAX_LAG = 12, HISTORY = 16;
+const _n = new THREE.Vector3();
 
 export class Room {
 	// env: { scene, effects, sfx, hud, glow, headless }: what the room's
 	// systems draw and play with; forShip(id) gives a ship its own sounds
 	// and HUD ({ sfx, hud }: what only its pilot hears and sees; the room's
-	// if not given). headless: nothing is drawn (a server).
+	// if not given), and what its guns play with ({ gunSfx, gunFx }: on a
+	// server, for the other pages only: its own page fires them first, as
+	// net/online.js does). headless: nothing is drawn (a server).
 	// opts: seed; respawn: seconds before a destroyed ship comes back (0:
 	// it doesn't); mirror: a page online (nothing placed or stepped here).
 	constructor(env, { seed = 1, respawn = 0, mirror = false } = {}) {
@@ -109,6 +117,10 @@ export class Room {
 		const rand = mulberry32(this.seed + depth);
 		const projectiles = new Projectiles(env.scene, world, env.effects, env.sfx, env.glow);
 		projectiles.rand = rand;
+		projectiles.at = (o, lag) => {
+			const t = this.tick - lag;
+			return o.pastFrom !== undefined && t >= o.pastFrom ? o.past[t % HISTORY] : o.position;
+		};
 		projectiles.onWallHit = (tri, p, at) => {
 			const door = doors.shot(tri, p, at);
 			if (!door) wallEffects.shot(tri, at); // monitors and the like
@@ -175,8 +187,10 @@ export class Room {
 		let start = 0;
 		while (taken.has(start)) start++;
 		if (this.pilots.size >= MAX_SHIPS) return null;
-		Object.assign(ship, { id }, this.env.forShip?.(id) ?? { sfx: this.env.sfx, hud: this.env.hud });
-		const pilot = { id, ship, start, arsenal: new Arsenal(null, this.env.effects, ship.sfx), commands: [], credit: 0, ack: 0, last: 0, deadAt: 0, life: 0, waiting: true };
+		const own = this.env.forShip?.(id) ?? { sfx: this.env.sfx, hud: this.env.hud };
+		Object.assign(ship, { id, sfx: own.sfx, hud: own.hud });
+		const arsenal = new Arsenal(null, own.gunFx ?? this.env.effects, own.gunSfx ?? ship.sfx);
+		const pilot = { id, ship, start, arsenal, commands: [], credit: 0, ack: 0, last: 0, deadAt: 0, life: 0, waiting: true };
 		this.pilots.set(id, pilot);
 		if (this.level) this._place(pilot, false);
 		return pilot;
@@ -205,7 +219,7 @@ export class Room {
 		a.rand = this.rand;
 		a.reset();
 		a.setData(this.weapons.weapons, this.weapons.guns);
-		a.onMessage = text => s.hud?.message(text, 1.5);
+		a.onMessage = this.env.headless ? null : text => s.hud?.message(text, 1.5); // (a page online shows its own)
 		p.commands.length = 0;
 		p.deadAt = 0;
 		p.life = (p.life + 1) & 255;
@@ -241,6 +255,7 @@ export class Room {
 		}
 		if (this.mineBlown) return; // (it's over: nothing moves)
 		const ships = this.ships, dt = TICK;
+		this._bump(ships);
 		this.enemies.update(dt, ships, this.time);
 		this.matcens.update(dt, ships);
 		this.projectiles.update(dt, ships, this.enemies);
@@ -248,6 +263,7 @@ export class Room {
 		this.pickups.update(dt, ships, (ship, kind, label, item, flash) => this._picked(ship, kind, label, item, flash));
 		this._countdown(ships);
 		this._deaths();
+		this._remember(ships);
 		const all = [...this.pilots.values()].map(p => p.ship);
 		if (!this.ended && all.some(s => s.exited) && all.every(s => s.exited || !s.alive)) this.ended = 'exit';
 	}
@@ -264,10 +280,39 @@ export class Room {
 		// (Online the page plays its ship's own flight sounds: net/online.js.)
 		s.update(TICK, cmd, this.world, this.env.headless ? null : s.sfx);
 		if (p.waiting) s.invuln = grace;
+		this.projectiles.lag = cmd.view > 0 ? THREE.MathUtils.clamp(this.tick - cmd.view, 0, MAX_LAG) : 0;
 		p.arsenal.update(TICK, cmd, s, this.enemies);
+		this.projectiles.lag = 0;
 		if (!s.alive) return;
 		if (p.arsenal.firedThisFrame) this.enemies.noise(s.position, FIRE_NOISE, s);
 		if (s.bumped) this.enemies.noise(s.position, BUMP_NOISE, s);
+	}
+
+	// Ships touching are pushed apart, and if they're closing, they bounce
+	// (an elastic knock, ships all weighing the same).
+	_bump(ships) {
+		for (let i = 0; i < ships.length; i++) for (let j = i + 1; j < ships.length; j++) {
+			const a = ships[i], b = ships[j];
+			if (!a.alive || !b.alive) continue;
+			const n = _n.subVectors(b.position, a.position), d = n.length(), min = a.radius + b.radius;
+			if (d >= min || d < 1e-4) continue;
+			n.divideScalar(d);
+			for (const [s, k] of [[a, -1], [b, 1]]) this.world.moveSphere(s.position, n.x * k * (min - d) / 2, n.y * k * (min - d) / 2, n.z * k * (min - d) / 2, s.radius);
+			const closing = a.velocity.dot(n) - b.velocity.dot(n);
+			if (closing > 0) { a.velocity.addScaledVector(n, -closing); b.velocity.addScaledVector(n, closing); }
+			a.bumped = b.bumped = true;
+		}
+	}
+
+	// Where the robots and ships are this tick (lag compensation:
+	// projectiles.at gives where one was).
+	_remember(ships) {
+		const k = this.tick % HISTORY;
+		for (const o of [...this.enemies.list, ...ships]) {
+			o.past ??= [];
+			(o.past[k] ??= new THREE.Vector3()).copy(o.position);
+			o.pastFrom ??= this.tick;
+		}
 	}
 
 	// Debug (L, with main.js's ?debug): every weapon, and all the ammo, energy

@@ -157,5 +157,53 @@ await test('a ship is safe until its pilot launches, then has a new ship\'s grac
 	assert.equal(ship.B.shields, before - 10);
 });
 
+// Two ships in the open: A at a segment's centre facing B, `gap` ahead.
+const { Matrix4 } = await import('three');
+function faceOff(gap) {
+	for (const seg of room.level.segments) for (const n of seg.neighbors) {
+		if (n < 0) continue;
+		const a = new Vector3().fromArray(seg.center), b = new Vector3().fromArray(room.level.segments[n].center);
+		if (a.distanceTo(b) < gap + 2 || !room.world.lineClear(a, b)) continue;
+		const at = a.clone().lerp(b, gap / a.distanceTo(b));
+		put(room, ship.A, a);
+		put(room, ship.B, at);
+		ship.A.quaternion.setFromRotationMatrix(new Matrix4().lookAt(a, at, new Vector3(0, 1, 0)));
+		for (const s of [ship.A, ship.B]) Object.assign(s, { invuln: 0, energy: 100 });
+		room.projectiles.clear();
+		return;
+	}
+	throw new Error('no room for two ships');
+}
+const fireOnce = lag => (i, p) => ({ view: room.tick + 1 - lag, ...(p === A && i === 0 ? { fire: true, firePress: true } : {}) });
+
+await test('ships bump apart', () => {
+	faceOff(15);
+	put(room, ship.B, ship.B.position.clone().sub(ship.A.position).setLength(1).add(ship.A.position));
+	run(room, TICK);
+	assert.ok(ship.A.position.distanceTo(ship.B.position) >= ship.A.radius + ship.B.radius - 0.01);
+});
+
+await test('a ship\'s shots hurt another ship', () => {
+	faceOff(15);
+	const before = ship.B.shields;
+	run(room, 0.5, fireOnce(0));
+	assert.ok(ship.B.shields < before, `B's shields ${ship.B.shields}`);
+});
+
+await test('a shot hits a ship where its pilot saw it (lag compensation), not where it is now', () => {
+	// B was in the way 10 ticks ago, as A's page drew it; it's since gone.
+	const away = new Vector3().fromArray(room.level.segments.at(-1).center);
+	const shot = lag => {
+		faceOff(15);
+		run(room, 0.3);
+		put(room, ship.B, away);
+		const before = ship.B.shields;
+		run(room, 0.5, fireOnce(lag));
+		return before - ship.B.shields;
+	};
+	assert.ok(shot(10) > 0, 'missed what A saw');
+	assert.equal(shot(0), 0, 'hit what A didn\'t see');
+});
+
 console.log(failures ? `\n${failures} FAILED` : '\nall passed');
 process.exit(failures ? 1 : 0);

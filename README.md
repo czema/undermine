@@ -36,7 +36,13 @@ to 4 ships play a sector together against its robots. On the live site, add
 - A destroyed ship comes back after 3 seconds at its start, as a new ship.
 - Each sector starts on the title screen, as offline. A ship can't be hurt
   until its pilot clicks to launch, nor for a moment after.
-- Ships don't hurt each other, and fly through each other.
+- Ships collide, and their shots and blasts hurt each other as they hurt
+  robots (a ship destroyed by another scores nothing for it).
+- A shot hits what its pilot saw: the server tests it against robots and
+  ships where they were on that pilot's screen, up to 200 ms back.
+- Your guns fire at once on your page (flash, sound, shot, energy, ammo); the
+  server's shots take the place of your page's as they come. Shots are drawn
+  where they are for your ship, so what's coming at you is where it looks.
 - A robot goes after the ship that woke it, then a nearer one it sees, or the
   one that hit it.
 - The sector ends when every ship still flying is out of the mine, or the mine
@@ -195,8 +201,8 @@ hostages are lost with the ship.
 | `src/hud.js`, `src/input.js`, `src/main.js` | HUD, input, and the page: the game loop, drawing, and how a sector looks and sounds (title, countdown, exit flight, mine blast). The game runs in fixed steps, 60 a second, each from one command (`readCommand`); the camera is drawn between the last two steps. Offline the page runs the room itself; online a step is the ship's flight, sent to the server. |
 | `src/room.js` | A running level, stepped in fixed ticks: its ships (up to 4, each flown by its pilot's commands), robots, shots, doors, matcens, pickups, the reactor's countdown and the exit, under the co-op rules. Its random numbers come from its seed. It runs in the page offline and on the server online, one for each level being played; there its sounds, effects and HUD messages become events sent to the pages. |
 | `src/net/protocol.js` | The messages between a page and the server: commands up; snapshots down, in binary: the ship's own state, what changed in the room since the last one, and the events. |
-| `src/net/mirror.js` | Online, the page's room kept as the server's from its snapshots, in the same lists the room keeps offline, so it's drawn the same way. Robots and the other ships are drawn 100 ms behind, between snapshots; shots fly on to the server's time. |
-| `src/net/online.js` | The page's side of online play: the connection, the ship flown at once and corrected from snapshots, and the lag simulator. |
+| `src/net/mirror.js` | Online, the page's room kept as the server's from its snapshots, in the same lists the room keeps offline, so it's drawn the same way. Robots and the other ships are drawn 100 ms behind, between snapshots; shots fly on to the ship's own time, ahead of the server's: the page's own fired shots give way to the server's, and others' new ones ease in from the gun. |
+| `src/net/online.js` | The page's side of online play: the connection, the ship flown and its guns fired at once and corrected from snapshots, and the lag simulator. |
 | `server/main.js`, `server/env.js` | The game server (Node): the rooms, WebSockets at `/play`, and for local development the game's files. `env.js` lets the game's modules run in Node: it maps `three`, and reads assets and PNGs (pngjs) from disk. |
 
 ## Tests
@@ -220,7 +226,9 @@ The room test runs rooms in Node, as the server does. The same seed and
 commands must play out the same over 60 seconds: robots, ships and shots. Then
 the co-op rules: ships start apart, one ship's key opens a door for another,
 which ship a robot goes after, a destroyed ship comes back, the sector ends
-when all are out, and the mine blows with one ship still in it.
+when all are out, the mine blows with one ship still in it, ships bump apart
+and hurt each other, and a shot hits a ship where its pilot saw it 10 ticks
+before, not where it has gone since (lag compensation).
 
 The online test runs the server and two pages' online code in Node, through
 150 ms of simulated lag. Each page must have the room as the server does, and

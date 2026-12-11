@@ -5,8 +5,12 @@
 // room's state. Everything is taken as it comes (apply), and so are the
 // events (what the server's room drew and played: they're drawn and played
 // here). Robots and the other ships are drawn between snapshots, `view`
-// ticks behind (frame: net/online.js); shots at the server's tick now, each
-// flying straight on from where it was last sent.
+// ticks behind (frame: net/online.js); shots at the page's ship's tick,
+// ahead of the server's, each flying straight on from where it was last
+// sent, so what's coming at the ship is drawn where it is for the ship. The
+// page's own shots (fired there: net/online.js fire) are swapped for the
+// server's as they come; others' new shots ease from the gun onto where
+// they're drawn, over EASE_IN.
 import * as THREE from 'three';
 import { TICK } from '../room.js';
 import { powerupKind } from '../levelutil.js';
@@ -14,6 +18,9 @@ import { robotShots, shotModel } from '../enemies.js';
 import { HOSTAGE, roomFlags, playArg } from './protocol.js';
 
 const KEEP = 40; // snapshots kept to draw between (over a second)
+const EASE_IN = 0.2;  // seconds
+const UNMATCHED = 30; // ticks a shot the page fired is kept without the server's (one the server didn't fire)
+const MAX_SKEW = 30;
 const TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI); // (a ship model's front is its +z)
 // A ship's engines (its model's glow textures) are lit by themselves alone,
 // as the original's: a fifth as bright at rest, full while it thrusts. (The
@@ -39,6 +46,7 @@ export class Mirror {
 		this.now = { robots: new Map(), ships: new Map() }; // id -> the newest numbers
 		this.snaps = [];         // { tick, robots, ships }: as they were at each snapshot, oldest first
 		this.stats = null;       // shots' weapons: 'owner:weapon id' -> weaponStats
+		this.skew = 0;           // ticks the ship's tick is further ahead than net/online.js reckons (see apply)
 		for (const mesh of this.meshes.values()) mesh.removeFromParent();
 		this.meshes.clear();
 	}
@@ -75,15 +83,26 @@ export class Mirror {
 			if (!p && s) {
 				const stats = this._stats(s[0], s[1] & 1);
 				if (!stats) continue;
+				// The page's own (the oldest of its kind it fired) gives way to
+				// it. When the server had it at the page's gun tells how far
+				// ahead the ship's tick really is (skew).
+				const own = s[2] === this.self && !(s[1] & 1) ? projectiles.list.findIndex(q => q.predicted && q.weapon === s[0]) : -1;
+				if (own >= 0) {
+					const q = projectiles.list[own], speed = Math.hypot(d[0], d[1], d[2]);
+					if (speed > 0) {
+						const at = d[6] - _v.fromArray(d, 3).sub(q.from).dot(_d.fromArray(d)) / (speed * speed * TICK);
+						this.skew = THREE.MathUtils.clamp(this.skew + (at - q.t0) * 0.3, -MAX_SKEW, MAX_SKEW);
+					}
+					projectiles._remove(own);
+				}
 				p = projectiles.fireWeapon(stats, _v.fromArray(d, 3), _d.fromArray(d).normalize(), { owner: s[1] & 1 ? 'enemy' : 'player' });
-				p.id = id;
-				p.blob = !!(s[1] & 2);
-				p.from = new THREE.Vector3();
+				Object.assign(p, { id, blob: !!(s[1] & 2), from: new THREE.Vector3(), mine: own >= 0, age: 0 });
 			}
 			if (!p) continue;
 			p.vel.fromArray(d);
 			p.from.fromArray(d, 3);
 			p.t0 = d[6];
+			p.object.visible = true; // (a new course: off a wall, or stuck to it)
 		}
 		for (const id of k.shots.gone) {
 			const i = projectiles.list.findIndex(p => p.id === id);
@@ -128,8 +147,9 @@ export class Mirror {
 
 	// Each frame: robots and the other ships (copies of `model`) drawn at
 	// server tick `view`, between the snapshots around it; shots at tick
-	// `now`; robots, their debris and hostages animated (game time `time`).
-	frame(view, now, time, dt, model) {
+	// `ship` (the server's now is `now`); robots, their debris and hostages
+	// animated (game time `time`).
+	frame(view, now, ship, time, dt, model) {
 		const { enemies, projectiles, pickups } = this.room, snaps = this.snaps;
 		while (snaps.length > 2 && snaps[1].tick <= view) snaps.shift();
 		if (snaps.length) {
@@ -167,11 +187,18 @@ export class Mirror {
 				}
 			}
 		}
-		for (const p of projectiles.list) {
+		const world = this.room.world;
+		for (let i = projectiles.list.length - 1; i >= 0; i--) {
+			const p = projectiles.list[i];
 			if (p.t0 === undefined) continue;
-			p.pos.copy(p.from).addScaledVector(p.vel, (now - p.t0) * TICK);
+			if (p.predicted && now > p.t0 + UNMATCHED) { projectiles._remove(i); continue; }
+			const ease = p.predicted || p.mine ? 1 : Math.min(1, (p.age += dt) / EASE_IN);
+			const go = Math.max(0, ship - p.t0) * TICK * ease, speed = p.vel.length();
+			p.pos.copy(p.from).addScaledVector(p.vel, go);
 			p.object.position.copy(p.pos);
-			if (p.oriented && p.vel.lengthSq() > 0) p.object.lookAt(_v.copy(p.pos).add(p.vel)); // (a stuck flare stays as it hit)
+			// Drawn ahead of the server, it may reach a wall first: it's hidden there.
+			if (speed > 0 && world.raycast(p.from.x, p.from.y, p.from.z, p.vel.x / speed, p.vel.y / speed, p.vel.z / speed, go * speed)) p.object.visible = false;
+			if (p.oriented && speed > 0) p.object.lookAt(_v.copy(p.pos).add(p.vel)); // (a stuck flare stays as it hit)
 		}
 		for (const e of enemies.list) enemies._animate(e, time);
 		enemies._updateDebris(dt);

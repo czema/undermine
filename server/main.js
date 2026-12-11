@@ -42,11 +42,13 @@ const server = http.createServer((req, res) => {
 });
 
 // What a room draws, plays and shows its pilots (room.js env), recorded as
-// events for their pages: to all of them, or to one ship's (`to`, its id).
-// Sounds with no place are its own (the hurt sound, a weapon switched).
+// events for their pages: to all of them, or to one ship's (`to`, its id;
+// -id: all but that one's). Sounds with no place are its own (the hurt
+// sound). A ship's guns are heard and seen only by the other pages: its
+// own fires them itself (net/online.js), sounds with no place included.
 function headless(pilots) {
 	const send = (to, target, method, args) => {
-		for (const p of pilots.values()) if (p.ready && (!to || to === p.id) && p.events.length < MAX_EVENTS) p.events.push([target, method, ...args.map(sendArg)]);
+		for (const p of pilots.values()) if (p.ready && (!to || to === p.id || -to > 0 && -to !== p.id) && p.events.length < MAX_EVENTS) p.events.push([target, method, ...args.map(sendArg)]);
 	};
 	const sounds = to => ({
 		play: (name, pos) => send(pos ? 0 : to, 'sfx', 'play', [name, pos]),
@@ -64,7 +66,12 @@ function headless(pilots) {
 	};
 	return {
 		headless: true, effects, sfx: sounds(0),
-		forShip: id => ({ sfx: sounds(id), hud: { message: (...a) => send(id, 'hud', 'message', a), flash: (...a) => send(id, 'hud', 'flash', a) } }),
+		forShip: id => ({
+			sfx: sounds(id), hud: { message: (...a) => send(id, 'hud', 'message', a), flash: (...a) => send(id, 'hud', 'flash', a) },
+			gunSfx: { play: (name, pos) => pos && send(-id, 'sfx', 'play', [name, pos]), playFile: (f, pos, vol) => pos && send(-id, 'sfx', 'playFile', [f, pos, vol]),
+				playId: (n, pos, vol) => pos && send(-id, 'sfx', 'playId', [n, pos, vol]) },
+			gunFx: { flash: (...a) => send(-id, 'fx', 'flash', a) },
+		}),
 	};
 }
 
