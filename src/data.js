@@ -15,6 +15,7 @@ let reader = async (path, as) => {
 	return as === 'json' ? res.json() : res.arrayBuffer();
 };
 export function setAssetReader(read) { reader = read; }
+export const readAsset = (path, as) => reader(path, as);
 
 // Game data (assets/gamedata.json): every table from the PIG, keyed by the
 // ids RDL files use. File paths in it are relative to assets/.

@@ -1,31 +1,26 @@
 import * as THREE from 'three';
-import { mulberry32, powerupKind, bfs, downhill, centroid } from './levelutil.js';
+import { bfs, downhill, centroid } from './levelutil.js';
 import { buildWorld, mapLight } from './world.js';
-import { loadGlowTexture, loadNamedTextures, updateAnimatedTextures, setCritical, loadSpriteClip, loadClipFrames, loadFrameTexture, trackAnimatedIn, animationFrames } from './textures.js';
-import { gameData, levelData, playableLevel } from './data.js';
+import { loadGlowTexture, loadNamedTextures, updateAnimatedTextures, setCritical, trackAnimatedIn, animationFrames } from './textures.js';
+import { gameData, levelData } from './data.js';
 import { Input } from './input.js';
 import { Sfx, SOUND_COUNTDOWN_0 } from './audio.js';
 import { Effects } from './effects.js';
 import { DynamicLighting } from './dynlight.js';
 import { Player, thrustInput, boosting } from './player.js';
-import { Projectiles, Arsenal, playerWeaponIds, weaponStats, PRIMARIES, SECONDARIES, LASER_LEVELS, VULCAN_MAX, VOLATILE_CLIP } from './weapons.js';
-import { Enemies, Pickups, robotShots, dropPowerups, explosionClips, loadRobotModels, weaponModel, modelCopy } from './enemies.js';
-import { TICK } from './room.js';
+import { PRIMARIES, SECONDARIES } from './weapons.js';
+import { robotShots, shotModel, modelCopy } from './enemies.js';
+import { Room, TICK, COUNTDOWN, MINE_GRACE, HOSTAGE_SCORE } from './room.js';
 import { Online } from './net/online.js';
-import { placeOwn } from './net/protocol.js';
-import { DIFFICULTY } from './robots.js';
 import { Hud } from './hud.js';
-import { Doors } from './doors.js';
 import { Hitboxes } from './hitboxes.js';
 import { Automap } from './automap.js';
-import { WallEffects } from './walleffects.js';
-import { Matcens, MORPH_CLIP, PLAYER_HIT_CLIP, MATCEN_LIGHT } from './matcens.js';
+import { MATCEN_LIGHT } from './matcens.js';
 
 const params = new URLSearchParams(location.search);
 const DEBUG = params.has('debug'); // ?debug: the H, N and L keys and the console logs
 // ?online: play in a room on the game server (server/main.js), at /play
-// beside the page; ?lag=150&jitter=20 tries it as if further away. For now
-// a room has only ships.
+// beside the page; ?lag=150&jitter=20 tries it as if further away.
 const net = params.has('online') ? new Online(new URL('play', location.href).href.replace(/^http/, 'ws'),
 	{ lag: Number(params.get('lag')) || 0, jitter: Number(params.get('jitter')) || 0 }) : null;
 let otherShip = null; // online: the model the other ships are drawn with (player_ship's)
@@ -72,19 +67,30 @@ effects.sfx = sfx; // explosion clips play their sounds
 const player = new Player();
 const hud = new Hud();
 const hitboxes = new Hitboxes(scene);
-hitboxes.visible = params.has('hitbox'); // H toggles
-player.noclip = params.has('noclip') && !net; // N toggles
+let noclip = false; // debug (N, with ?debug): through walls, in each command
 if (net) net.onClose = () => hud.message('CONNECTION LOST<small>Reloading when the server is back</small>');
 
 const game = {
 	depth: Number(params.get('sector')) || 1,
 	seed: Number(params.get('seed')) || (Math.random() * 1e9) | 0,
-	state: 'title', // title | playing | paused | dead | exiting | loading | complete
-	player, camera, arsenal: null, enemies: null,
+	state: 'title', // title | playing | paused | dead | exiting | mineBlast | loading | complete
+	player, camera, arsenal: null, enemies: null, counting: false, countdown: 0,
 };
 
+// The game: offline it runs here, the page's ship flown in it by its pilot;
+// online it runs on the server, and this room holds what's drawn of it
+// (net/mirror.js).
+const room = new Room({ scene, effects, sfx, hud, glow }, { seed: game.seed, mirror: !!net });
+const pilot = net ? null : room.join(0, player);
+if (net) {
+	player.predicted = true;
+	net.attach(room, { fx: effects, sfx, hud });
+}
+
 let segLabels = null; // debug: segment numbers at their centres, shown in no-clip (segmentLabels)
-let level, world, levelMeshes, projectiles, pickups, enemies, arsenal, doors, automap, wallEffects, matcens;
+// The room's, for the level now (loadSector).
+let level, world, projectiles, pickups, enemies, doors, wallEffects, matcens;
+let levelMeshes, automap;
 let loading = true;
 const fadeEl = document.getElementById('fade'); // black cover: the exit's fade-out, the mine's destruction
 const redEl = document.getElementById('redout'); // red cover: the mine blowing, after the countdown (under the black)
@@ -100,38 +106,6 @@ const levelName = depth => ONLY && !ONLY_NUM ? (depth === 1 ? ONLY : null)
 // Whether there's a level at this depth. One that fails to load counts as
 // there (loadSector then says why), so it isn't mistaken for the last.
 const hasLevel = depth => levelName(depth) ? levelData(levelName(depth)).then(Boolean, err => { console.error(err); return true; }) : Promise.resolve(false);
-
-async function makeLevel() {
-	const name = levelName(game.depth);
-	const data = name && await levelData(name);
-	if (!data) throw new Error(`no level for sector ${game.depth}` + (name ? ` (assets/levels/${name}.rdl)` : ''));
-	const l = await playableLevel(data);
-	for (const w of l.warnings) console.warn(`${name}: ${w}`);
-	return l;
-}
-
-// gamedata.json's vclips, loaded three ways:
-//   vclipSprite  one looping texture (shots, powerups)
-//   vclipFrames  its frames played once (explosions; Effects.clips)
-// Both null if the clip has no frames, or none load.
-const vclipSprite = (gd, id) => {
-	const vc = gd.vclips?.[id];
-	return vc?.frames?.length ? loadSpriteClip(vc.frames, vc.frame_time) : Promise.resolve(null);
-};
-async function vclipFrames(gd, id) {
-	const vc = gd.vclips?.[id];
-	const frames = vc?.frames?.length && await loadClipFrames(vc.frames);
-	return frames ? { frames, frameTime: vc.frame_time > 0 ? vc.frame_time : 1 / 15, light: vc.light || 0, sound: vc.sound || null } : null;
-}
-
-// A shot's sprite (weaponStats' clip: a vclip, or a still bitmap,
-// 'blob:<id>'), into Projectiles.clips.
-async function loadShotSprite(gd, s) {
-	if (s.clip === null || projectiles.clips.has(s.clip)) return;
-	const tex = typeof s.clip === 'number' ? await vclipSprite(gd, s.clip) : await loadFrameTexture(s.bitmap);
-	if (tex) projectiles.clips.set(s.clip, tex);
-	else console.warn(`weapon ${s.id}'s sprite ${s.clip}: no frames; drawn as a glow`);
-}
 
 // Shaders are compiled while the sector loads, not on first draw (which
 // stalls a frame or more, often mid-fight): everything in the scene, hidden
@@ -202,19 +176,6 @@ function warmTextures() {
 	if (DEBUG) console.log(`textures: ${texs.size} sent in ${(performance.now() - t0).toFixed(0)} ms`);
 }
 
-// Sprite clips for powerup ids: Map(id -> { tex, size, light }). Ids with no
-// clip (unused slots, or frames that failed to load) are left out.
-async function loadPowerupClips(gd, ids) {
-	const clips = new Map();
-	await Promise.all([...new Set(ids)].map(async id => {
-		const pu = gd.powerups?.[id];
-		if (!pu || !(pu.size > 0)) return;
-		const tex = await vclipSprite(gd, pu.vclip);
-		if (tex) clips.set(id, { tex, size: pu.size, light: pu.light > 0 ? pu.light : 0 });
-	}));
-	return clips;
-}
-
 async function loadSector() {
 	loading = true;
 	sfx.stopAll(); // the last sector's sounds end with it
@@ -225,156 +186,63 @@ async function loadSector() {
 	if (levelMeshes) {
 		scene.remove(levelMeshes);
 		levelMeshes.traverse(o => { if (o.geometry) o.geometry.dispose(); });
-		projectiles.clear(); pickups.clear(); enemies.clear(); effects.clear(); wallEffects?.dispose();
 		levelMeshes = null;
 	}
 	if (segLabels) { scene.remove(segLabels); segLabels.children.forEach(s => { s.material.map.dispose(); s.material.dispose(); }); segLabels = null; }
 	const t0 = performance.now();
 	const gd = await gameData();
-	player.setShip(gd);
+	sfx.sounds = gd.sounds ?? null;
+	const shipLoaded = net && modelCopy(gd.player_ship?.model);
+	if (!net && !player.alive) player.score = 0; // (a new game, or the sector again: from nothing)
+	// The room loads the level; its walls are drawn here, with every texture.
 	try {
-		level = await makeLevel();
+		const name = net ? net.level : levelName(game.depth);
+		if (!name) throw new Error(`no level for sector ${game.depth}`);
+		await room.load(name, game.depth, async lvl => {
+			const named = await loadNamedTextures([
+				...lvl.walls.flatMap(w => [w.texture, w.overlay]),
+				...lvl.doors.flatMap(d => d.sides.flatMap(s => [s.texture, s.overlay])),
+			].filter(Boolean));
+			if (DEBUG && named.size) console.info('level texture files:', [...named.keys()].join(', '));
+			const built = buildWorld(lvl, named);
+			levelMeshes = built.meshes;
+			return { world: built.collision, named };
+		});
 	} catch (err) {
 		console.error('could not load the level:', err);
 		hud.message(`SECTOR ${game.depth} FAILED TO LOAD<small>${err.message}</small>`);
 		overlayGo.textContent = 'FAILED TO LOAD';
 		return;
 	}
-	if (net) Object.assign(level, { spawns: [], powerups: [], hostages: [], matcens: [], reactor: null }); // (online: ships only, for now)
-	// The robots' and player's models are started now, so they download
-	// alongside the level's textures (awaited below).
-	const carried = level.spawns.map(s => s.contains).filter(Boolean); // what placed robots carry (see Enemies._leave)
-	const robotsLoaded = loadRobotModels([...level.spawns.map(s => s.id), ...carried.filter(c => c.type === 'robot').map(c => c.id), ...level.matcens.flatMap(m => m.robots)]);
-	const weaponsLoaded = loadPlayerWeapons(gd);
-	const shipLoaded = net && modelCopy(gd.player_ship?.model);
-	sfx.sounds = gd.sounds ?? null;
-	const named = await loadNamedTextures([
-		...level.walls.flatMap(w => [w.texture, w.overlay]),
-		...level.doors.flatMap(d => d.sides.flatMap(s => [s.texture, s.overlay])),
-	].filter(Boolean));
-	if (DEBUG && named.size) console.info('level texture files:', [...named.keys()].join(', '));
-	const built = buildWorld(level, named);
-	world = built.collision;
-	levelMeshes = built.meshes;
-	[doors, wallEffects] = await Promise.all([
-		Doors.create(level, world, named, gd, sfx, effects),
-		WallEffects.create(level, world, effects, sfx),
-	]);
-	doors.onExit = startExit;
-	if (net) doors.openAll();
+	({ level, world, projectiles, pickups, enemies, doors, wallEffects, matcens } = room);
+	enemies.lightAt = (p, out) => dynamicLighting.lightAt(p, out);
+	pickups.viewer = player;
 	if (automap) { setAutomap(false); automap.dispose(); }
 	automap = new Automap(level, doors, glow);
 	levelMeshes.add(doors.group);
 	scene.add(levelMeshes);
-
-	const rand = mulberry32(game.seed + game.depth);
-	projectiles = new Projectiles(scene, world, effects, sfx, glow);
-	projectiles.onWallHit = (tri, p, at) => {
-		const door = doors.shot(tri, p, at, player, say);
-		if (!door) wallEffects.shot(tri, at); // monitors and the like
-		return door;
-	};
-	await robotsLoaded;
-	const pw = await weaponsLoaded;
-	// The sprites below all load at once: shots', explosions', powerups' and
-	// the hostage's.
-	// Explosions: robots', shots' (where they hit), lava's, shot-out walls',
-	// and the matcens' (materializing, the ship hit by one).
-	const wallClips = level.walls.filter(w => w.destroy).map(w => w.destroy.vclip);
-	const explosionIds = [...new Set([...explosionClips(), 0, VOLATILE_CLIP, POWERUP_GONE_CLIP, ...wallClips, MORPH_CLIP, PLAYER_HIT_CLIP, player.deathClip, ...[...pw.weapons.values()].flatMap(s => [s.impact.wallClip, s.impact.robotClip])].filter(c => c !== null))]
-		.filter(id => !effects.clips.has(id));
-	const [, explosions, clips, hostageTex] = await Promise.all([
-		// Shot sprites, the player's and the robots'.
-		Promise.all([...pw.weapons.values(), ...robotShots()].map(s => loadShotSprite(gd, s))),
-		Promise.all(explosionIds.map(id => vclipFrames(gd, id))),
-		loadPowerupClips(gd, [...level.powerups.map(p => p.id), ...dropPowerups(), ...carried.filter(c => c.type === 'powerup').map(c => c.id)]),
-		level.hostages.length ? vclipSprite(gd, HOSTAGE_CLIP) : null,
-	]);
-	explosionIds.forEach((id, i) => {
-		if (explosions[i]) effects.clips.set(id, explosions[i]);
-		else console.warn(`explosion vclip ${id}: no frames`);
-	});
-	// Hostages are picked up like powerups: their clip goes in as 'hostage'.
-	if (level.hostages.length) {
-		if (hostageTex) clips.set('hostage', { tex: hostageTex, size: 5, light: 0 });
-		else console.warn(`hostage vclip ${HOSTAGE_CLIP}: no frames; hostages not placed`);
-	}
-	pickups = new Pickups(scene, effects, sfx, clips);
-	pickups.goneClip = POWERUP_GONE_CLIP;
-	// Powerup pickup sounds and the cloak/invulnerability end sounds, from the data.
-	pickups.sounds = new Map(Object.entries(gd.powerups || {}).map(([id, pu]) => [Number(id), pu.hit_sound]));
-	pickups.sounds.set('hostage', gd.sounds?.[SOUND_HOSTAGE]);
-	player.powerSounds = { cloakOff: gd.sounds?.[SOUND_CLOAK_OFF], invulnerableOff: gd.sounds?.[SOUND_INVULNERABLE_OFF] };
-	enemies = new Enemies(scene, world, level, projectiles, effects, sfx, pickups, rand);
-	enemies.lightAt = (p, out) => dynamicLighting.lightAt(p, out);
-	enemies.passable = (seg, side) => !doors.blocksPassage(seg, side);
-	matcens = new Matcens(level, enemies, effects, sfx, rand);
-	doors.onMatcen = seg => matcens.trigger(seg);
-	arsenal = arsenal || new Arsenal(projectiles, effects, sfx);
-	arsenal.projectiles = projectiles;
-	arsenal.reset();
-	arsenal.setData(pw.weapons, pw.guns);
-	arsenal.onMessage = say;
-	game.enemies = enemies; game.arsenal = arsenal;
-
-	const v = new THREE.Vector3();
-	for (const s of level.spawns) enemies.spawn(v.set(s.position[0], s.position[1], s.position[2]), s.id, s);
-	// The reactor: destroying it opens the reactor doors and starts the
-	// self-destruct countdown; the exit is the way out. In a level with a
-	// boss (gamedata.json's boss) there's no reactor, as in the original:
-	// destroying the boss does that instead (Enemies.update).
-	game.countdown = 0;
+	game.enemies = enemies;
+	game.arsenal = net ? net.arsenal : pilot.arsenal;
 	game.counting = false;
-	const bossLevel = enemies.list.some(e => e.def.boss);
-	if (level.reactor && !bossLevel) enemies.spawnReactor(level.reactor);
-	enemies.onReactorDestroyed = reactorDestroyed;
-	// Powerups where the level places them.
-	let skipped = 0;
-	for (const p of level.powerups) {
-		const k = powerupKind(p.id);
-		if (!k || !clips.has(p.id)) { skipped++; continue; }
-		pickups.spawn(k.kind, v.set(p.position[0], p.position[1], p.position[2]), { ...k, powerup: p.id });
-	}
-	if (skipped) console.warn(`${level.name}: ${skipped} powerup(s) with no known id or no sprite; skipped`);
-	// Hostages, where the level places them, at their size.
-	if (clips.has('hostage')) for (const h of level.hostages) {
-		pickups.spawn('hostage', v.set(h.position[0], h.position[1], h.position[2]), { powerup: 'hostage', size: h.size > 0 ? h.size : undefined, up: h.up, label: 'HOSTAGE RESCUED' });
-	}
-
-	// Keep shields, energy and weapons between sectors unless dead.
-	const carry = player.alive && game.depth > 1 ? {
-		s: player.shields, e: player.energy, primaries: [...player.primaries], secondary: [...player.secondary],
-		laserLevel: player.laserLevel, quad: player.quad, vulcanAmmo: player.vulcanAmmo,
-	} : null;
-	player.level = level;
-	player.startAt(level.start);
-	player.keys = new Set(); // keys are per sector
-	player.hostages = 0;     // hostages on board, this sector
-	if (carry) {
-		player.shields = Math.max(100, carry.s); player.energy = Math.max(100, carry.e);
-		Object.assign(player, { primaries: carry.primaries, secondary: carry.secondary, laserLevel: carry.laserLevel, quad: carry.quad, vulcanAmmo: carry.vulcanAmmo });
-	}
-	// Online the server gives the ship its start; nothing hurts it yet.
-	if (net) try {
-		const w = await net.join(level.name);
-		placeOwn(player, w.you);
-		player.quaternion.fromArray(w.q);
-		player.invuln = Infinity;
+	game.countdown = 0;
+	// Online the server says where the ship starts (its first snapshot).
+	if (net) {
+		player.setShip(room.gd);
+		player.level = level;
+		player.powerSounds = room.powerSounds;
 		otherShip = await shipLoaded;
-	} catch (err) {
-		hud.message(`CAN'T PLAY ONLINE<small>${err.message}</small>`);
-		overlayGo.textContent = 'OFFLINE';
-		return;
+		await net.ready();
 	}
 	shipWas.copy(player.position); // (the camera doesn't sweep over from where the last sector ended)
 	placeCamera();
 
 	trackAnimatedIn(scene); // (animated textures switch these materials between frames)
-	await warmShaders([...pw.weapons.values(), ...robotShots(), { model: otherShip }]);
+	await warmShaders([...room.weapons.weapons.values(), ...robotShots().map(s => ({ model: shotModel(s) })), { model: otherShip }]);
 
 	if (DEBUG) console.log(`sector ${game.depth} (${level.name}): ${level.segments.length} segments, ${level.walls.length} walls, ` +
 		`${level.spawns.length} robots, built in ${(performance.now() - t0).toFixed(0)} ms`);
-	hud.message(`SECTOR ${game.depth}<small>${net ? 'Online: just ships, for now' : `Destroy the ${bossLevel ? 'boss' : 'reactor'}`}</small>`, 3);
+	const bossLevel = enemies.list.some(e => e.def.boss);
+	hud.message(`SECTOR ${game.depth}<small>${net ? 'Online · ' : ''}Destroy the ${bossLevel ? 'boss' : 'reactor'}</small>`, 3);
 	// Out of the black (the exit, the mine's end) at once: seen behind the title screen.
 	fadeEl.style.opacity = 0;
 	redEl.style.opacity = 0;
@@ -411,7 +279,21 @@ document.addEventListener('pointerlockchange', () => {
 });
 renderer.domElement.addEventListener('click', () => { if (!loading && !input.locked && game.state !== 'title') input.requestLock(); });
 
-loadSector();
+// Online, into the game on the server first: it says which level its room
+// is on, and when it goes on to another (null: there are no more).
+if (net) net.join(levelName(game.depth)).then(w => {
+	net.onLevel = (name, depth) => {
+		if (name === null) { allClear(player.score); return; }
+		game.depth = depth;
+		loadSector();
+	};
+	game.depth = w.depth;
+	loadSector();
+}, err => {
+	hud.message(`CAN'T PLAY ONLINE<small>${err.message}</small>`);
+	overlayGo.textContent = 'OFFLINE';
+});
+else loadSector();
 
 // ---------------------------------------------------------------- loop
 // The game runs in fixed steps of TICK seconds (step), as a server will run
@@ -433,28 +315,38 @@ function frame(now) {
 	// last step left them, don't hitch as its frames drift across the steps.
 	// (Online the steps keep to the clock, as the server's do.)
 	if (!net && Math.abs(dt - TICK) < 0.001) dt = TICK;
-	if (net && !loading) net.receive(player, world, shipWas);
+	if (net && !loading) net.receive(player, world, shipWas, ownFlight());
 
-	// Tab: the automap, while flying. The game waits while it's up (online,
-	// just the ship).
+	// Tab: the automap, while flying. Offline the game waits while it's up,
+	// as it does paused; online the room doesn't: the ship coasts meanwhile.
 	if (!loading && automap && input.hit('Tab') && (automap.active || (game.state === 'playing' && player.alive))) setAutomap(!automap.active);
-	const running = !loading && game.state !== 'title' && game.state !== 'paused' && !automap?.active;
+	const flying = !loading && game.state !== 'title' && game.state !== 'paused' && !automap?.active; // (the controls work)
+	const running = flying || (!!net && !loading);
 	if (running) {
-		controls(dt);
+		if (flying) controls(dt);
 		for (tickTime += dt; tickTime >= TICK && !loading; tickTime -= TICK) {
 			shipWas.copy(player.position);
 			time += TICK;
-			const cmd = readCommand();
-			// Online a step is the ship's flight alone, sent as it's flown.
-			if (net) { net.command(cmd, player.quaternion); player.update(TICK, cmd, world, sfx); }
-			else step(TICK, cmd);
+			const cmd = flying ? readCommand() : { ...IDLE, noclip, waiting: game.state === 'title' };
+			// Online the step is the ship's flight, sent as it's flown; the
+			// server's room does the rest.
+			if (net) {
+				net.command(cmd, player.quaternion);
+				if (ownFlight()) player.update(TICK, cmd, world, sfx);
+			} else {
+				cmd.seq = ++seq;
+				room.command(pilot, cmd);
+				room.step();
+			}
+			watch(TICK);
 		}
 		net?.flush();
-	} else {
+	}
+	if (!flying) {
 		if (!loading && automap?.active && game.state !== 'title' && game.state !== 'paused') automap.update(dt, input, player);
 		input.endTick(); // (presses while the game waits don't count)
 	}
-	if (net && !loading) net.frame(dt, scene, otherShip);
+	if (net && !loading) net.frame(dt, otherShip, time);
 	if (!loading) placeCamera();
 	if (running && !loading) view(dt);
 	if (DEBUG && input.hit('KeyH')) hitboxes.visible = !hitboxes.visible;
@@ -481,52 +373,40 @@ function setAutomap(on) {
 	document.body.classList.toggle('automap', on);
 }
 
-// gamedata.json sounds played when a cloak or invulnerability runs out (the
-// original's sound numbers).
-const SOUND_CLOAK_OFF = 161, SOUND_INVULNERABLE_OFF = 163;
-// The ship blowing up: the usual explosion (vclip 0), this big.
-const SHIP_BLAST_SIZE = 12;
-// Hostages: the original's hostage vclip and rescue sound (gamedata.json).
-const HOSTAGE_CLIP = 33, SOUND_HOSTAGE = 91;
-// Points for each hostage on board when the ship exits the mine.
-const HOSTAGE_SCORE = 20000;
-// Powerups dropped in play dematerialize after a while (enemies.js's
-// POWERUP_LIFE) as this vclip: the original's powerup disappearance.
-const POWERUP_GONE_CLIP = 62;
 // Light given off by robots and powerups: this much power per unit of the
 // data's lighting (as shots': BOLT_LIGHT in weapons.js), in these colours.
 const OBJECT_LIGHT = 160, OBJECT_LIGHT_RANGE = 60, ROBOT_LIGHT_COLOR = 0xffeedd, POWERUP_LIGHT_COLOR = 0xffffff;
 // An active matcen's light (matcens.js's MATCEN_LIGHT) is this colour.
 const MATCEN_LIGHT_COLOR = 0xffffff;
-// Robots within this distance hear the ship fire or hit a wall.
-const FIRE_NOISE = 90, BUMP_NOISE = 60;
 
-// The player's weapons from gamedata.json (weaponStats, with their models),
-// and the ship's gun points. Loaded once.
-let playerWeapons = null;
-function loadPlayerWeapons(gd) {
-	playerWeapons ??= (async () => {
-		// Their models load at once; the map keeps playerWeaponIds' order.
-		const ids = [...playerWeaponIds()].filter(id => gd.weapons?.[id] || void console.warn(`player weapon ${id} isn't in gamedata.json`));
-		const weapons = new Map(await Promise.all(ids.map(async id => {
-			const s = weaponStats(id, gd.weapons[id]);
-			if (s.render === 'polymodel') s.model = await weaponModel(id);
-			return [id, s];
-		})));
-		return { weapons, guns: gd.player_ship?.gun_points || [] };
-	})();
-	return playerWeapons;
+// ---------------------------------------------------------------- the room, seen
+// Each step, what the room did (online, as the server last had it), shown
+// and played here: the reactor's destruction and the countdown; the ship
+// destroyed, out through the exit, or lost with the mine.
+function watch(dt) {
+	if (room.counting && !game.counting) reactorDestroyed();
+	tickCountdown(dt);
+	if (room.mineBlown && (game.state === 'playing' || game.state === 'dead')) {
+		// The mine is destroyed: the fade to black.
+		game.state = 'mineBlast';
+		mineRun = { t: MINE_GRACE }; // seconds since zero
+		hud.message('MINE DESTROYED', 3);
+	} else if (player.exited && game.state === 'playing') startExit();
+	else if (!player.alive && game.state === 'playing') {
+		game.state = 'dead';
+		hud.message(`SHIP DESTROYED<small>${net ? 'Another is on its way' : 'Press ENTER to retry the sector'}</small>`);
+	} else if (player.alive && game.state === 'dead') { game.state = 'playing'; hud.message(''); } // (online: a new ship)
+	if (game.state === 'exiting' && exitRun) flyExit(dt);
+	else if (game.state === 'mineBlast' && mineRun) tickMineBlast(dt); // the ship can't move or fire
 }
 
-// ---------------------------------------------------------------- reactor
-// Seconds from the reactor's destruction until the mine blows, as the
-// original: 30 + 15 per difficulty step below Insane (Rookie: 75).
-const COUNTDOWN = 30 + 30 * (5 - 1 - DIFFICULTY) / 2;
+// Whether the page flies its ship (online, ahead of the server): not while
+// the exit's autopilot has it, nor once the mine is gone.
+const ownFlight = () => game.state !== 'exiting' && game.state !== 'mineBlast';
 
+// ---------------------------------------------------------------- reactor
+// The reactor's destruction (room.js starts the countdown), seen and heard.
 function reactorDestroyed() {
-	doors.openReactorDoors();
-	game.countdown = COUNTDOWN;
-	game.counting = true;
 	game.mineBlasts = 0;
 	effects.flash(player.position, 0xffaa66, 3000, 1);
 	sfx.play('bigExplode');
@@ -534,12 +414,12 @@ function reactorDestroyed() {
 	hud.message(`REACTOR DESTROYED<small>Self-destruct in ${COUNTDOWN} seconds · Get to the exit</small>`, 4);
 }
 
-// The countdown runs until the ship is in the exit corridor. From RED_FROM
-// seconds before zero the screen fades to red; from zero, explosions go off
-// on screen (MINE_BLAST_*), and the ship has MINE_GRACE seconds more to make
-// the exit. Then the mine is destroyed: the ship can't move, the screen fades
-// to black (MINE_FADE from zero), held MINE_HOLD seconds, and the next sector
-// loads with a fresh ship (nothing carried over, score 0).
+// The countdown (room.js) shown and played. From RED_FROM seconds before zero
+// the screen fades to red; from zero, explosions go off on screen
+// (MINE_BLAST_*), and the ship has MINE_GRACE seconds more to make the exit.
+// Then the mine is destroyed: the ship can't move, the screen fades to black
+// (MINE_FADE from zero), held MINE_HOLD seconds, and the next sector loads
+// with a fresh ship (nothing carried over, score 0).
 const MINE_FADE = 3;       // seconds to fade to black, from zero
 const MINE_HOLD = 4;       // seconds held black before the next sector
 const MINE_BLAST_FOR = 3, MINE_BLAST_EVERY = 1 / 3; // the explosions: 3 a second for 3 seconds
@@ -552,9 +432,6 @@ const SIREN_EVERY = 0.65, SIREN_AFTER = 5;
 // "self destruct in ten" at SAY_TEN_AT seconds left (it's long: that ends it
 // in time for "nine"), then nine, eight...
 const SOUND_SELF_DESTRUCT = 114, SOUND_SELF_DESTRUCT_IN_10 = 113, SAY_TEN_AT = 13;
-// At zero the ship has this many seconds more to make the exit before the
-// mine goes.
-const MINE_GRACE = 1;
 let mineRun = null;
 // The ship shakes while the countdown runs: every SHAKE_EVERY seconds a
 // random kick to its spin (rad/s about each axis, up to), SHAKE_SLIGHT
@@ -573,8 +450,6 @@ function dimLights() {
 }
 // "Mine destroyed" (nuke01, 10 s long) starts this many seconds before zero.
 const MINE_BLOWN_AT = 3;
-// Robots and the reactor stop shooting this many seconds before zero.
-const HOLD_FIRE_AT = 3;
 function shakeShip(dt) {
 	const t = Math.min(1, Math.max(0, (SHAKE_RAMP - game.countdown) / SHAKE_RAMP));
 	const amp = SHAKE_SLIGHT + (SHAKE_HARD - SHAKE_SLIGHT) * t;
@@ -582,12 +457,12 @@ function shakeShip(dt) {
 }
 
 function tickCountdown(dt) {
-	if (!game.counting || game.state !== 'playing') return;
 	const before = game.countdown;
-	game.countdown = Math.max(-MINE_GRACE, game.countdown - dt); // (below zero: the grace seconds)
+	game.counting = room.counting;
+	game.countdown = room.countdown; // (below zero: the grace seconds)
+	if (!game.counting) return;
 	dimLights();
-	enemies.holdFire = game.countdown <= HOLD_FIRE_AT; // (a new sector's robots shoot again)
-	if (!player.alive) return;
+	if (!player.alive || game.state !== 'playing') return;
 	shakeShip(dt);
 	if (game.countdown < RED_FROM) redEl.style.opacity = RED_MAX * Math.min(1, (RED_FROM - game.countdown) / RED_FROM);
 	if (game.countdown < 0) fadeEl.style.opacity = Math.min(1, -game.countdown / MINE_FADE);
@@ -599,13 +474,6 @@ function tickCountdown(dt) {
 	const secs = Math.ceil(game.countdown);
 	if (secs !== Math.ceil(before) && secs >= 0 && secs < 10) sfx.playId(SOUND_COUNTDOWN_0 + secs);
 	mineBlasts(-game.countdown);
-	if (game.countdown > -MINE_GRACE) return;
-	// The mine is destroyed: the fade to black.
-	game.counting = false;
-	game.state = 'mineBlast';
-	player.invuln = Infinity; // nothing hurts the ship in the fade
-	mineRun = { t: MINE_GRACE }; // seconds since zero
-	hud.message('MINE DESTROYED', 3);
 }
 
 // The explosions due by `t` seconds after zero (game.mineBlasts: those so far).
@@ -633,29 +501,29 @@ function tickMineBlast(dt) {
 	fadeEl.style.opacity = Math.min(1, run.t / MINE_FADE);
 	mineBlasts(run.t);
 	if (run.t < MINE_FADE + MINE_HOLD) return;
-	// Black: on to the next sector, with a fresh ship.
+	// Black: on to the next sector, with a fresh ship (the room lost this
+	// one). Online, once the server's room goes on (net.onLevel).
 	mineRun = null;
-	player.alive = false; // no carry-over
-	nextSector();
+	if (!net) nextSector();
 }
 
-// On to the next sector, with the score so far (none if the ship was lost:
-// the mine blew).
+// Offline: on to the next sector, with the score so far (none if the ship
+// was lost: the mine blew).
 function nextSector() {
-	const score = player.alive ? enemies.score : 0;
 	game.state = 'loading';
 	hasLevel(game.depth + 1).then(more => {
-		if (!more) {
-			game.state = 'complete';
-			fadeEl.style.opacity = 0; // out of the black
-			redEl.style.opacity = 0;
-			hud.message(`ALL SECTORS CLEAR<small>Final score ${score} · Press ENTER to play again</small>`);
-			return;
-		}
+		if (!more) { allClear(player.alive ? player.score : 0); return; }
 		game.depth++;
 		game.state = 'playing';
-		loadSector().then(() => { enemies.score = score; hud.update(0, game); });
+		loadSector();
 	});
+}
+
+function allClear(score) {
+	game.state = 'complete';
+	fadeEl.style.opacity = 0; // out of the black
+	redEl.style.opacity = 0;
+	hud.message(`ALL SECTORS CLEAR<small>Final score ${score}${net ? '' : ' · Press ENTER to play again'}</small>`);
 }
 
 // ---------------------------------------------------------------- exit
@@ -683,10 +551,11 @@ function exitPath(from) {
 
 const sideCenter = (seg, k) => new THREE.Vector3().fromArray(centroid(level.segments[seg].sideCorners[k]));
 
+// The ship is out (room.js): the ride, while the room waits for the rest.
 function startExit() {
-	if (game.state === 'exiting' || game.state === 'loading' || !player.alive) return;
+	game.state = 'exiting';
 	const path = exitPath(player.segment);
-	if (!path) { nextSector(); return; }
+	if (!path) { if (!net) nextSector(); return; }
 	// Through each opening between the path's segments, off-centre by a
 	// random amount within the opening (toward one of its corners).
 	const points = [player.position.clone()];
@@ -706,10 +575,6 @@ function startExit() {
 	points.push(end.lerp(mid, 0.4));
 	const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal');
 	exitRun = { curve, length: curve.getLength(), s: 0, path, reached: -1, fade: -1, up: new THREE.Vector3(0, 1, 0).applyQuaternion(player.quaternion) };
-	game.state = 'exiting';
-	enemies.holdFire = true; // robots left behind stop shooting
-	player.invuln = Infinity;
-	enemies.score += player.hostages * HOSTAGE_SCORE;
 	hud.message(`EXITING MINE${player.hostages ? `<small>${player.hostages} hostage${player.hostages > 1 ? 's' : ''} rescued · ${player.hostages * HOSTAGE_SCORE} points</small>` : ''}`, 3);
 }
 
@@ -768,7 +633,8 @@ function flyExit(dt) {
 	if (run.fade >= 0) {
 		run.fade += dt;
 		fadeEl.style.opacity = Math.min(1, run.fade / EXIT_FADE);
-		if (run.fade >= EXIT_FADE + EXIT_HOLD) { exitRun = null; nextSector(); }
+		// (Online, the next sector once the server's room goes on: net.onLevel.)
+		if (run.fade >= EXIT_FADE + EXIT_HOLD) { exitRun = null; if (!net) nextSector(); }
 	}
 }
 
@@ -895,22 +761,12 @@ function segmentLabels() {
 function controls(dt) {
 	if (game.state !== 'exiting' && game.state !== 'mineBlast' && player.alive) player.turn(dt, input);
 	if (input.hit('KeyY')) player.invertY = !player.invertY;
-	if (DEBUG && !net && input.hit('KeyN')) { player.noclip = !player.noclip; say(player.noclip ? 'NO-CLIP ON' : 'NO-CLIP OFF'); }
-	if (player.noclip && level && !segLabels) segLabels = segmentLabels();
-	if (segLabels) segLabels.visible = player.noclip;
-	if (DEBUG && input.hit('KeyL') && player.alive) {
-		// Debug: every weapon, and all the ammo, energy and shields the ship can carry.
-		Object.assign(player, {
-			primaries: PRIMARIES.map(() => true), laserLevel: LASER_LEVELS, quad: true, vulcanAmmo: VULCAN_MAX,
-			secondary: SECONDARIES.map(w => w.max), energy: Math.max(player.energy, 200),
-			shields: Math.max(player.shields, 200),
-		});
-		say('FULL LOADOUT');
-		sfx.play('switch'); // the weapon-switch sound
-	}
+	if (DEBUG && input.hit('KeyN')) { noclip = !noclip; say(noclip ? 'NO-CLIP ON' : 'NO-CLIP OFF'); }
+	if (noclip && level && !segLabels) segLabels = segmentLabels();
+	if (segLabels) segLabels.visible = noclip;
 	// Enter: the sector again (dead), or the whole run (all clear), with a
-	// fresh ship.
-	if ((game.state === 'dead' || game.state === 'complete') && input.hit('Enter')) {
+	// fresh ship. (Online the room sends a new ship.)
+	if (!net && (game.state === 'dead' || game.state === 'complete') && input.hit('Enter')) {
 		if (game.state === 'complete') game.depth = 1;
 		player.alive = false; // (no carry-over)
 		game.state = 'playing';
@@ -918,10 +774,16 @@ function controls(dt) {
 	}
 }
 
-// A step's controls, from the keys and mouse (what each does: Player.update
-// and Arsenal.update). A press counts once, at the next step.
+// A step's controls, from the keys and mouse (what each does: Player.update,
+// Arsenal.update, and for debugging the room: Room._fly). A press counts
+// once, at the next step.
 const WEAPON_KEYS = [...PRIMARIES, ...SECONDARIES].map(w => w.key);
 const _thrust = new THREE.Vector3();
+// A step with nothing pressed (online, while the controls don't work: the
+// room runs on; waiting: on the title screen, where the ship is safe until
+// it launches). seq: the commands offline, counted.
+const IDLE = { thrust: [0, 0, 0], boost: false, fire: false, firePress: false, missile: false, missilePress: false, flare: 0, bomb: false, select: -1, noclip: false, loadout: false, waiting: false };
+let seq = 0;
 function readCommand() {
 	const hit = code => input.tickPressed.has(code), clicked = input.tickClicked;
 	const cmd = {
@@ -933,42 +795,10 @@ function readCommand() {
 		flare: clicked & 2 ? 2 : hit('KeyG') || hit('Numpad5') ? 1 : 0,
 		bomb: hit('NumLock'),
 		select: WEAPON_KEYS.findLastIndex(hit),
+		noclip, loadout: DEBUG && hit('KeyL'),
 	};
 	input.endTick();
 	return cmd;
-}
-
-// One fixed step of the game (TICK seconds), with the ship's controls `cmd`.
-function step(dt, cmd) {
-	if (game.state === 'exiting') flyExit(dt);
-	else if (game.state === 'mineBlast') tickMineBlast(dt); // the ship can't move or fire
-	else {
-		player.update(dt, cmd, world, sfx);
-		arsenal.update(dt, cmd, player, enemies);
-		if (arsenal.firedThisFrame) enemies.noise(player.position, FIRE_NOISE);
-		if (player.bumped) enemies.noise(player.position, BUMP_NOISE);
-	}
-	enemies.update(dt, player, time);
-	matcens.update(dt, player);
-	projectiles.update(dt, player, enemies);
-	doors.update(dt, player, enemies, say);
-	pickups.update(dt, player, (kind, label, item, flash) => {
-		if (flash) hud.flash(flash);
-		// A weapon already on board, taken as energy.
-		if (kind !== 'energy' && flash === 'energy') { hud.message(`${label}<small>+ENERGY</small>`, 1); return; }
-		hud.message(label ?? { shield: '+SHIELD', energy: '+ENERGY' }[kind], 1);
-		// A better primary is switched to as it's picked up.
-		if (kind === 'primary' && item.slot > arsenal.primary) arsenal.select('primary', item.slot, player);
-	});
-	tickCountdown(dt);
-	if (game.state === 'playing' && !player.alive) {
-		game.state = 'dead';
-		game.countdown = 0;
-		game.counting = false;
-		effects.playClip(player.deathClip, player.position, SHIP_BLAST_SIZE);
-		sfx.play('bigExplode');
-		hud.message('SHIP DESTROYED<small>Press ENTER to retry the sector</small>');
-	}
 }
 
 // Each frame while the game runs, from where things are: effects, lights,
@@ -1020,6 +850,7 @@ Object.defineProperties(game, {
 	scene: { value: scene }, renderer: { value: renderer }, headlight: { value: Object.assign(HEADLIGHT, { light: headlight }) }, hitboxes: { value: hitboxes }, automap: { get: () => automap },
 	setAutomap: { value: setAutomap }, sfx: { value: sfx }, wallEffects: { get: () => wallEffects }, pickups: { get: () => pickups }, matcens: { get: () => matcens }, dynamicLighting: { value: dynamicLighting },
 	start: { value: () => setState('playing') }, // lets automated tests skip pointer lock
-	net: { value: net },
+	net: { value: net }, room: { value: room },
+	noclip: { get: () => noclip, set: on => { noclip = !!on; } }, // (the ship's own noclip is each command's)
 });
 window.game = game;

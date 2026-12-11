@@ -28,8 +28,7 @@ function newShip() {
 test('top speed, and boosted', () => {
 	for (const boost of [false, true]) {
 		const ship = newShip();
-		ship.noclip = true;
-		for (let i = 0; i < 600; i++) ship.update(TICK, { thrust: [0, 0, -1], boost }, world, null);
+		for (let i = 0; i < 600; i++) ship.update(TICK, { thrust: [0, 0, -1], boost, noclip: true }, world, null); // (no walls in the way)
 		// Thrust and drag settle at thrust / drag; in steps of 1/60 s about 2% under it.
 		const top = ship.thrust / ship.drag * (boost ? 1.6 : 1), speed = ship.velocity.length();
 		console.log(`      ${boost ? 'boosted ' : ''}${speed.toFixed(2)} units/s (${top.toFixed(2)} continuous)`);

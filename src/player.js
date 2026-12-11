@@ -83,11 +83,24 @@ export class Player {
 		// about its pitch, yaw and roll axes; it dies away (SPIN_DRAG).
 		this.spin = new THREE.Vector3();
 		this.charging = false; // charging the fusion cannon (no energy trickle meanwhile)
+		this.thrusting = false; // thrust asked for this step (online, others see its engines glow: net/mirror.js)
+		this.boosting = false;  // and with the afterburner
 		// radius (walls), reach (robots, pickups), mass, thrust, drag,
 		// turnMax, wiggle and deathClip come from gamedata (setShip).
 		this.mouseSensitivity = 0.00115;
 		this.invertY = false;
 		this.level = null; // set by the game
+		// Set by the room (room.js): its id there, its sounds (Sfx; those
+		// without a place are its own), hud (its pilot's: message and flash)
+		// and keys (shared by the room's ships). score: points so far.
+		this.id = 0;
+		this.sfx = null;
+		this.hud = null;
+		this.keys = new Set();
+		this.score = 0;
+		// Online, the page's own ship: it flies here ahead of the server, but
+		// only the server hurts it (net/online.js).
+		this.predicted = false;
 		this.reset([0, 0, 0]);
 		this._normals = [];
 		this._tris = [];
@@ -133,12 +146,18 @@ export class Player {
 		this.hurtTimer = 0;
 		this.invuln = 1.5;
 		// Powerups: seconds of cloak and invulnerability left. powerSounds
-		// ({ cloakOff, invulnerableOff }: sound files) are set by main.js.
+		// ({ cloakOff, invulnerableOff }: sound files) are set by the room.
 		this.cloak = 0;
 		this.invulnerable = 0;
 		this.bumped = false; // hit a wall this frame (robots hear it)
 		this._hazardSfx = 0; // throttles the lava and refuel sounds
+		this.hostages = 0;   // on board
+		this.exited = false; // out through the exit (room.js)
+		this.lastSeg = -1;   // the segment it was in (the triggers it flies through: doors.js)
+		this.homingWarn = 0; // (weapons.js)
 	}
+
+	get isShip() { return true; }
 
 	// A new ship at a player start (level.start, or one of level.starts),
 	// facing its way. `level` must be set.
@@ -161,11 +180,12 @@ export class Player {
 		this.spin.z += (Math.random() * 2 - 1) * amount * z;
 	}
 
-	damage(amount, sfx) {
-		if (!this.alive || this.invuln > 0 || this.invulnerable > 0) return;
+	// `sound`: the ship's hurt sound (not for lava and scraping).
+	damage(amount, sound = true) {
+		if (!this.alive || this.invuln > 0 || this.invulnerable > 0 || this.predicted) return;
 		this.shields -= amount;
 		this.hurtTimer = 0.35;
-		sfx?.play('hurt');
+		if (sound) this.sfx?.play('hurt');
 		if (this.shields <= 0) { this.shields = 0; this.alive = false; }
 	}
 
@@ -178,9 +198,13 @@ export class Player {
 	}
 
 	// One step of flight. `cmd`: the step's controls (main.js readCommand):
-	// thrust ([x, y, z] in ship space, at most 1 long) and boost; online also
-	// q, the way the pilot had the ship turned ([x, y, z, w]).
+	// thrust ([x, y, z] in ship space, at most 1 long) and boost; noclip (debug:
+	// through walls); online also q, the way the pilot had the ship turned
+	// ([x, y, z, w]).
 	update(dt, cmd, world, sfx) {
+		this.noclip = !!cmd.noclip;
+		this.thrusting = this.alive && cmd.thrust.some(t => t !== 0);
+		this.boosting = this.thrusting && !!cmd.boost;
 		this.hurtTimer = Math.max(0, this.hurtTimer - dt);
 		this._hazardSfx = Math.max(0, this._hazardSfx - dt);
 		this.invuln = Math.max(0, this.invuln - dt);
@@ -244,15 +268,15 @@ export class Player {
 		// Damaging walls: the worst one touched this frame, per second of contact.
 		const burn = world.damageOf(tris);
 		if (burn > 0 && hurtDt > 0) {
-			this.damage(burn * hurtDt, null);
+			this.damage(burn * hurtDt, false);
 			if (this._hazardSfx === 0) { sfx?.play('lava'); this._hazardSfx = LAVA_SOUND_EVERY; }
 		}
 		// Off the walls, with a small bounce.
 		const worst = slide(v, n, 1.25);
 		if (worst > BUMP_SPEED) this.bumped = true;
-		if (worst > 55 && sfx) {
-			sfx.play('scrape');
-			this.damage((worst - 55) * 0.08, null);
+		if (worst > 55 && hurtDt > 0) {
+			sfx?.play('scrape');
+			this.damage((worst - 55) * 0.08, false);
 		}
 	}
 }

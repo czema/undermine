@@ -43,13 +43,13 @@ const POWERUP_KINDS = {
 };
 export function powerupKind(id) { return POWERUP_KINDS[id] || null; }
 
-// Path distance (in segments) from `from` to every segment; -1 if unreachable.
-// `pass(segment, side)`, if given, says whether a side can be crossed.
+// Path distance (in segments) from `from` (a segment, or a list of them: to
+// the nearest) to every segment; -1 if unreachable. `pass(segment, side)`,
+// if given, says whether a side can be crossed.
 export function bfs(segments, from, pass = null) {
 	const dist = new Int32Array(segments.length).fill(-1);
-	if (from < 0) return dist;
-	const queue = [from];
-	dist[from] = 0;
+	const queue = [];
+	for (const s of [from].flat()) if (s >= 0 && dist[s] < 0) { dist[s] = 0; queue.push(s); }
 	for (let qi = 0; qi < queue.length; qi++) {
 		const s = segments[queue[qi]];
 		for (let k = 0; k < s.neighbors.length; k++) {

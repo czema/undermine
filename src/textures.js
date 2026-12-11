@@ -205,14 +205,15 @@ export async function loadNamedTextures(names) {
 	return out;
 }
 
-function loadImage(url) {
-	return new Promise((resolve, reject) => {
-		const img = new Image();
-		img.onload = () => resolve(img);
-		img.onerror = () => reject(new Error(`could not load ${url}`));
-		img.src = url;
-	});
-}
+let loadImage = url => new Promise((resolve, reject) => {
+	const img = new Image();
+	img.onload = () => resolve(img);
+	img.onerror = () => reject(new Error(`could not load ${url}`));
+	img.src = url;
+});
+// Where there's no Image (a server): `load(url)` resolves to { width,
+// height, data } (RGBA bytes), which alphaAt reads.
+export function setImageLoader(load) { loadImage = load; }
 
 // Alpha (0-255) of a texture's current image at level UV (u, v), where v
 // runs down the image; for hit tests against see-through texels (doors,

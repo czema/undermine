@@ -20,12 +20,28 @@ URL options:
 - `?level=name` plays only `assets/levels/name.rdl`.
 - `?seed=123` fixes the game's random numbers (robot aim, drops, timing).
 - `?px=1` sets the pixel ratio (default: the screen's, at most 1.5).
+- `?debug` turns on the debug keys (H, N, L: see Controls) and timings in the
+  console, offline and online.
 
 ## Play online
 
-Online, the game runs on a server, and each page flies its own ship there.
-For now a room has only ships: there are no robots, and doors stay open. On
-the live site, add `?online`: <https://chet.us/projects/undermine/?online>.
+Online, the game runs on a server, and each page flies its own ship there: up
+to 4 ships play a sector together against its robots. On the live site, add
+`?online`: <https://chet.us/projects/undermine/?online>.
+
+- Doors, keys, triggers, matcens and the reactor's countdown are shared: one
+  ship's key opens its doors for all.
+- Each ship has its own shields, energy, weapons and score (a kill counts for
+  the ship that shot it). Hostages are lost with the ship carrying them.
+- A destroyed ship comes back after 3 seconds at its start, as a new ship.
+- Each sector starts on the title screen, as offline. A ship can't be hurt
+  until its pilot clicks to launch, nor for a moment after.
+- Ships don't hurt each other, and fly through each other.
+- A robot goes after the ship that woke it, then a nearer one it sees, or the
+  one that hit it.
+- The sector ends when every ship still flying is out of the mine, or the mine
+  blows; then all go on to the next sector together.
+- There's no pause, and the automap doesn't stop the game.
 
 To run the server yourself, with Node.js 24:
 
@@ -176,17 +192,19 @@ hostages are lost with the ship.
 | `src/data.js` | Loads `assets/gamedata.json` and the levels through one reader (`fetch` in the browser; `setAssetReader` swaps it). The `textures` table maps the levels' texture ids to image files, with `frame_time` and `frames` for animations. `playableLevel` adds the wall properties (glow, sound, damage). No DOM or three.js. |
 | `src/textures.js` | Loads the level textures from `assets/textures/` and animates them. Also draws the glow sprite. |
 | `src/audio.js` | Sound effects, from the sound files `gamedata.json` lists. |
-| `src/hud.js`, `src/input.js`, `src/main.js` | HUD, input, and the game loop and state. The game runs in fixed steps, 60 a second, each from one command (`readCommand`); the camera is drawn between the last two steps. Online, a step is the ship's flight, sent to the server. |
-| `src/room.js` | A running level, stepped in fixed ticks: for now just its ships, each flown by its pilot's commands. The server runs one for each level being played. |
-| `src/net/protocol.js` | The messages between a page and the server: commands up, snapshots down. |
-| `src/net/online.js` | The page's side of online play: the ship flown at once and corrected from snapshots, the other ships drawn between snapshots, and the lag simulator. |
-| `server/main.js`, `server/env.js` | The game server (Node): the rooms, WebSockets at `/play`, and for local development the game's files. `env.js` lets the game's modules run in Node. |
+| `src/hud.js`, `src/input.js`, `src/main.js` | HUD, input, and the page: the game loop, drawing, and how a sector looks and sounds (title, countdown, exit flight, mine blast). The game runs in fixed steps, 60 a second, each from one command (`readCommand`); the camera is drawn between the last two steps. Offline the page runs the room itself; online a step is the ship's flight, sent to the server. |
+| `src/room.js` | A running level, stepped in fixed ticks: its ships (up to 4, each flown by its pilot's commands), robots, shots, doors, matcens, pickups, the reactor's countdown and the exit, under the co-op rules. Its random numbers come from its seed. It runs in the page offline and on the server online, one for each level being played; there its sounds, effects and HUD messages become events sent to the pages. |
+| `src/net/protocol.js` | The messages between a page and the server: commands up; snapshots down, in binary: the ship's own state, what changed in the room since the last one, and the events. |
+| `src/net/mirror.js` | Online, the page's room kept as the server's from its snapshots, in the same lists the room keeps offline, so it's drawn the same way. Robots and the other ships are drawn 100 ms behind, between snapshots; shots fly on to the server's time. |
+| `src/net/online.js` | The page's side of online play: the connection, the ship flown at once and corrected from snapshots, and the lag simulator. |
+| `server/main.js`, `server/env.js` | The game server (Node): the rooms, WebSockets at `/play`, and for local development the game's files. `env.js` lets the game's modules run in Node: it maps `three`, and reads assets and PNGs (pngjs) from disk. |
 
 ## Tests
 
 ```
 node test/level.test.mjs
 node test/ship.test.mjs
+node test/room.test.mjs
 node test/online.test.mjs
 ```
 
@@ -198,9 +216,17 @@ ship escape the level.
 The ship test flies a ship in Node from fixed commands, the way a server
 will: its top speeds, its turning, and the same commands flying the same path.
 
+The room test runs rooms in Node, as the server does. The same seed and
+commands must play out the same over 60 seconds: robots, ships and shots. Then
+the co-op rules: ships start apart, one ship's key opens a door for another,
+which ship a robot goes after, a destroyed ship comes back, the sector ends
+when all are out, and the mine blows with one ship still in it.
+
 The online test runs the server and two pages' online code in Node, through
-150 ms of simulated lag. Each ship must end exactly where the server has it,
-with no corrections along the way, and each page must see the other's ship.
+150 ms of simulated lag. Each page must have the room as the server does, and
+each ship must end exactly where the server has it. Then, over the network: a
+robot attacks both ships, one ship's key opens a door for the other, a
+destroyed ship comes back, and with both out they go on to the next level.
 
 ## Adding things
 

@@ -1,17 +1,21 @@
 // Run with: node test/online.test.mjs
 // Online play without a browser: the server (server/main.js, here on port
-// 8091) and two pages' worth of net/online.js, each flying and predicting
-// its own ship through 150 ms of simulated lag. Checks that the server flies
-// each ship exactly as its page did (no corrections), and that each page
-// gets the other's ship.
+// 8091) and two pages' worth of net/online.js, each with its room as a page
+// keeps it (net/mirror.js), flying and predicting its own ship through 150 ms
+// of simulated lag. Checks that each page has the room as the server does,
+// that a robot attacks both ships, that one ship's key opens a door for the
+// other, that a destroyed ship comes back, and that once both are out of the
+// mine they go on to the next level together. (The game's rules themselves:
+// test/room.test.mjs.)
 import assert from 'node:assert/strict';
 process.env.PORT = '8091';
-await import('../server/main.js');
+const { rooms } = await import('../server/main.js');
 const { Online } = await import('../src/net/online.js');
-const { placeOwn, readCommand } = await import('../src/net/protocol.js');
+const { readCommand, BUTTONS } = await import('../src/net/protocol.js');
 const { Room, TICK } = await import('../src/room.js');
 const { Player } = await import('../src/player.js');
-const { Quaternion, Vector3 } = await import('three');
+const { LASER_LEVELS, VULCAN_MAX, SECONDARIES } = await import('../src/weapons.js');
+const { Vector3 } = await import('three');
 
 let failures = 0;
 async function test(name, fn) {
@@ -20,27 +24,67 @@ async function test(name, fn) {
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const SERVER = 'ws://127.0.0.1:8091/play';
+const IDLE = { thrust: [0, 0, 0], boost: false, fire: false, firePress: false, missile: false, missilePress: false, flare: 0, bomb: false, select: -1 };
 
-// A page: its own copy of the level (as the room has it: doors open), and its ship.
-const { level, world, gd } = await Room.open('level01');
+// A page: its room (as a page online keeps it: filled from snapshots), its
+// ship, and the HUD messages it was sent.
+const nothing = new Proxy({}, { get: () => () => {} });
 async function page(lag, jitter) {
 	const net = new Online(SERVER, { lag, jitter }), ship = new Player();
-	ship.setShip(gd);
-	ship.level = level;
-	const w = await net.join('level01');
-	placeOwn(ship, w.you);
-	ship.quaternion.fromArray(w.q);
-	ship.invuln = Infinity;
-	return { net, ship, was: ship.position.clone() };
+	const fx = { clips: new Map(), playClip: () => true, flash() {}, sparks() {}, spawn() {}, track: () => ({}), untrack() {} };
+	const room = new Room({ headless: true, effects: fx, sfx: nothing }, { mirror: true });
+	const pg = { net, room, ship, was: new Vector3(), messages: [] };
+	ship.predicted = true;
+	net.attach(room, { fx, sfx: nothing, hud: { message: text => pg.messages.push(text), flash() {} } });
+	const enter = async () => {
+		await room.load(net.level, net.depth);
+		ship.setShip(room.gd);
+		ship.level = room.level;
+		await net.ready();
+		net.receive(ship, room.world, pg.was, true);
+	};
+	net.onLevel = name => { pg.loading = name && enter(); };
+	await net.join('level01');
+	await enter();
+	return pg;
 }
 
+// The pages fly by the clock, as the browser does, for `secs`, or until
+// `until()`: each step, `cmd(step, page)` (none: still).
+async function fly(secs, cmd = () => ({}), until = () => false) {
+	const t0 = performance.now(), steps = Math.round(secs / TICK);
+	for (let done = 0; done < steps && !until();) {
+		await sleep(4);
+		for (const p of pages) p.net.receive(p.ship, p.room.world, p.was, true);
+		for (const due = Math.min(steps, Math.floor((performance.now() - t0) / (TICK * 1000))); done < due; done++) {
+			for (const p of pages) {
+				p.was.copy(p.ship.position);
+				const c = { ...IDLE, ...cmd(done, p) };
+				p.net.command(c, p.ship.quaternion);
+				p.ship.update(TICK, c, p.room.world, null);
+			}
+		}
+		for (const p of pages) { p.net.flush(); p.net.frame(1 / 60, null, 0); }
+	}
+}
+// On the server: ship `s` moved to `pos`, still.
+function put(s, pos) {
+	s.position.copy(pos);
+	s.velocity.set(0, 0, 0);
+	s.segment = s.lastSeg = server.level.segmentAt(pos.x, pos.y, pos.z);
+}
+const ids = list => list.map(x => x.id).sort((a, b) => a - b);
+
 await test('the server takes only well-formed commands', () => {
-	const ok = [1, 0, 0, 0, 0, 1, 0, 0, -1, 0];
+	const ok = [1, 0, 0, 0, 0, 1, 0, 0, -1, 3, 2], bit = k => 1 << BUTTONS.indexOf(k), flare = n => n << BUTTONS.length;
 	assert.ok(readCommand(ok));
-	for (const bad of [null, {}, ok.slice(1), [...ok.slice(0, 9), null], [1, 0, 0, 0, 0, 0, 0, 0, -1, 0], [1, 0, 0, 0, 0, 1, 0, 0, '-1', 0]])
+	for (const bad of [null, {}, ok.slice(1), [...ok.slice(0, 10), null], [1, 0, 0, 0, 0, 0, 0, 0, -1, 0, -1], [1, 0, 0, 0, 0, 1, 0, 0, '-1', 0, -1],
+		[1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 10], [1, 0, 0, 0, 0, 1, 0, 0, -1, 0.5, -1], [1, 0, 0, 0, 0, 1, 0, 0, -1, flare(3), -1]])
 		assert.equal(readCommand(bad), null, JSON.stringify(bad));
-	const long = readCommand([1, 0, 0, 0, 0, 1.5, 3, 0, 4, 1]); // (made a unit quaternion, and thrust 1 long)
-	assert.deepEqual([long.q, long.thrust, long.boost], [[0, 0, 0, 1], [0.6, 0, 0.8], true]);
+	// (Made a unit quaternion, and thrust 1 long.)
+	const c = readCommand([1, 0, 0, 0, 0, 1.5, 3, 0, 4, bit('boost') | bit('fire') | bit('noclip') | bit('waiting') | flare(2), 2]);
+	assert.deepEqual([c.q, c.thrust, c.boost, c.fire, c.missile, c.noclip, c.loadout, c.waiting, c.flare, c.select],
+		[[0, 0, 0, 1], [0.6, 0, 0.8], true, true, false, true, false, true, 2, 2]);
 });
 
 await test('a level that isn\'t there is refused', async () => {
@@ -48,53 +92,120 @@ await test('a level that isn\'t there is refused', async () => {
 });
 
 const pages = [await page(150, 20), await page(150, 20)];
+const server = await rooms.get('level01');
+const ships = pages.map(p => server.pilots.get(p.net.id).ship);
+
 await test('two ships join, at different starts', () => {
 	assert.notEqual(pages[0].net.id, pages[1].net.id);
 	assert.ok(pages[0].ship.position.distanceTo(pages[1].ship.position) > 1);
 });
 
-// Each page flies by the clock, as the browser does: forward, boosted at
-// first, then strafing, then idle (the bob), turning all the while.
-const STEPS = 600, turn = new Quaternion().setFromAxisAngle(new Vector3(0.3, 1, 0).normalize(), 0.01);
-const cmd = i => ({ thrust: i < 240 ? [0, 0, -1] : i < 420 ? [1, 0, 0] : [0, 0, 0], boost: i < 120 });
-const t0 = performance.now();
-for (let done = 0; done < STEPS;) {
-	await sleep(4);
-	for (const p of pages) p.net.receive(p.ship, world, p.was);
-	for (const due = Math.min(STEPS, Math.floor((performance.now() - t0) / (TICK * 1000))); done < due; done++) {
-		for (const [n, p] of pages.entries()) {
-			p.was.copy(p.ship.position);
-			p.ship.quaternion.multiply(n ? turn : turn.clone().invert());
-			const c = cmd(done);
-			p.net.command(c, p.ship.quaternion);
-			p.ship.update(TICK, c, world, null);
-		}
-	}
-	for (const p of pages) { p.net.flush(); p.net.frame(1 / 60, null, null); }
-}
-// The last commands' round trip, and a snapshot of where they left the other ship.
-for (let i = 0; i < 60 && (i < 20 || pages.some(p => p.net.pending.length)); i++) {
-	await sleep(25);
-	for (const p of pages) p.net.receive(p.ship, world, p.was);
-}
-
-await test('each ship is exactly where the server has it, never corrected', async () => {
-	const status = await (await fetch('http://127.0.0.1:8091/status')).json();
-	const ships = status.rooms.find(r => r.level === 'level01').ships;
+await test('each page has the room: its robots, pickups, doors and the other ship', async () => {
+	await fly(0.5);
 	for (const p of pages) {
-		const s = ships.find(s => s.id === p.net.id);
-		assert.equal(p.net.pending.length, 0, 'commands not yet flown');
-		assert.deepEqual(p.ship.position.toArray(), s.position);
-		assert.equal(p.net.stats.corrections, 0, `${p.net.stats.corrections} corrections`);
+		assert.deepEqual([...p.net.mirror.now.ships.keys()], pages.filter(q => q !== p).map(q => q.net.id));
+		assert.deepEqual(ids(p.room.enemies.list), ids(server.enemies.list));
+		assert.deepEqual(ids(p.room.pickups.list), ids(server.pickups.list));
+		assert.deepEqual(p.room.doors.list.map(d => d.state), server.doors.list.map(d => d.state));
+		const e = server.enemies.list[0], mine = p.net.mirror.robots.get(e.id);
+		assert.ok(mine.position.distanceTo(e.position) < 1, 'a robot far from where the server has it');
 	}
-	assert.ok(pages[0].ship.position.distanceTo(pages[1].ship.position) > 1);
 });
 
-await test('each page has the other ship where the server has it', () => {
+// The last commands' round trip (none sent meanwhile); then each page's
+// ship must be exactly where the server has it.
+async function settle() {
+	for (let i = 0; i < 60 && (i < 20 || pages.some(p => p.net.pending.length)); i++) {
+		await sleep(25);
+		for (const p of pages) p.net.receive(p.ship, p.room.world, p.was, true);
+	}
 	for (const [n, p] of pages.entries()) {
-		const other = pages[1 - n], seen = p.net.snaps.at(-1).ships.get(other.net.id);
-		assert.ok(seen, 'not in its snapshots');
-		assert.ok(new Vector3(seen[1], seen[2], seen[3]).distanceTo(other.ship.position) < 0.01, `${seen.slice(1, 4)} for ${other.ship.position.toArray()}`);
+		assert.equal(p.net.pending.length, 0, 'commands not yet flown');
+		assert.ok(p.ship.position.distanceTo(ships[n].position) < 1e-9, `${p.ship.position.toArray()} for ${ships[n].position.toArray()}`);
+	}
+}
+
+await test('each ship is flown where the server has it', async () => {
+	await fly(4, (i, p) => ({ thrust: i < 120 ? [0, 0, -1] : i < 180 ? [p === pages[0] ? 1 : -1, 0, 0] : [0, 0, 0], boost: i < 60 }));
+	await settle();
+	console.log(`      corrections: ${pages.map(p => p.net.stats.corrections).join(', ')} (robots and walls push the ships)`);
+});
+
+await test('debug: no-clip flies a ship through a wall, and L gives it everything', async () => {
+	const p = pages[0], s = ships[0], back = s.position.clone();
+	const fwd = new Vector3(0, 0, -1).applyQuaternion(s.quaternion);
+	const hit = server.world.raycast(s.position.x, s.position.y, s.position.z, fwd.x, fwd.y, fwd.z, 1000);
+	const wall = s.position.clone().addScaledVector(fwd, hit.t);
+	put(s, wall.clone().addScaledVector(fwd, -4));
+	await fly(0.5);
+	await fly(1, (i, q) => q === p ? { thrust: [0, 0, -1], noclip: true } : {});
+	await settle();
+	assert.ok(new Vector3().subVectors(s.position, wall).dot(fwd) > 5, 'the ship didn\'t go through the wall');
+	await fly(0.5, (i, q) => q === p && i === 0 ? { loadout: true } : {});
+	await settle();
+	assert.deepEqual([p.ship.primaries.every(Boolean), p.ship.laserLevel, p.ship.quad, p.ship.vulcanAmmo, p.ship.secondary, p.ship.shields >= 200],
+		[true, LASER_LEVELS, true, VULCAN_MAX, SECONDARIES.map(w => w.max), true]);
+	assert.match(p.messages.join(), /FULL LOADOUT/);
+	put(s, back);
+});
+
+await test('a robot attacks both ships, after the nearer one it sees', async () => {
+	const e = server.enemies.list.find(e => !e.reactor && !e.def.boss && e.def.shot);
+	const seg = server.level.segments[e.segment], next = seg.neighbors.find(n => n >= 0);
+	const far = new Vector3().fromArray(server.level.segments[next].center), near = e.position.clone().lerp(far, 0.4);
+	for (const s of ships) Object.assign(s, { invuln: 0, shields: 200 });
+	put(ships[0], far);
+	server.enemies.noise(far, 1000, ships[0]);
+	await fly(8, () => ({}), () => pages[0].ship.shields < 200);
+	assert.ok(pages[0].ship.shields < 200, 'the first ship isn\'t hit');
+	put(ships[1], near);
+	await fly(8, () => ({}), () => pages[1].ship.shields < 200 && e.target === ships[1]);
+	assert.equal(e.target, ships[1]);
+	assert.ok(pages[1].ship.shields < 200, 'the second ship isn\'t hit');
+	for (const s of ships) s.invuln = Infinity;
+});
+
+await test('one ship\'s key opens a door for the other', async () => {
+	const door = server.doors.list[1], at = door.center.clone().addScaledVector(door.sides[0].normal, ships[1].radius + 0.2);
+	put(ships[1], at);
+	await fly(1);
+	assert.match(pages[1].messages.join(), /RED KEY REQUIRED/);
+	const key = server.pickups.list.find(p => p.kind === 'key' && p.key === 'red');
+	put(ships[0], key.object.position);
+	await fly(1);
+	for (const p of pages) {
+		assert.ok(p.ship.keys.has('red'), 'the key isn\'t on board');
+		assert.ok(!p.room.pickups.list.some(q => q.id === key.id), 'the key is still there');
+	}
+	put(ships[1], at);
+	await fly(1);
+	for (const p of pages) assert.ok(['opening', 'open'].includes(p.room.doors.list[1].state), p.room.doors.list[1].state);
+});
+
+await test('a destroyed ship comes back, at its start', async () => {
+	const p = pages[1], life = p.net.life, start = server.level.starts[server.pilots.get(p.net.id).start];
+	Object.assign(ships[1], { invuln: 0 });
+	ships[1].damage(1e6);
+	await fly(1);
+	assert.equal(p.ship.alive, false);
+	await fly(4, () => ({}), () => p.ship.alive);
+	assert.equal(p.ship.alive, true);
+	assert.notEqual(p.net.life, life);
+	assert.ok(p.ship.position.distanceTo(new Vector3().fromArray(start.position)) < 2);
+});
+
+await test('both out of the mine, both go on to the next level', async () => {
+	server._exit(ships[0]);
+	await fly(0.5);
+	assert.equal(pages[0].room.ended, null);
+	server._exit(ships[1]);
+	await fly(0.5);
+	for (const p of pages) assert.equal(p.room.ended, 'exit');
+	await fly(20, () => ({}), () => pages.every(p => p.room.name === 'level02' && p.room.enemies?.list.length));
+	for (const p of pages) {
+		assert.equal(p.net.level, 'level02');
+		assert.deepEqual(ids(p.room.enemies.list), ids(server.enemies.list));
+		assert.ok(p.ship.alive && !p.ship.exited);
 	}
 });
 

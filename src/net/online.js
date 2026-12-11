@@ -1,46 +1,57 @@
 // Playing online (main.js, ?online): the page's side. Each step's command
 // is flown here at once and sent to the server (command, flush). Snapshots
-// come back 30 a second (receive): the ship is put back where the server
-// has it and the commands the server hadn't flown yet are flown again on
-// top, so it stays where the page had it unless the server disagreed; then
-// the difference eases out (correction). The other ships are drawn INTERP
-// ticks behind the newest snapshot, between the two around then (frame).
+// come back 30 a second: the room's goes into the page's room as it comes
+// (net/mirror.js); for the ship, at the start of the next frame (receive),
+// it's put back where the server has it and the commands the server hadn't
+// flown yet are flown again on top, so it stays where the page had it unless
+// the server disagreed; then the difference eases out (correction). Its
+// shields, weapons and the rest are the server's: only its flight is the
+// page's own, ahead of the server (the server fires its guns, for now).
 //
 // ?lag=150&jitter=20: as if the server were further away: each message
 // waits half of `lag` ms, plus up to `jitter` more at random, each way.
 import * as THREE from 'three';
 import { TICK } from '../room.js';
-import { packCommand, placeOwn } from './protocol.js';
+import { packCommand, readSnapshot, placeOwn, placeYou } from './protocol.js';
+import { Mirror } from './mirror.js';
 
-const INTERP = 6;     // ticks the others are drawn behind the newest snapshot (100 ms)
+const INTERP = 6;     // ticks the room is drawn behind the newest snapshot (100 ms)
 const EASE = 0.1;     // seconds a correction takes to ease out (about)
 const SNAP_OVER = 10; // a correction this far (units) isn't eased: the ship jumps
 const KEEP = 120;     // commands kept to fly again, at most (2 s)
-const TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI); // (a model's front is its +z)
-const _was = new THREE.Vector3(), _d = new THREE.Vector3(), _q = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
+const _was = new THREE.Vector3(), _d = new THREE.Vector3(), _q = new THREE.Quaternion();
 const ticksNow = () => performance.now() / 1000 / TICK;
 
 export class Online {
 	constructor(url, { lag = 0, jitter = 0 } = {}) {
 		Object.assign(this, { url, lag, jitter });
 		this.id = undefined;  // the ship's, once joined
+		this.level = null;    // the room's level, and its sector (depth)
+		this.depth = 1;
 		this.seq = 0;
 		this.pending = [];    // commands the server hadn't flown at the last snapshot
 		this.outbox = [];
-		this.inbox = [];      // snapshots come, not yet taken (receive)
-		this.snaps = [];      // { tick, ships: Map(id -> packOther) }, oldest first
+		this.latest = null;   // the newest snapshot, for the ship (receive)
+		this.mirror = null;   // (attach)
 		this.offset = null;   // the server's tick less ours as snapshots arrive, smoothed
-		this.view = 0;        // the server tick the others are drawn at
+		this.view = 0;        // the server tick the room is drawn at
+		this.life = -1;       // the ship's (protocol.js placeYou): another is a new ship
 		this.correction = new THREE.Vector3(); // added to where the ship is drawn, easing out
-		this.meshes = new Map(); // the others drawn: id -> mesh
+		// The ship's guns as the server has them, for the HUD (Arsenal's).
+		this.arsenal = { primary: 0, secondary: 0, charge: -1, lockTarget: null };
 		this.stats = { sent: 0, received: 0, corrections: 0, since: performance.now() };
+		this.onLevel = null;  // (level, depth): the room went on to another level (null: no more)
 		this.onClose = null;  // the connection dropped
 	}
 
-	// Into the room for level `name`: resolves to the welcome
-	// ({ id, tick, you, q }; protocol.js).
+	// The page's room to fill in, and what events play on ({ fx, sfx, hud }).
+	attach(room, play) { this.mirror = new Mirror(room, play); }
+
+	// Into the game that started on level `name`: resolves to the welcome
+	// ({ id, level, depth }; protocol.js).
 	join(name) {
 		const ws = this.ws = new WebSocket(this.url);
+		ws.binaryType = 'arraybuffer';
 		this._send = delayed(this.lag, this.jitter, text => {
 			if (ws.readyState !== WebSocket.OPEN) return;
 			ws.send(text);
@@ -49,14 +60,12 @@ export class Online {
 		return new Promise((resolve, reject) => {
 			ws.onopen = () => this._send(JSON.stringify({ join: name }));
 			ws.onmessage = delayed(this.lag, this.jitter, e => {
+				if (typeof e.data !== 'string') { this._snapshot(e.data); return; }
 				this.stats.received += e.data.length;
 				const m = JSON.parse(e.data);
-				if (m.s !== undefined) {
-					m.at = ticksNow();
-					if (this.inbox.push(m) > 60) this.inbox.shift(); // (a hidden page draws no frames to take them)
-				}
-				else if (m.welcome) { this.id = m.welcome.id; resolve(m.welcome); }
-				else reject(new Error(m.full ? 'the room is full' : m.error));
+				if (m.welcome) { Object.assign(this, { id: m.welcome.id, level: m.welcome.level, depth: m.welcome.depth }); resolve(m.welcome); }
+				else if (m.level !== undefined) { Object.assign(this, { level: m.level, depth: m.depth, firstState: null }); this.onLevel?.(m.level, m.depth); }
+				else reject(new Error(m.full ? 'the game is full' : m.error));
 			});
 			ws.onclose = () => {
 				reject(new Error('no connection to the server'));
@@ -68,6 +77,28 @@ export class Online {
 	}
 
 	close() { this.closing = true; this.ws?.close(); }
+
+	// The room's level is loaded here: the server sends the room. Resolves
+	// with its first snapshot.
+	ready() {
+		this.mirror.reset(this.id);
+		this.latest = null;
+		this.life = -1;
+		this.pending.length = 0;
+		this._send(JSON.stringify({ ready: this.level }));
+		return new Promise(resolve => { this.firstState = resolve; });
+	}
+
+	_snapshot(data) {
+		this.stats.received += data.byteLength;
+		const snap = readSnapshot(data);
+		const sample = snap.tick - ticksNow();
+		this.offset = this.offset === null ? sample : this.offset + (sample - this.offset) * 0.05;
+		this.mirror.apply(snap);
+		this.latest = snap;
+		this.firstState?.(snap);
+		this.firstState = null;
+	}
 
 	// A step's command (main.js readCommand), with `q`, the ship's
 	// orientation as the page flies it: kept to fly again, and sent (flush).
@@ -86,26 +117,34 @@ export class Online {
 		this.outbox = [];
 	}
 
-	// At the start of a frame: the snapshots come since. The others are kept
-	// for drawing; `ship` goes back to where the newest has it, and the
-	// commands since are flown again on top. `shipWas` (where the camera
-	// comes from: main.js placeCamera) moves with it, so the view doesn't
-	// jump: the difference goes in `correction` and eases out instead.
-	receive(ship, world, shipWas) {
-		let own = null;
-		for (const m of this.inbox) {
-			const sample = m.s - m.at;
-			this.offset = this.offset === null ? sample : this.offset + (sample - this.offset) * 0.05;
-			this.snaps.push({ tick: m.s, ships: new Map(m.ships.map(a => [a[0], a])) });
-			own = m;
+	// At the start of a frame, from the newest snapshot: `ship` as the server
+	// has it. A new ship (destroyed and back, or a new level) is put at its
+	// start, facing its way. Otherwise, while it's `flying` (the page isn't
+	// moving it: the exit), it goes back to where the server has it, and the
+	// commands since are flown again on top. `shipWas` (where the camera comes
+	// from: main.js placeCamera) moves with it, so the view doesn't jump: the
+	// difference goes in `correction` and eases out instead.
+	receive(ship, world, shipWas, flying) {
+		const snap = this.latest;
+		this.latest = null;
+		if (!snap) return;
+		while (this.pending.length && this.pending[0].seq <= snap.ack) this.pending.shift();
+		const life = placeYou(ship, this.arsenal, snap.you, id => this.mirror.robots.get(id) ?? null);
+		if (life !== this.life) {
+			this.life = life;
+			placeOwn(ship, snap.you);
+			ship.quaternion.fromArray(snap.you, 9).normalize(); // (as the server reads it back: readCommand)
+			ship.turnRate.set(0, 0, 0);
+			ship.spin.set(0, 0, 0);
+			shipWas.copy(ship.position);
+			this.correction.set(0, 0, 0);
+			this.pending.length = 0;
+			return;
 		}
-		this.inbox.length = 0;
-		while (this.snaps.length > 2 && this.snaps[1].tick <= this.view) this.snaps.shift();
-		if (!own) return;
-		while (this.pending.length && this.pending[0].seq <= own.ack) this.pending.shift();
+		if (!flying) return;
 		_was.copy(ship.position);
 		_q.copy(ship.quaternion);
-		placeOwn(ship, own.you);
+		placeOwn(ship, snap.you);
 		for (const c of this.pending) ship.update(TICK, c, world, null);
 		ship.quaternion.copy(_q); // (the pilot's, turned since)
 		const off = _d.subVectors(ship.position, _was).length();
@@ -116,26 +155,15 @@ export class Online {
 		this.correction.sub(_d);
 	}
 
-	// Each frame: the tick the others are drawn at (INTERP behind the newest
-	// snapshot, as they've been coming), the correction eased, and the
-	// others drawn, each a copy of `model` in `scene`.
-	frame(dt, scene, model) {
-		if (this.offset !== null) this.view = Math.max(this.view, ticksNow() + this.offset - INTERP);
+	// Each frame: the tick the room is drawn at (INTERP behind the newest
+	// snapshot, as they've been coming), the correction eased, and the room
+	// drawn (the other ships as copies of `model`; `time`: game time).
+	frame(dt, model, time) {
+		if (this.offset === null) return;
+		const now = ticksNow() + this.offset;
+		this.view = Math.max(this.view, now - INTERP);
 		this.correction.multiplyScalar(Math.exp(-dt / EASE));
-		const snaps = this.snaps;
-		if (!snaps.length || !model) return;
-		let b = snaps.findIndex(s => s.tick >= this.view);
-		if (b < 0) b = snaps.length - 1; // (none that new yet: the newest, held)
-		const A = snaps[Math.max(0, b - 1)], B = snaps[b];
-		const k = B.tick > A.tick ? THREE.MathUtils.clamp((this.view - A.tick) / (B.tick - A.tick), 0, 1) : 1;
-		for (const [id, mesh] of this.meshes) if (!B.ships.has(id)) { scene.remove(mesh); this.meshes.delete(id); }
-		for (const [id, b2] of B.ships) {
-			const a2 = A.ships.get(id) ?? b2;
-			let mesh = this.meshes.get(id);
-			if (!mesh) { mesh = model.clone(); scene.add(mesh); this.meshes.set(id, mesh); }
-			mesh.position.set(a2[1] + (b2[1] - a2[1]) * k, a2[2] + (b2[2] - a2[2]) * k, a2[3] + (b2[3] - a2[3]) * k);
-			mesh.quaternion.slerpQuaternions(_qa.fromArray(a2, 4), _qb.fromArray(b2, 4), k).multiply(TURN);
-		}
+		this.mirror.frame(this.view, now, time, dt, model);
 	}
 }
 

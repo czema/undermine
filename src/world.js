@@ -17,9 +17,8 @@ export const mapLight = { value: 1 };
 // textures give off (drawn at least that bright); destroy, an overlay that
 // can be shot out: the wall gets a mesh of its own (wall.mesh); damage,
 // what touching it does (lava; collision.damageOf).
-export function buildWorld(level, named = new Map()) {
-	const collision = levelCollision(level);
-
+// `collision`: the level's (levelCollision), if it has one already.
+export function buildWorld(level, named = new Map(), collision = levelCollision(level)) {
 	// One mesh per texture and overlay (and kind: light panels and the exit
 	// are drawn unlit). Light panels' corners take full light, the exit's none.
 	const groups = new Map();

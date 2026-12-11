@@ -1,0 +1,161 @@
+// Run with: node test/room.test.mjs
+// The room (src/room.js) as the server runs it, without pages: the same seed
+// and commands play out the same, and the co-op rules (shared keys and doors,
+// robots after the ships, ships coming back, the sector's end and what the
+// ships keep, ships safe until their pilots launch).
+import assert from 'node:assert/strict';
+import '../server/env.js';
+const { Room, TICK, COUNTDOWN, MINE_GRACE } = await import('../src/room.js');
+const { Vector3, Quaternion } = await import('three');
+
+let failures = 0;
+async function test(name, fn) {
+	try { await fn(); console.log('ok   ', name); }
+	catch (e) { failures++; console.log('FAIL ', name, '\n     ', e.message); }
+}
+
+// A room with nothing to draw or play; each ship's HUD messages are kept
+// (messages: id -> [text]).
+const messages = new Map();
+const nothing = new Proxy({}, { get: () => () => {} });
+const env = () => ({
+	headless: true, sfx: nothing,
+	effects: { clips: new Map(), playClip(id) { return this.clips.has(id); }, flash() {}, sparks() {}, spawn() {}, track: () => ({}), untrack() {} },
+	forShip: id => ({ sfx: nothing, hud: { message: text => messages.set(id, [...messages.get(id) ?? [], text]), flash() {} } }),
+});
+const command = (i, q, o = {}) => ({ seq: i, q: q.toArray(), thrust: [0, 0, 0], boost: false, fire: false, firePress: false, missile: false, missilePress: false, flare: 0, bomb: false, select: -1, ...o });
+
+// Pilots fly (or sit still) for `secs`: each tick, `cmd(i, pilot)` (none: still).
+function run(room, secs, cmd = () => ({})) {
+	for (let i = 0; i < secs / TICK; i++) {
+		for (const p of room.pilots.values()) room.command(p, command(p.last + 1, p.ship.quaternion, cmd(i, p)));
+		room.step();
+	}
+}
+// A ship moved to `pos`, still (and not setting off triggers on the way).
+function put(room, s, pos) {
+	s.position.copy(pos);
+	s.velocity.set(0, 0, 0);
+	s.segment = s.lastSeg = room.level.segmentAt(pos.x, pos.y, pos.z);
+}
+
+await test('the same seed and commands play out the same', async () => {
+	const turn = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 0.004);
+	const play = async seed => {
+		const room = await Room.open('level01', env(), { seed });
+		room.join(1);
+		// A minute: flying about, turning and firing, which wakes the robots.
+		run(room, 60, (i, p) => { p.ship.quaternion.multiply(turn); return { thrust: i % 600 < 300 ? [0, 0, -1] : [0.5, 0, 0.5], fire: i % 90 < 30, missilePress: i % 400 === 0 }; });
+		return { robots: room.enemies.list.map(e => [e.id, ...e.position.toArray()]), ship: room.pilots.get(1).ship, shots: room.projectiles.list.length };
+	};
+	const [a, b] = [await play(7), await play(7)];
+	assert.ok(a.robots.some((r, i) => i > 0), 'no robots');
+	assert.deepEqual(a.robots, b.robots);
+	assert.deepEqual([a.ship.position.toArray(), a.ship.shields, a.ship.score, a.shots], [b.ship.position.toArray(), b.ship.shields, b.ship.score, b.shots]);
+});
+
+const room = await Room.open('level01', env(), { seed: 3, respawn: 3 });
+const A = room.join(1), B = room.join(2);
+const ship = { A: A.ship, B: B.ship };
+
+await test('ships start at different player starts', () => {
+	assert.ok(ship.A.position.distanceTo(ship.B.position) > 1);
+	assert.equal(room.join(3).start, 2);
+	room.leave(3);
+});
+
+await test('one ship\'s key opens a door for the other', () => {
+	const door = room.doors.list[1], side = door.sides[0];
+	const at = door.center.clone().addScaledVector(side.normal, ship.B.radius + 0.2);
+	put(room, ship.B, at);
+	run(room, 0.2);
+	assert.equal(door.state, 'closed');
+	assert.match(messages.get(2)?.at(-1) ?? '', /RED KEY REQUIRED/);
+	const key = room.pickups.list.find(p => p.kind === 'key' && p.key === 'red');
+	put(room, ship.A, key.object.position);
+	run(room, 0.1);
+	assert.ok(ship.B.keys.has('red'), 'B hasn\'t the key A picked up');
+	put(room, ship.B, at);
+	run(room, 0.2);
+	assert.ok(door.state === 'opening' || door.state === 'open', door.state);
+});
+
+await test('a robot goes after the ship that woke it, then a nearer one it sees', () => {
+	const e = room.enemies.list.find(e => !e.reactor && !e.def.boss);
+	const far = new Vector3(), near = new Vector3();
+	// Ships in the robot's own segment and the one next to it, B the nearer.
+	const seg = room.level.segments[e.segment], next = seg.neighbors.find(n => n >= 0);
+	far.fromArray(room.level.segments[next].center);
+	near.copy(e.position).lerp(far, 0.3);
+	put(room, ship.A, far);
+	room.enemies.noise(ship.A.position, 1000, ship.A);
+	assert.equal(e.target, ship.A);
+	put(room, ship.B, near);
+	run(room, 0.1);
+	assert.equal(e.target, ship.B);
+	// Hit by A, it goes after A.
+	e.damage(0.01, null, null, ship.A);
+	assert.equal(e.target, ship.A);
+});
+
+await test('a destroyed ship comes back after 3 seconds, new, at its start', () => {
+	const life = B.life, score = ship.B.score = 1234;
+	ship.B.secondary[0] = 1;
+	ship.B.invuln = 0; // (a new ship's moment of safety)
+	ship.B.damage(1e6);
+	run(room, 1);
+	assert.equal(ship.B.alive, false);
+	run(room, 2.1);
+	assert.equal(ship.B.alive, true);
+	assert.equal(B.life, (life + 1) & 255);
+	assert.equal(ship.B.shields, 100);
+	assert.equal(ship.B.secondary[0], 6);
+	assert.equal(ship.B.score, score, 'its score is kept');
+	assert.equal(ship.B.keys, room.keys, 'it has the room\'s keys');
+});
+
+await test('the sector ends when every ship still flying is out', () => {
+	room._exit(ship.A);
+	run(room, 0.1);
+	assert.equal(room.ended, null);
+	assert.ok(!room.ships.includes(ship.A), 'out, but still in play');
+	room._exit(ship.B);
+	run(room, 0.1);
+	assert.equal(room.ended, 'exit');
+});
+
+await test('the mine blows with a ship in it: that one starts over, the one out keeps what it had', async () => {
+	await room.load('level01', 1);
+	room._exit(ship.A);
+	ship.A.shields = 150;
+	ship.A.secondary[0] = 1;
+	room._reactorDestroyed();
+	run(room, COUNTDOWN + MINE_GRACE + 0.1);
+	assert.equal(room.ended, 'blown');
+	assert.equal(ship.B.alive, false);
+	await room.load('level02', 2);
+	assert.deepEqual([ship.A.shields, ship.A.secondary[0]], [150, 1]);
+	assert.deepEqual([ship.B.alive, ship.B.shields, ship.B.secondary[0]], [true, 100, 6]);
+	assert.equal(room.ended, null);
+	assert.equal(ship.A.exited, false);
+});
+
+await test('a ship is safe until its pilot launches, then has a new ship\'s grace', () => {
+	// (Just into level02: both pages on the title screen.)
+	run(room, 3, () => ({ waiting: true }));
+	for (const s of [ship.A, ship.B]) {
+		const before = s.shields;
+		assert.equal(s.invuln, 1.5);
+		s.damage(10);
+		assert.equal(s.shields, before, 'hurt while waiting');
+	}
+	run(room, 2); // launched: the grace runs out
+	run(room, 0.5, () => ({ waiting: true })); // (and isn't had again)
+	const before = ship.B.shields;
+	assert.equal(ship.B.invuln, 0);
+	ship.B.damage(10);
+	assert.equal(ship.B.shields, before - 10);
+});
+
+console.log(failures ? `\n${failures} FAILED` : '\nall passed');
+process.exit(failures ? 1 : 0);
