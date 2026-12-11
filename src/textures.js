@@ -1,5 +1,6 @@
 // Textures, loaded from image files in assets/textures/.
 import * as THREE from 'three';
+import { ASSETS, gameData, textureTable } from './data.js';
 
 // Images flagged "supertransparent" in gamedata.json have three alpha
 // values: 255 opaque, 0 transparent (shows the texture underneath) and 1, a
@@ -34,38 +35,20 @@ export function loadGlowTexture() {
 	return t;
 }
 
-// Game data (assets/gamedata.json): every table from the PIG, keyed by the
-// ids RDL files use. File paths in it are relative to assets/.
-export const ASSETS = 'assets/';
-let gameDataPromise;
-const holeFiles = new Set(); // image files with hole pixels (supertransparent)
-export function gameData() {
-	gameDataPromise ??= fetch(`${ASSETS}gamedata.json`)
-		.then(res => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
-		.catch(err => { console.warn(`${ASSETS}gamedata.json:`, err.message); return {}; })
-		.then(data => {
-			for (const t of Object.values(data.textures ?? {}))
-				if (t?.supertransparent) for (const f of [t.file, ...(t.frames || [])]) if (f) holeFiles.add(f);
-			return data;
-		});
-	return gameDataPromise;
-}
+// Image files with hole pixels (supertransparent in gamedata.json): a Set,
+// once the data is in.
+let holeFiles;
+const holesIn = () => holeFiles ??= gameData().then(data => {
+	const files = new Set();
+	for (const t of Object.values(data.textures ?? {}))
+		if (t?.supertransparent) for (const f of [t.file, ...(t.frames || [])]) if (f) files.add(f);
+	return files;
+});
 
-// Level textures come from gamedata.json's textures table, keyed by id:
-//   "13":  { "file": "textures/rock014.png", "lighting": 0, "damage": 0 }
-//   "327": { "file": "textures/arw01_0.png", ..., "effect": 0 }   animated
-// An animated texture plays its effect (gamedata.json effects[effect]):
-// the effect's frames, looping, frame_time seconds each (the texture's own
-// frames and frame_time if the effect has none). From the effect, too:
-//   crit_effect   frames shown instead while the mine counts down
-//   destroyed_*   shooting it out (see walleffects.js)
-//   sound         a sound looping where it is on a wall (walleffects.js)
-// From the texture: lighting (the light it gives off; world.js draws it at
-// least that bright), damage, and volatile (or flags bit 1).
-// Each entry also gets a name: its file without folder, ".png" or a trailing
-// "_0" (rock014, arw01). Levels refer to textures by these names; a name
-// with no entry falls back to assets/textures/<name>.png.
-// Results (including misses) are cached, so each file is requested once.
+// Level textures by name, from gamedata.json's textures table (data.js
+// textureTable): a name with no entry falls back to
+// assets/textures/<name>.png. Results (including misses) are cached, so each
+// file is requested once.
 export const ANIM_FPS = 8;
 // Animated textures. `tex` is the one handed out (materials are made with
 // it); each frame is its own texture (texs, critTexs), sent to the GPU once,
@@ -87,48 +70,6 @@ function addAnimated(a) {
 	a.shown = a.texs[0];
 	animated.push(a);
 	for (const t of [a.tex, ...a.texs, ...(a.critTexs || [])]) animatedByTex.set(t, a); // (a material may show any of them)
-}
-
-const has = x => x !== undefined && x !== null;
-
-function entryFiles(v, data) {
-	if (!v || typeof v !== 'object') return null;
-	const effects = data.effects ?? {};
-	const ef = has(v.effect) ? effects[v.effect] : null;
-	const anim = ef?.frames?.length ? ef : v;
-	const files = Array.isArray(anim.frames) && anim.frames.length ? anim.frames : v.file ? [v.file] : [];
-	const crit = ef && has(ef.crit_effect) ? effects[ef.crit_effect] : null;
-	return {
-		files, fps: anim.frame_time > 0 ? 1 / anim.frame_time : 0,
-		lighting: v.lighting ?? 0, damage: v.damage ?? 0, volatile: !!v.volatile || !!(v.flags & 1),
-		crit: crit?.frames?.length ? { files: crit.frames, fps: crit.frame_time > 0 ? 1 / crit.frame_time : 0 } : null,
-		sound: ef?.sound || null,
-		// Shot out: the explosion (a vclip, this big), then the destroyed
-		// texture (`texture`: its name, filled in by textureTable).
-		destroy: ef && has(ef.destroyed_texture) ? {
-			textureId: ef.destroyed_texture, texture: null, vclip: has(ef.destroyed_vclip) ? ef.destroyed_vclip : null, size: ef.destroyed_size || 0,
-		} : null,
-	};
-}
-
-const nameOf = file => file.replace(/^.*\//, '').replace(/\.[^.]*$/, '').replace(/_0$/, '');
-
-let table;
-// { byId: Map(id -> name), byName: Map(name -> { files, fps, lighting, damage, volatile }) }
-export function textureTable() {
-	table ??= gameData().then(data => {
-		const byId = new Map(), byName = new Map();
-		for (const [id, v] of Object.entries(data.textures ?? {})) {
-			const e = entryFiles(v, data);
-			if (!e || !e.files.length) { console.warn(`gamedata.json: texture ${id} has no file`); continue; }
-			const name = nameOf(e.files[0]);
-			byId.set(Number(id), name);
-			if (!byName.has(name) || e.files.length > byName.get(name).files.length) byName.set(name, e);
-		}
-		for (const e of byName.values()) if (e.destroy) e.destroy.texture = byId.get(e.destroy.textureId) ?? null;
-		return { byId, byName };
-	});
-	return table;
 }
 
 async function loadFrames(name, files) {
@@ -154,7 +95,8 @@ async function loadNamed(name) {
 	if (entry) {
 		const frames = await loadFrames(name, entry.files);
 		if (!frames.length) return null;
-		const tex = toTexture(frames[0], entry.files.some(f => holeFiles.has(f)));
+		const holes = await holesIn();
+		const tex = toTexture(frames[0], entry.files.some(f => holes.has(f)));
 		// Its countdown frames, if they match its size.
 		let crit = entry.crit && await loadFrames(name, entry.crit.files);
 		if (crit && !(crit.length && crit[0].width === frames[0].width && crit[0].height === frames[0].height)) {
@@ -191,9 +133,9 @@ export function loadSpriteClip(frames, frameTime) {
 // switched by the game rather than by time). Null if it can't be loaded.
 const frameCache = new Map();
 export function loadFrameTexture(file) {
-	if (!frameCache.has(file)) frameCache.set(file, gameData()
-		.then(() => loadImage(ASSETS + file))
-		.then(img => toTexture(img, holeFiles.has(file)), err => { console.warn(err.message); return null; }));
+	if (!frameCache.has(file)) frameCache.set(file, holesIn()
+		.then(holes => loadImage(ASSETS + file).then(img => toTexture(img, holes.has(file))))
+		.catch(err => { console.warn(err.message); return null; }));
 	return frameCache.get(file);
 }
 

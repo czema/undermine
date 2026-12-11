@@ -1,4 +1,6 @@
-// Six-degrees-of-freedom ship. The camera *is* the ship.
+// Six-degrees-of-freedom ship. Its flight runs in the game's fixed steps,
+// from each step's command (update); its turning is the client's own, each
+// frame (turn). The camera follows it (main.js placeCamera).
 import * as THREE from 'three';
 import { SEG_ENERGY } from './rdl.js';
 import { slide } from './collision.js';
@@ -60,11 +62,11 @@ export const boosting = input => input.down('ShiftLeft') || input.down('ShiftRig
 const ZERO = new THREE.Vector3();
 
 export class Player {
-	constructor(camera) {
-		this.camera = camera;
-		this.position = camera.position;
-		this.quaternion = camera.quaternion;
+	constructor() {
+		this.position = new THREE.Vector3();
+		this.quaternion = new THREE.Quaternion();
 		this.velocity = new THREE.Vector3();
+		this.flown = 0; // seconds of flight (the idle bob's clock)
 		this.turnRate = new THREE.Vector3(); // keyboard pitch/yaw/roll, smoothed
 		// Turning knocked into the ship (the fusion cannon), radians per second
 		// about its pitch, yaw and roll axes; it dies away (SPIN_DRAG).
@@ -148,7 +150,17 @@ export class Player {
 		if (this.shields <= 0) { this.shields = 0; this.alive = false; }
 	}
 
-	update(dt, input, world, sfx) {
+	// Turning, each frame while the ship is under control: the mouse is
+	// direct, the keys ramp up for precision, and turning knocked into it
+	// (spin) dies away.
+	turn(dt, input) {
+		steer(this.quaternion, input, this.turnRate, dt, this.mouseSensitivity, this.invertY, this.turnMax, this.spin);
+		this.spin.multiplyScalar(Math.exp(-SPIN_DRAG * dt));
+	}
+
+	// One step of flight. `cmd`: the step's controls (main.js readCommand):
+	// thrust ([x, y, z] in ship space, at most 1 long) and boost.
+	update(dt, cmd, world, sfx) {
 		this.hurtTimer = Math.max(0, this.hurtTimer - dt);
 		this._hazardSfx = Math.max(0, this._hazardSfx - dt);
 		this.invuln = Math.max(0, this.invuln - dt);
@@ -168,16 +180,13 @@ export class Player {
 			return;
 		}
 
-		// Rotation: mouse is direct, keys ramp up for precision.
-		steer(this.quaternion, input, this.turnRate, dt, this.mouseSensitivity, this.invertY, this.turnMax, this.spin);
-		this.spin.multiplyScalar(Math.exp(-SPIN_DRAG * dt));
-
 		// Thrust in ship space.
-		thrustInput(input, _v).applyQuaternion(this.quaternion).multiplyScalar(this.thrust * (boosting(input) ? 1.6 : 1) * dt);
+		this.flown += dt;
+		_v.fromArray(cmd.thrust).applyQuaternion(this.quaternion).multiplyScalar(this.thrust * (cmd.boost ? 1.6 : 1) * dt);
 		this.velocity.add(_v);
 		// With no thrust asked for, the ship bobs up and down (BOB_PERIOD).
 		if (_v.lengthSq() === 0) this.velocity.addScaledVector(_up.set(0, 1, 0).applyQuaternion(this.quaternion),
-			this.wiggle * BOB_PUSH * Math.sin(performance.now() / 1000 * 2 * Math.PI / BOB_PERIOD) * dt);
+			this.wiggle * BOB_PUSH * Math.sin(this.flown * 2 * Math.PI / BOB_PERIOD) * dt);
 		this.velocity.multiplyScalar(Math.exp(-this.drag * dt));
 
 		this._move(dt, world, sfx, dt);

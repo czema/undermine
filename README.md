@@ -131,12 +131,12 @@ hostages are lost with the ship.
 | File | What it does |
 |---|---|
 | `src/rdl.js` | Reads `.rdl` level files into level data. Pure JS. |
-| `src/levelimport.js` | Turns level data into a playable level: neighbour links, point-in-segment lookup, start, spawns. Pure JS. |
+| `src/levelimport.js` | Turns level data into a playable level: neighbour links, point-in-segment lookup, player starts, spawns. Pure JS. |
 | `src/levelutil.js` | Seeded random numbers, segment path distances (BFS) and the step down them, powerup kinds, face geometry. Pure JS. |
-| `src/collision.js` | Static-world collision. A spatial hash of triangles, sphere sliding (`moveSphere`), and raycasts (`raycast`, `lineClear`). Pure JS. |
+| `src/collision.js` | Static-world collision. A spatial hash of triangles, sphere sliding (`moveSphere`), and raycasts (`raycast`, `lineClear`); `levelCollision` builds it for a level. Pure JS. |
 | `src/world.js` | Builds the render meshes and collision from a level, with the one material walls and doors share (`levelMaterial`): editor light per vertex, overlays in the same pass. |
-| `src/player.js` | Ship flight: quaternion rotation, inertia, and wall slide/bounce. |
-| `src/weapons.js` | Projectiles for both sides. Each frame tests the swept path against walls and target spheres. Also the player's arsenal. |
+| `src/player.js` | Ship flight: quaternion rotation, inertia, and wall slide/bounce. Turning is per frame (`turn`); flight is per step, from the step's command (`update`). |
+| `src/weapons.js` | Projectiles for both sides. Each step tests the swept path against walls and target spheres. Also the player's arsenal, run from the step's command. |
 | `src/enemies.js` | Robot models, AI, and pickups. Robots fight when they can see you. Otherwise each acts on its behaviour from the level (still, normal, run or station), finding its way along the segment graph. |
 | `src/robots.js`, `src/matcens.js` | What the robot data doesn't say (model scale, glow), and matcens. |
 | `src/effects.js` | Pooled sprites for sparks and explosions, and the lights of explosions, shots and flares. |
@@ -145,20 +145,25 @@ hostages are lost with the ship.
 | `src/walleffects.js` | Monitors that can be shot out, and effect sounds (fans). |
 | `src/automap.js` | The automap. |
 | `src/gltf.js`, `src/hitboxes.js` | The glTF model reader, and the debug hitbox overlay. |
-| `src/textures.js` | Loads `assets/gamedata.json` and the level textures from `assets/textures/`: the `textures` table maps the levels' texture ids to image files, with `frame_time` and `frames` for animations. Also draws the glow sprite. |
+| `src/data.js` | Loads `assets/gamedata.json` and the levels through one reader (`fetch` in the browser; `setAssetReader` swaps it). The `textures` table maps the levels' texture ids to image files, with `frame_time` and `frames` for animations. `playableLevel` adds the wall properties (glow, sound, damage). No DOM or three.js. |
+| `src/textures.js` | Loads the level textures from `assets/textures/` and animates them. Also draws the glow sprite. |
 | `src/audio.js` | Sound effects, from the sound files `gamedata.json` lists. |
-| `src/hud.js`, `src/input.js`, `src/main.js` | HUD, input, and the game loop and state. |
+| `src/hud.js`, `src/input.js`, `src/main.js` | HUD, input, and the game loop and state. The game runs in fixed steps, 60 a second, each from one command (`readCommand`); the camera is drawn between the last two steps. |
 
 ## Tests
 
 ```
 node test/level.test.mjs
+node test/ship.test.mjs
 ```
 
 For every `assets/levels/*.rdl`, the tests check that it imports cleanly, every
 texture id is in `gamedata.json`, every segment is reachable, the start is
 clear, walls face inward, and that 1,000 high-speed collisions never let a
 ship escape the level.
+
+The ship test flies a ship in Node from fixed commands, the way a server
+will: its top speeds, its turning, and the same commands flying the same path.
 
 ## Adding things
 

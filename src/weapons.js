@@ -558,13 +558,19 @@ export class Arsenal {
 		}
 	}
 
-	update(dt, input, player, enemies) {
+	// One step. `cmd`: the step's controls (main.js readCommand): fire and
+	// missile (held), firePress and missilePress (pressed since the last
+	// step), flare (pressed: 1 by key, 2 by the middle button), bomb, and
+	// select (a weapon key pressed: PRIMARIES then SECONDARIES; -1 none).
+	update(dt, cmd, player, enemies) {
 		this.cooldown -= dt;
 		this.missileCooldown -= dt;
 		this.flareCooldown -= dt;
 		this.firedThisFrame = false;
-		PRIMARIES.forEach((w, i) => { if (input.hit(w.key)) this.select('primary', i, player); });
-		SECONDARIES.forEach((w, i) => { if (input.hit(w.key)) this.select('secondary', i, player); });
+		if (cmd.select >= 0) {
+			const p = cmd.select < PRIMARIES.length;
+			this.select(p ? 'primary' : 'secondary', p ? cmd.select : cmd.select - PRIMARIES.length, player);
+		}
 
 		// Homing secondaries lock on to the robot in the sights.
 		const sec = this.weapons.get(SECONDARIES[this.secondary].weapon);
@@ -573,12 +579,12 @@ export class Arsenal {
 
 		const w = PRIMARIES[this.primary];
 		const s = this.primaryStats(this.primary, player);
-		const want = (input.buttons & 1) || input.down('ControlLeft') || input.down('KeyJ');
-		if (s && w.charge) this._fusion(dt, want, input, w, s, player);
+		const want = cmd.fire;
+		if (s && w.charge) this._fusion(dt, want, cmd.firePress, w, s, player);
 		else if (s && want && this.cooldown <= 0) {
 			const short = w.ammo ? player.vulcanAmmo < s.ammo : player.energy < s.energy;
 			if (short) {
-				if (input.clicked & 1) this.sfx.play('empty');
+				if (cmd.firePress) this.sfx.play('empty');
 			} else {
 				if (w.ammo) player.vulcanAmmo -= s.ammo; else player.energy -= s.energy;
 				this.cooldown = s.wait;
@@ -587,10 +593,10 @@ export class Arsenal {
 		}
 
 		// Flares: middle button, G or numpad 5; one per click, every fire_wait at most.
-		if ((input.clicked & 2) || input.hit('KeyG') || input.hit('Numpad5')) this._fireFlare(player, !!(input.clicked & 2));
+		if (cmd.flare) this._fireFlare(player, cmd.flare === 2);
 
 		// Num Lock drops a proximity bomb, whichever secondary is selected.
-		if (input.hit('NumLock') && this.missileCooldown <= 0) {
+		if (cmd.bomb && this.missileCooldown <= 0) {
 			const b = SECONDARIES.findIndex(w => w.proximity), bs = this.weapons.get(SECONDARIES[b].weapon);
 			if (player.secondary[b] > 0 && bs) {
 				player.secondary[b]--;
@@ -603,8 +609,8 @@ export class Arsenal {
 		// Secondaries: right button, or K. Held down, it keeps
 		// firing, one every fire_wait. Running out ends the hold, so the next
 		// kind (selected automatically) waits for a new press.
-		const missilePress = (input.clicked & 4) || input.hit('KeyK');
-		const missileDown = (input.buttons & 4) || input.down('KeyK');
+		const missilePress = cmd.missilePress;
+		const missileDown = cmd.missile;
 		if (missilePress) this.missileHold = true;
 		const wantMissile = this.missileHold && (missileDown || missilePress); // a click shorter than a frame still fires
 		if (!missileDown) this.missileHold = false;
@@ -634,9 +640,9 @@ export class Arsenal {
 
 	// Fusion: holding the trigger charges it (draining energy); letting go
 	// fires, harder the longer it charged.
-	_fusion(dt, want, input, w, s, player) {
+	_fusion(dt, want, press, w, s, player) {
 		if (want && this.charge < 0 && this.cooldown <= 0) {
-			if (player.energy < FUSION_START) { if (input.clicked & 1) this.sfx.play('empty'); return; }
+			if (player.energy < FUSION_START) { if (press) this.sfx.play('empty'); return; }
 			player.energy -= FUSION_START;
 			this.charge = 0;
 			this.fusionTick = 0;

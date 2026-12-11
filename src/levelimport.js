@@ -161,21 +161,25 @@ export function importLevel(data) {
 		return found >= 0 ? found : prev;
 	};
 
+	// A start position `pos` in the level: its segment, and the position,
+	// moved to the segment's centre if it's on (or near) the segment's
+	// boundary, which would put the ship in a wall. Null if it's outside
+	// every segment.
+	const startAt = pos => {
+		const seg = pos ? segmentAt(pos[0], pos[1], pos[2]) : -1;
+		if (seg < 0) return null;
+		const s = segments[seg];
+		const clearance = Math.min(...s.planes.map(p => p[0] * pos[0] + p[1] * pos[1] + p[2] * pos[2] + p[3]));
+		return { segment: seg, position: clearance < 3 ? s.center.slice() : pos.slice() };
+	};
 	// Start: the authored start position, if there's one inside the level.
-	let startSeg = data.start ? segmentAt(data.start[0], data.start[1], data.start[2]) : -1;
-	let startPos = data.start?.slice();
-	if (startSeg < 0) {
+	let start = startAt(data.start);
+	if (!start) {
 		warnings.push('no start position inside a segment; using segment 0');
-		startSeg = 0;
-		startPos = segments[0].center.slice();
-	} else {
-		// A start on (or near) the segment's boundary would put the ship in a wall.
-		const s = segments[startSeg];
-		const clearance = Math.min(...s.planes.map(p => p[0] * startPos[0] + p[1] * startPos[1] + p[2] * startPos[2] + p[3]));
-		if (clearance < 3) startPos = s.center.slice();
+		start = { segment: 0, position: segments[0].center.slice() };
 	}
 
-	const dist = bfs(segments, startSeg);
+	const dist = bfs(segments, start.segment);
 	const unreachable = dist.filter(d => d < 0).length;
 	if (unreachable) warnings.push(`${unreachable} segment(s) unreachable from the start`);
 
@@ -209,7 +213,13 @@ export function importLevel(data) {
 		doors, doorAt, triggers, sideTriggers, reactorLinks: data.reactorLinks || [],
 		// Materialization centres: { segment, robots: [robot ids] } (rdl.js).
 		matcens: (data.matcens || []).filter(m => segments[m.segment]),
-		start: { segment: startSeg, position: startPos, facing: data.startFacing ?? null },
+		start: { ...start, facing: data.startFacing ?? null },
+		// Every player start inside the level (the first is `start`), for
+		// more ships: segment, position and facing ({ up, forward }).
+		starts: (data.starts || []).map(s => {
+			const at = startAt(s.position);
+			return at && { ...at, facing: { up: s.up, forward: s.forward } };
+		}).filter(Boolean),
 		segmentAt, trackSegment,
 	};
 }

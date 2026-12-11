@@ -1,14 +1,13 @@
 import * as THREE from 'three';
 import { mulberry32, powerupKind, bfs, downhill, centroid } from './levelutil.js';
-import { importLevel } from './levelimport.js';
 import { buildWorld, mapLight } from './world.js';
-import { loadGlowTexture, loadNamedTextures, updateAnimatedTextures, setCritical, textureTable, gameData, loadSpriteClip, loadClipFrames, loadFrameTexture, trackAnimatedIn, animationFrames } from './textures.js';
-import { parseRdl, rdlToLevel } from './rdl.js';
+import { loadGlowTexture, loadNamedTextures, updateAnimatedTextures, setCritical, loadSpriteClip, loadClipFrames, loadFrameTexture, trackAnimatedIn, animationFrames } from './textures.js';
+import { gameData, levelData, playableLevel } from './data.js';
 import { Input } from './input.js';
 import { Sfx, SOUND_COUNTDOWN_0 } from './audio.js';
 import { Effects } from './effects.js';
 import { DynamicLighting } from './dynlight.js';
-import { Player } from './player.js';
+import { Player, thrustInput, boosting } from './player.js';
 import { Projectiles, Arsenal, playerWeaponIds, weaponStats, PRIMARIES, SECONDARIES, LASER_LEVELS, VULCAN_MAX, VOLATILE_CLIP } from './weapons.js';
 import { Enemies, Pickups, robotShots, dropPowerups, explosionClips, loadRobotModels, weaponModel, faceAlong } from './enemies.js';
 import { DIFFICULTY } from './robots.js';
@@ -61,7 +60,7 @@ const input = new Input(renderer.domElement);
 const sfx = new Sfx();
 const effects = new Effects(scene, glow);
 effects.sfx = sfx; // explosion clips play their sounds
-const player = new Player(camera);
+const player = new Player();
 const hud = new Hud();
 const hitboxes = new Hitboxes(scene);
 hitboxes.visible = params.has('hitbox'); // H toggles
@@ -87,32 +86,16 @@ const ONLY = params.get('level');
 const ONLY_NUM = /^level(\d+)$/.exec(ONLY || '')?.[1];
 const levelName = depth => ONLY && !ONLY_NUM ? (depth === 1 ? ONLY : null)
 	: `level${String((ONLY_NUM ? Number(ONLY_NUM) - 1 : 0) + depth).padStart(2, '0')}`;
-const levelCache = new Map();
-
-// Resolves to the level data, or null if that level doesn't exist.
-function fetchLevel(name) {
-	if (!levelCache.has(name)) {
-		levelCache.set(name, (async () => {
-			const res = await fetch(`assets/levels/${name}.rdl`);
-			if (res.status === 404) return null;
-			if (!res.ok) throw new Error(`assets/levels/${name}.rdl: HTTP ${res.status}`);
-			const { byId } = await textureTable();
-			return rdlToLevel(parseRdl(await res.arrayBuffer()), name, id => byId.get(id) ?? `#${id}`);
-		})());
-		levelCache.get(name).catch(() => levelCache.delete(name)); // retry failures next time
-	}
-	return levelCache.get(name);
-}
 
 // Whether there's a level at this depth. One that fails to load counts as
 // there (loadSector then says why), so it isn't mistaken for the last.
-const hasLevel = depth => levelName(depth) ? fetchLevel(levelName(depth)).then(Boolean, err => { console.error(err); return true; }) : Promise.resolve(false);
+const hasLevel = depth => levelName(depth) ? levelData(levelName(depth)).then(Boolean, err => { console.error(err); return true; }) : Promise.resolve(false);
 
 async function makeLevel() {
 	const name = levelName(game.depth);
-	const data = name && await fetchLevel(name);
+	const data = name && await levelData(name);
 	if (!data) throw new Error(`no level for sector ${game.depth}` + (name ? ` (assets/levels/${name}.rdl)` : ''));
-	const l = importLevel(data);
+	const l = await playableLevel(data);
 	for (const w of l.warnings) console.warn(`${name}: ${w}`);
 	return l;
 }
@@ -252,20 +235,6 @@ async function loadSector() {
 	const carried = level.spawns.map(s => s.contains).filter(Boolean); // what placed robots carry (see Enemies._leave)
 	const robotsLoaded = loadRobotModels([...level.spawns.map(s => s.id), ...carried.filter(c => c.type === 'robot').map(c => c.id), ...level.matcens.flatMap(m => m.robots)]);
 	const weaponsLoaded = loadPlayerWeapons(gd);
-	// From the textures' data (gamedata.json), for walls and the sides doors.js
-	// draws: the light texture and overlay give off, effect sounds, damage
-	// (lava), volatile, and overlays that can be shot out.
-	const { byName } = await textureTable();
-	for (const w of [...level.walls, ...level.doors.flatMap(d => d.sides)]) {
-		const t = (w.texture && byName.get(w.texture)) || null, o = (w.overlay && byName.get(w.overlay)) || null;
-		w.glow = t?.lighting || 0;
-		w.overlayGlow = o?.lighting || 0;
-		w.sound = o?.sound || t?.sound || null;
-		w.damage = Math.max(t?.damage || 0, o?.damage || 0);
-		w.volatile = !!(t?.volatile || o?.volatile);
-		if (o?.destroy) w.destroy = o.destroy;
-	}
-	for (const d of level.doors) d.sound = d.sides.map(s => s.sound).find(Boolean) || null;
 	sfx.sounds = gd.sounds ?? null;
 	const named = await loadNamedTextures([
 		...level.walls.flatMap(w => [w.texture, w.overlay]),
@@ -376,6 +345,8 @@ async function loadSector() {
 	// a level without one: rotation (0, 0, 0), as player.reset left it.
 	const facing = level.start.facing;
 	if (facing) faceAlong(player.quaternion, new THREE.Vector3().fromArray(facing.forward).negate(), new THREE.Vector3().fromArray(facing.up));
+	shipWas.copy(player.position); // (the camera doesn't sweep over from where the last sector ended)
+	placeCamera();
 
 	trackAnimatedIn(scene); // (animated textures switch these materials between frames)
 	await warmShaders([...pw.weapons.values(), ...robotShots()]);
@@ -422,25 +393,42 @@ renderer.domElement.addEventListener('click', () => { if (!loading && !input.loc
 loadSector();
 
 // ---------------------------------------------------------------- loop
+// The game runs in fixed steps of TICK seconds (step), as a server will run
+// it; the rest runs each frame (controls, view). The camera is drawn between
+// the ship's last two steps (placeCamera), so it moves smoothly at any frame
+// rate. Slower than 30 frames a second, the game slows down.
+const TICK = 1 / 60;
 const timer = new THREE.Timer();
 timer.connect(document);
-let time = 0;
+let time = 0;     // game time
+let tickTime = 0; // play not stepped yet, seconds (under TICK)
+const shipWas = new THREE.Vector3(); // the ship's position a step ago
 
-function frame() {
+function frame(now) {
 	requestAnimationFrame(frame);
-	timer.update();
-	const dt = Math.min(timer.getDelta(), 1 / 30);
+	timer.update(now); // (the frame's own time: steadier than the time now)
+	let dt = THREE.MathUtils.clamp(timer.getDelta(), 0, 1 / 30);
+	// A frame within a millisecond of a step counts as exactly one, so a 60 Hz
+	// display runs one step every frame: robots and shots, drawn where their
+	// last step left them, don't hitch as its frames drift across the steps.
+	if (Math.abs(dt - TICK) < 0.001) dt = TICK;
 
 	// Tab: the automap, while flying. The game waits while it's up.
 	if (!loading && automap && input.hit('Tab') && (automap.active || (game.state === 'playing' && player.alive))) setAutomap(!automap.active);
 	const running = !loading && game.state !== 'title' && game.state !== 'paused' && !automap?.active;
-	if (!loading && game.state !== 'title' && game.state !== 'paused') {
-		if (automap?.active) automap.update(dt, input, player);
-		else {
-			time += dt;
-			step(dt);
+	if (running) {
+		controls(dt);
+		for (tickTime += dt; tickTime >= TICK && !loading; tickTime -= TICK) {
+			shipWas.copy(player.position);
+			time += TICK;
+			step(TICK, readCommand());
 		}
+	} else {
+		if (!loading && automap?.active && game.state !== 'title' && game.state !== 'paused') automap.update(dt, input, player);
+		input.endTick(); // (presses while the game waits don't count)
 	}
+	if (!loading) placeCamera();
+	if (running && !loading) view(dt);
 	if (DEBUG && input.hit('KeyH')) hitboxes.visible = !hitboxes.visible;
 	if (!loading) hitboxes.update({ enemies, pickups, projectiles });
 	if (!loading) wallEffects?.updateSounds(player.position, running);
@@ -794,7 +782,8 @@ function openSegments(from, reach) {
 // segment's window: a rectangle in normalized screen coordinates, -1 to 1).
 const _visible = new Set(), _windows = new Map(), _pv = new THREE.Vector3();
 function visibleSegments() {
-	const segs = level.segments, start = player.segment;
+	// (From the camera's segment: it's drawn a little behind the ship.)
+	const segs = level.segments, start = level.trackSegment(player.segment, camera.position.x, camera.position.y, camera.position.z);
 	_visible.clear(); _windows.clear();
 	if (start < 0) return null; // (outside the mine: no-clip)
 	camera.updateMatrixWorld();
@@ -873,8 +862,10 @@ function segmentLabels() {
 	return g;
 }
 
-function step(dt) {
-	sfx.listener = player.position;
+// Each frame while the game runs: the ship's turning (its own, between
+// steps), and the keys that aren't the ship's controls.
+function controls(dt) {
+	if (game.state !== 'exiting' && game.state !== 'mineBlast' && player.alive) player.turn(dt, input);
 	if (input.hit('KeyY')) player.invertY = !player.invertY;
 	if (DEBUG && input.hit('KeyN')) { player.noclip = !player.noclip; say(player.noclip ? 'NO-CLIP ON' : 'NO-CLIP OFF'); }
 	if (player.noclip && level && !segLabels) segLabels = segmentLabels();
@@ -889,12 +880,43 @@ function step(dt) {
 		say('FULL LOADOUT');
 		sfx.play('switch'); // the weapon-switch sound
 	}
+	// Enter: the sector again (dead), or the whole run (all clear), with a
+	// fresh ship.
+	if ((game.state === 'dead' || game.state === 'complete') && input.hit('Enter')) {
+		if (game.state === 'complete') game.depth = 1;
+		player.alive = false; // (no carry-over)
+		game.state = 'playing';
+		loadSector();
+	}
+}
 
+// A step's controls, from the keys and mouse (what each does: Player.update
+// and Arsenal.update). A press counts once, at the next step.
+const WEAPON_KEYS = [...PRIMARIES, ...SECONDARIES].map(w => w.key);
+const _thrust = new THREE.Vector3();
+function readCommand() {
+	const hit = code => input.tickPressed.has(code), clicked = input.tickClicked;
+	const cmd = {
+		thrust: thrustInput(input, _thrust).toArray(), boost: boosting(input),
+		fire: !!(input.buttons & 1) || input.down('ControlLeft') || input.down('KeyJ'),
+		firePress: !!(clicked & 1),
+		missile: !!(input.buttons & 4) || input.down('KeyK'),
+		missilePress: !!(clicked & 4) || hit('KeyK'),
+		flare: clicked & 2 ? 2 : hit('KeyG') || hit('Numpad5') ? 1 : 0,
+		bomb: hit('NumLock'),
+		select: WEAPON_KEYS.findLastIndex(hit),
+	};
+	input.endTick();
+	return cmd;
+}
+
+// One fixed step of the game (TICK seconds), with the ship's controls `cmd`.
+function step(dt, cmd) {
 	if (game.state === 'exiting') flyExit(dt);
 	else if (game.state === 'mineBlast') tickMineBlast(dt); // the ship can't move or fire
 	else {
-		player.update(dt, input, world, sfx);
-		arsenal.update(dt, input, player, enemies);
+		player.update(dt, cmd, world, sfx);
+		arsenal.update(dt, cmd, player, enemies);
 		if (arsenal.firedThisFrame) enemies.noise(player.position, FIRE_NOISE);
 		if (player.bumped) enemies.noise(player.position, BUMP_NOISE);
 	}
@@ -910,6 +932,21 @@ function step(dt) {
 		// A better primary is switched to as it's picked up.
 		if (kind === 'primary' && item.slot > arsenal.primary) arsenal.select('primary', item.slot, player);
 	});
+	tickCountdown(dt);
+	if (game.state === 'playing' && !player.alive) {
+		game.state = 'dead';
+		game.countdown = 0;
+		game.counting = false;
+		effects.playClip(player.deathClip, player.position, SHIP_BLAST_SIZE);
+		sfx.play('bigExplode');
+		hud.message('SHIP DESTROYED<small>Press ENTER to retry the sector</small>');
+	}
+}
+
+// Each frame while the game runs, from where things are: effects, lights,
+// what's drawn, the HUD.
+function view(dt) {
+	sfx.listener = player.position;
 	effects.update(dt);
 	// Light given off by robots (lighting) and powerups (light), from the data.
 	glowing = [];
@@ -935,25 +972,14 @@ function step(dt) {
 	doors.cull(vis);
 
 	headlight.intensity = player.alive ? HEADLIGHT.power : HEADLIGHT.dead; // dims only once the ship is destroyed
-
-	tickCountdown(dt);
-	if (game.state === 'playing' && !player.alive) {
-		game.state = 'dead';
-		game.countdown = 0;
-		game.counting = false;
-		effects.playClip(player.deathClip, player.position, SHIP_BLAST_SIZE);
-		sfx.play('bigExplode');
-		hud.message('SHIP DESTROYED<small>Press ENTER to retry the sector</small>');
-	}
-	// Enter: the sector again (dead), or the whole run (all clear), with a
-	// fresh ship.
-	if ((game.state === 'dead' || game.state === 'complete') && input.hit('Enter')) {
-		if (game.state === 'complete') game.depth = 1;
-		player.alive = false; // (no carry-over)
-		game.state = 'playing';
-		loadSector();
-	}
 	hud.update(dt, game);
+}
+
+// The camera is the ship, drawn between its last two steps, turned as it is
+// now (its turning is each frame: controls).
+function placeCamera() {
+	camera.position.lerpVectors(shipWas, player.position, tickTime / TICK);
+	camera.quaternion.copy(player.quaternion);
 }
 
 frame();

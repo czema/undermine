@@ -21,7 +21,8 @@
 import * as THREE from 'three';
 import { bfs, downhill, centroid, powerupKind } from './levelutil.js';
 import { loadGltf } from './gltf.js';
-import { gameData, trackAnimated } from './textures.js';
+import { trackAnimated } from './textures.js';
+import { gameData } from './data.js';
 import { PRIMARIES, SECONDARIES, LASER_LEVELS, VULCAN_MAX, VULCAN_PICKUP, ROBOT_CHILDREN, weaponStats } from './weapons.js';
 import { MODEL_DEFAULTS, DIFFICULTY, atDifficulty } from './robots.js';
 import { LAVA_SOUND_EVERY } from './player.js';

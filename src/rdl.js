@@ -206,7 +206,7 @@ export const TRIG_DOORS = 1, TRIG_SHIELD_DAMAGE = 2, TRIG_ENERGY_DRAIN = 4, TRIG
 // Converts parsed RDL data to the level structure importLevel() expects.
 // The file's coordinates are left-handed; X is mirrored to make them
 // right-handed. `nameFor(id)` turns texture ids into texture names (see
-// textureTable() in textures.js).
+// textureTable() in data.js).
 export function rdlToLevel(rdl, name, nameFor = id => String(id)) {
 	const mirror = c => [-c[0], c[1], c[2]];
 	const objects = type => (rdl.objects || []).filter(o => o.type === type);
@@ -217,6 +217,9 @@ export function rdlToLevel(rdl, name, nameFor = id => String(id)) {
 		start: rdl.start ? mirror(rdl.start.position) : null,
 		// The ship's start facing: its up and forward directions (null: none in the file).
 		startFacing: rdl.start ? facing(rdl.start) : null,
+		// Every player start, in the file's order (the first is the start
+		// above): position, up and forward. For more ships.
+		starts: objects(OBJ_PLAYER).map(o => ({ position: mirror(o.position), ...facing(o) })),
 		// Robots placed in the level: robot id (gamedata.json's robots table),
 		// segment, position, up and forward, what it carries ({ type: 'powerup' or
 		// 'robot', id, count }, set in the editor; null: what its kind carries),
