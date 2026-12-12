@@ -1,4 +1,4 @@
-// Playing online (main.js, ?online): the page's side. Each step's command
+// Playing online (main.js, #online): the page's side. Each step's command
 // is flown here at once and sent to the server (command, flush). Snapshots
 // come back 30 a second: the room's goes into the page's room as it comes
 // (net/mirror.js); for the ship, at the start of the next frame (receive),
@@ -60,7 +60,7 @@ export class Online {
 	// The lobby: resolves to the server's games (protocol.js).
 	list() { return this._ask('list', { list: true }); }
 
-	// Into a game ({ game } or { rules, new }: protocol.js): resolves to the
+	// Into a game ({ game } or { new: true, rules }: protocol.js): resolves to the
 	// welcome ({ id, game, player: its player number, rules, level, depth }). If it's refused, the
 	// connection closes, and the next ask opens another.
 	join(what = {}) { return this._ask('join', { join: what }); }

@@ -2,10 +2,11 @@
 //
 // The page sends JSON text to the lobby:
 //   { list: true }         the lobby: the games on the server
-//   { join: { game } }     a ship in that game, or { join: { rules, new, level } }:
-//                          quick match into a game of those rules (room.js
-//                          RULES) with room for it, or a new one if `new`
-//                          (a new one starts on `level`, if given)
+//   { join: { game, password } }   a ship in that game, or { join: { new:
+//                          true, rules, level, policy, password } }: a new one,
+//                          of those rules (room.js RULES), starting on `level`
+//                          if given, joined as its policy says (server/main.js
+//                          JOIN); either with the player's { name, guid }
 //   { ready: level }       it has the room's level loaded: send it the room
 // and its commands in binary (packCommands), two at a time: 60 a second, in
 // 30 messages.

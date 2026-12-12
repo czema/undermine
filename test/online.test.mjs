@@ -5,8 +5,8 @@
 // of simulated lag. Checks that each page has the room as the server does,
 // that a robot attacks both ships, that one ship's key opens a door for the
 // other, that a destroyed ship comes back, and that once both are out of the
-// mine they go on to the next level together; and the lobby: quick match
-// fills a game before opening another. (The game's rules themselves:
+// mine they go on to the next level together; and the lobby: joining by
+// the game's number, new games, join policies and the host's handover. (The game's rules themselves:
 // test/room.test.mjs.) The rooms run in this thread (WORKERS=0), to look in.
 import assert from 'node:assert/strict';
 process.env.PORT = '8091';
@@ -32,7 +32,7 @@ const IDLE = { thrust: [0, 0, 0], boost: false, fire: false, firePress: false, m
 // A page: its room (as a page online keeps it: filled from snapshots), its
 // ship, and the HUD messages it was sent.
 const nothing = new Proxy({}, { get: () => () => {} });
-async function page(lag, jitter) {
+async function page(lag, jitter, what) {
 	const net = new Online(SERVER, { lag, jitter }), ship = new Player();
 	const fx = { clips: new Map(), playClip: () => true, flash() {}, sparks() {}, spawn() {}, track: () => ({}), untrack() {} };
 	const room = new Room({ headless: true, effects: fx, sfx: nothing }, { mirror: true });
@@ -47,7 +47,7 @@ async function page(lag, jitter) {
 		net.receive(ship, room.world, pg.was, true);
 	};
 	net.onLevel = name => { pg.loading = name && enter(); };
-	await net.join({ rules: 'coop', level: 'descent/level01' });
+	await net.join(what);
 	await enter();
 	return pg;
 }
@@ -103,18 +103,39 @@ await test('a game that isn\'t there is refused', async () => {
 	net.close();
 });
 
-const pages = [await page(150, 20), await page(150, 20)];
+const first = await page(150, 20, { new: true, rules: 'coop', level: 'descent/level01', name: 'Ann', guid: 'ann' });
+const pages = [first, await page(150, 20, { game: first.net.game, name: 'Bo', guid: 'bo' })];
 const server = await rooms.get(pages[0].net.game);
 
-await test('quick match puts both in one game; a new game is another', async () => {
+await test('the second joins by the game number; a new game is another; the first to join hosts', async () => {
 	assert.equal(pages[1].net.game, pages[0].net.game);
-	const other = new Online(SERVER), w = await other.join({ rules: 'coop', new: true });
+	const other = new Online(SERVER), w = await other.join({ new: true, rules: 'coop' });
 	assert.notEqual(w.game, pages[0].net.game);
 	const games = await new Online(SERVER).list();
-	assert.deepEqual(games.map(g => [g.id, g.rules, g.ships, g.max]), [[pages[0].net.game, 'coop', 2, 4], [w.game, 'coop', 1, 4]]);
+	assert.deepEqual(games.map(g => [g.id, g.rules, g.ships, g.max, g.host, g.policy]), [[pages[0].net.game, 'coop', 2, 4, 'Ann', 'open'], [w.game, 'coop', 1, 4, 'Anonymous', 'open']]);
 	other.close();
 	await sleep(200);
 	assert.ok(!rooms.has(w.game), 'the empty game is still open');
+});
+
+await test('join policies: closed refuses strangers; restricted takes its password, or a player it has had; the host goes to the next to join', async () => {
+	const conns = [], at = async what => { const n = new Online(SERVER); conns.push(n); await n.join(what); return n; };
+	const list = async () => (await new Online(SERVER).list());
+	const closed = await at({ new: true, policy: 'closed', name: 'Cy', guid: 'cy' });
+	await assert.rejects(at({ game: closed.game, guid: 'someone' }), /closed/);
+	const di = await at({ new: true, policy: 'restricted', password: 'pw', name: 'Di', guid: 'di' }), r = di.game;
+	await assert.rejects(at({ game: r, guid: 'x' }), /wrong password/);
+	const ed = await at({ game: r, password: 'pw', name: 'Ed', guid: 'ed' });
+	di.close();
+	await sleep(200);
+	assert.equal((await list()).find(g => g.id === r).host, 'Ed');
+	await at({ game: r, name: 'Di', guid: 'di' }); // (back without the password)
+	ed.close();
+	await sleep(200);
+	assert.equal((await list()).find(g => g.id === r).host, 'Di');
+	for (const n of conns) n.close();
+	await sleep(200);
+	assert.ok(!(await list()).some(g => g.id === r || g.id === closed.game), 'an empty game is still listed');
 });
 const ships = pages.map(p => server.pilots.get(p.net.id).ship);
 

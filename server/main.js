@@ -1,12 +1,12 @@
 // The game server: games (rooms: src/room.js) for pages playing online
 // (src/net/online.js), over WebSockets at /play; the messages are in
 // src/net/protocol.js. This thread keeps the pages' connections and the
-// lobby (the games, to list and join: quick match fills a game before
-// opening another); the rooms run in worker threads (server/rooms.js), each
-// new game on the one with fewest. For local development it also serves the
+// lobby (the games, for the foyer to list and pages to create and join); the
+// rooms run in worker threads (server/rooms.js), each new game on the one
+// with fewest. For local development it also serves the
 // game's files, so one command runs it all:
 //   npm install --prefix server     (once)
-//   node --watch server/main.js     then open http://localhost:8080/?online
+//   node --watch server/main.js     then open http://localhost:8080/
 // --watch restarts it when its code or the game's changes; open pages reload
 // once it's back. PORT and HOST: where it listens (8080, 127.0.0.1); WORKERS:
 // threads running rooms (one per core but this one's; 0: in this one).
@@ -55,15 +55,26 @@ function worker() {
 	return h;
 }
 
-// The games: id -> { id, rules, level, depth, over, ships: their ids, host };
-// the pages in them: ship id -> { id, ws, game, busy }.
+// The games: id -> { id, rules, level, depth, between (levels), over,
+// ships: their ids, in the order they joined (the first is the game's host:
+// when it leaves, the next), members: every player it has had (guid ->
+// name: they may come back even once it's closed), policy (JOIN), password,
+// host: the thread running it }; the pages in them: ship id -> { id, ws,
+// game, busy, name, guid }. A game with no ships left is gone.
+// JOIN: who may join a game: anyone (open), only its members (closed: and
+// anyone before its first level, once games wait for their host), or anyone
+// with its password (restricted).
+// A player's guid (kept in its browser) says it's the same player again;
+// it's made by the page, so a player can always come back as a new one.
 const games = new Map(), pages = new Map();
 let nextGame = 1, nextShip = 1;
-const lobby = () => [...games.values()].map(g => ({ id: g.id, rules: g.rules, level: g.level, depth: g.depth, ships: g.ships.size, max: RULES[g.rules].ships, over: g.over }));
-const withRoom = rules => [...games.values()].find(g => g.rules === rules && !g.over && g.ships.size < RULES[rules].ships);
-function open(rules, level) {
+const JOIN = ['open', 'closed', 'restricted'];
+const hostOf = g => pages.get(g.ships.values().next().value);
+const lobby = () => [...games.values()].map(g => ({ id: g.id, rules: g.rules, level: g.level, depth: g.depth, between: !!g.between, over: g.over,
+	ships: g.ships.size, max: RULES[g.rules].ships, policy: g.policy, host: hostOf(g)?.name ?? '' }));
+function open(rules, level, policy, password) {
 	const h = hosts.reduce((a, b) => b.games < a.games ? b : a);
-	const g = { id: nextGame++, rules, level: null, depth: 1, over: false, ships: new Set(), host: h };
+	const g = { id: nextGame++, rules, level: null, depth: 1, between: false, over: false, ships: new Set(), members: new Map(), policy, password, host: h };
 	games.set(g.id, g);
 	h.games++;
 	h.send({ open: { id: g.id, rules, level } });
@@ -88,10 +99,10 @@ setInterval(() => {
 	for (const p of pages.values()) if (p.busy && p.ws.bufferedAmount < BACKED_UP / 2) { p.busy = false; p.game.host.send({ busy: p.id, v: false }); }
 }, 100);
 
-// A page: { list: true } for the lobby; { join: { game } } into that one,
-// or { join: { rules, new, level } }: quick match (one with room, or a new
-// one), or always a new one (starting on `level`, if given). Then its
-// commands (binary) and the rest go to its room.
+// A page: { list: true } for the lobby; { join: { game, password } } into
+// that one, or { join: { new: true, rules, level, policy, password } } into a
+// new one (starting on `level`, if given); either with the player's { name,
+// guid }. Then its commands (binary) and the rest go to its room.
 const wss = new WebSocketServer({ server, path: '/play', maxPayload: 1 << 16 });
 wss.on('connection', ws => {
 	let page = null;
@@ -104,18 +115,24 @@ wss.on('connection', ws => {
 		if (m?.list) { ws.send(JSON.stringify({ games: lobby() })); return; }
 		const j = m?.join;
 		if (!j) return;
+		const text = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
+		const name = text(j.name, 24) || 'Anonymous', guid = text(j.guid, 64), password = text(j.password, 40);
 		let g;
-		if (j.game !== undefined) {
+		if (!j.new) {
 			g = games.get(j.game);
 			if (!g || g.over) return refuse({ error: 'that game is over' });
 			if (g.ships.size >= RULES[g.rules].ships) return refuse({ full: true });
+			const member = !!guid && g.members.has(guid);
+			if (g.policy === 'closed' && !member) return refuse({ error: 'that game is closed' });
+			if (g.policy === 'restricted' && !member && password !== g.password) return refuse({ error: 'wrong password' });
 		} else {
-			const rules = Object.hasOwn(RULES, j.rules) ? j.rules : 'coop';
-			g = (!j.new && withRoom(rules)) || open(rules, /^[\w-]{1,40}\/[\w-]{1,40}$/.test(j.level) ? j.level : undefined);
+			const rules = Object.hasOwn(RULES, j.rules) ? j.rules : 'coop', policy = JOIN.includes(j.policy) ? j.policy : 'open';
+			g = open(rules, /^[\w-]{1,40}\/[\w-]{1,40}$/.test(j.level) ? j.level : undefined, policy, password);
 		}
-		page = { id: nextShip++, ws, game: g, busy: false };
+		page = { id: nextShip++, ws, game: g, busy: false, name, guid };
 		pages.set(page.id, page);
 		g.ships.add(page.id);
+		if (guid) g.members.set(guid, name);
 		g.host.send({ join: { id: g.id, ship: page.id } });
 	});
 	ws.on('close', () => {
@@ -129,4 +146,4 @@ wss.on('connection', ws => {
 	});
 });
 
-server.listen(PORT, HOST, () => log(`Undermine server: http://localhost:${PORT}/?online (${WORKERS || 'no'} room threads)`));
+server.listen(PORT, HOST, () => log(`Undermine server: http://localhost:${PORT}/ (${WORKERS || 'no'} room threads)`));

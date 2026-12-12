@@ -66,11 +66,22 @@ PLAY goes on to the next one; online, it waits for the others to be out. What a 
 
 ## Play online
 
-Online, the game runs on a server, and each page flies its own ship there. On
-the live site, add `?online`: <https://chet.us/projects/undermine/?online>.
-The title screen then shows the lobby: quick match into a co-op or anarchy
-game (one with room for another ship, or a new one if none has), start a new
-one, or join one of the games listed.
+Online, the game runs on a server, and each page flies its own ship there.
+The foyer (the page's first screen) lists the games on the server, every 2
+seconds: host, mode, status (in game, between levels, ending), mission,
+level, players and the most it takes, and who may join. Pick one to join it,
+or CREATE ONLINE GAME for a new one (co-op, on the mission and level last
+picked offline, for now: the game's own settings come later). Either way the
+page reloads into online play, its address `#online&game=12`: copy it to
+come back. ABORT leaves the game, back to the foyer.
+
+- **Players:** each browser keeps a player id (made once) and a name
+  (Anonymous for now). The first to join a game hosts it; when the host
+  leaves, the next to have joined does, and a game with no players left is
+  gone.
+- **Who may join:** OPEN (anyone, any time), CLOSED (only players it has
+  had, once it's playing), RESTRICTED (anyone with its password, and players
+  it has had). A player coming back gets a new ship, score 0.
 
 - **Co-op:** up to 4 ships play the sectors together against the robots.
 - **Anarchy:** up to 8 ships, against each other: no robots, matcens or
@@ -108,15 +119,17 @@ npm install --prefix server
 node --watch server/main.js
 ```
 
-Then open <http://localhost:8080/?online> in two tabs. The server also
+Then open <http://localhost:8080/> in two tabs. The server also
 serves the game's files. It restarts when its code changes, and open pages
 reload once it's back.
 
-- A new game starts on the first level, or the one `?level=` names (its
-  path under `assets/missions`: `?level=descent/level05`).
-- `&lag=150&jitter=20` plays as if the server were further away: each
+- `#online&new` makes a new game, as CREATE ONLINE GAME does; add
+  `&mode=anarchy`, `&level=descent/level05`, `&join=closed` (or
+  `restricted`, with `&password=`) to choose (until the game's settings
+  screen).
+- `?lag=150&jitter=20` plays as if the server were further away: each
   message waits half of 150 ms, plus up to 20 ms more, each way.
-- `/status` on the server (not through IIS) lists the games, as the lobby
+- `/status` on the server (not through IIS) lists the games, as the foyer
   does.
 - `game.net.stats`, in the console, counts the bytes and the corrections
   the server made to the ship.
@@ -260,12 +273,12 @@ hostages are lost with the ship.
 | `src/data.js` | Loads `assets/gamedata.json` and the levels through one reader (`fetch` in the browser; `setAssetReader` swaps it). The `textures` table maps the levels' texture ids to image files, with `frame_time` and `frames` for animations. `playableLevel` adds the wall properties (glow, sound, damage). No DOM or three.js. |
 | `src/textures.js` | Loads the level textures from `assets/textures/` and animates them. Also draws the glow sprite. |
 | `src/audio.js` | Sound effects, from the sound files `gamedata.json` lists. |
-| `src/hud.js`, `src/input.js`, `src/main.js` | HUD, input, and the page: the game loop, drawing, and how a sector looks and sounds (menus, countdown, exit flight, mine blast). The game runs in fixed steps, 60 a second, each from one command (`readCommand`); the camera is drawn between the last two steps. Offline the page runs the room itself; online a step is the ship's flight, sent to the server, and the title screen shows the lobby first. |
+| `src/hud.js`, `src/input.js`, `src/main.js` | HUD, input, and the page: the game loop, drawing, and how a sector looks and sounds (menus, countdown, exit flight, mine blast). The game runs in fixed steps, 60 a second, each from one command (`readCommand`); the camera is drawn between the last two steps. Offline the page runs the room itself; online a step is the ship's flight, sent to the server, and the page joins the game its address names. |
 | `src/room.js` | A running level, stepped in fixed ticks: its ships (each flown by its pilot's commands), robots, shots, doors, matcens, pickups, the reactor's countdown and the exit, under co-op or anarchy rules (`RULES`). Its random numbers come from its seed. It runs in the page offline and on the server online, one for each game; there its sounds, effects and HUD messages become events sent to the pages. |
 | `src/net/protocol.js` | The messages between a page and the server, all in binary but the lobby's: commands up, two to a message; snapshots down: what changed of the ship's own state, what changed in the room since the last one (positions in 16 bits across the level), and the events (sound file names and messages sent once, then by number). Robots over 300 units from the ship are sent an eighth as often. |
 | `src/net/mirror.js` | Online, the page's room kept as the server's from its snapshots, in the same lists the room keeps offline, so it's drawn the same way. Robots and the other ships are drawn 100 ms behind, between snapshots; shots fly on to the ship's own time, ahead of the server's: the page's own fired shots give way to the server's, and others' new ones ease in from the gun. |
 | `src/net/online.js` | The page's side of online play: the connection, the ship flown and its guns fired at once and corrected from snapshots, and the lag simulator. |
-| `server/main.js`, `server/rooms.js`, `server/env.js` | The game server (Node). `main.js`: WebSockets at `/play`, the lobby (the games, quick match), and for local development the game's files. `rooms.js`: the games' rooms, run by the clock in worker threads (one per core but the main one's; `WORKERS=0`: in the main one), each new game on the thread with fewest; their snapshots and the sector's end. `env.js` lets the game's modules run in Node: it maps `three`, and reads assets and PNGs (pngjs) from disk. |
+| `server/main.js`, `server/rooms.js`, `server/env.js` | The game server (Node). `main.js`: WebSockets at `/play`, the lobby (the games: who hosts them, who may join), and for local development the game's files. `rooms.js`: the games' rooms, run by the clock in worker threads (one per core but the main one's; `WORKERS=0`: in the main one), each new game on the thread with fewest; their snapshots and the sector's end. `env.js` lets the game's modules run in Node: it maps `three`, and reads assets and PNGs (pngjs) from disk. |
 
 ## Tests
 
@@ -298,8 +311,9 @@ every key from the start (the level's keys shields), 8 ships, and a ship
 destroyed scores 1 for the ship that destroyed it.
 
 The online test runs the server (its rooms in the same thread) and two pages'
-online code in Node, through 150 ms of simulated lag. Quick match must put
-both pages in one game, and a new game must be another, closed once empty. Each page must have the room as the server does, and
+online code in Node, through 150 ms of simulated lag. The second page
+must join the first's game by its number, a new game must be another, closed
+once empty, and the join policies and the host's handover must hold. Each page must have the room as the server does, and
 each ship must end exactly where the server has it. Then, over the network: a
 robot attacks both ships, one ship's key opens a door for the other, a
 destroyed ship comes back, and with both out they go on to the next level.

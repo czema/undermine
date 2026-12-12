@@ -3,7 +3,7 @@
 // keeps the pages' connections and the lobby; it tells a host which rooms to
 // open and which ships join, leave or send what (host), and the host sends
 // each page its messages back (post: { to: ship id, data, close }) and says
-// how its rooms are doing ({ info: { id, level, depth, over } }).
+// how its rooms are doing ({ info: { id, level, depth, between, over } }).
 import './env.js';
 import { parentPort, isMainThread } from 'node:worker_threads';
 const { Room, TICK } = await import('../src/room.js');
@@ -57,7 +57,7 @@ export const rooms = new Map();
 const live = new Set();
 let post = null;
 const tell = (p, m) => post({ to: p.id, data: JSON.stringify(m) });
-const info = room => post({ info: { id: room.key, level: room.name, depth: room.depth, over: !!room.over } });
+const info = room => post({ info: { id: room.key, level: room.name, depth: room.depth, between: room.endAt != null, over: !!room.over } });
 
 // What main.js asks: { open: { id, rules, level } }, { join: { id, ship } },
 // { leave: { id, ship } }, { from: ship, m } (a page's message) or { from:
@@ -150,7 +150,7 @@ function snapshot(room) {
 // after the pages' ride out (or the blast), the room goes on to the next
 // level, and so do the pages; with none, the game is over.
 function endSector(room) {
-	room.endAt ??= room.tick + END_HOLD / TICK;
+	if (room.endAt == null) { room.endAt = room.tick + END_HOLD / TICK; info(room); } // (between levels)
 	if (room.tick < room.endAt || room.going) return;
 	room.going = true;
 	nextLevel(room.name).then(async name => {

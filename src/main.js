@@ -21,12 +21,18 @@ const params = new URLSearchParams(location.search);
 // The player's settings, kept in the browser: the mission and level picked
 // on the setup screen, and the menus' checkboxes (data-setting). debug (or
 // ?debug, which checks it): the H, N and L keys and the console logs.
-const settings = { mission: 'descent', level: 0, invertY: false, debug: false, ...JSON.parse(localStorage.getItem('undermine') || '{}') };
+// The player's name and guid (made once: the same player, next time; online
+// it lets a player back into a game it was in) are kept with them.
+const settings = { mission: 'descent', level: 0, invertY: false, debug: false, name: 'Anonymous', ...JSON.parse(localStorage.getItem('undermine') || '{}') };
 if (params.has('debug')) settings.debug = true;
-// ?online: play in a room on the game server (server/main.js), at /play
-// beside the page; ?lag=150&jitter=20 tries it as if further away.
-const net = params.has('online') ? new Online(new URL('play', location.href).href.replace(/^http/, 'ws'),
-	{ lag: Number(params.get('lag')) || 0, jitter: Number(params.get('jitter')) || 0 }) : null;
+settings.guid ||= crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+// Where the page is: its address after the # (setRoute). #online: in a game
+// on the game server (server/main.js), at /play beside the page; the page is
+// either online or not from when it loads. ?lag=150&jitter=20 tries online
+// as if the server were further away.
+const route = new URLSearchParams(location.hash.slice(1));
+const SERVER = new URL('play', location.href).href.replace(/^http/, 'ws');
+const net = route.has('online') ? new Online(SERVER, { lag: Number(params.get('lag')) || 0, jitter: Number(params.get('jitter')) || 0 }) : null;
 let otherShip = null; // player_ship's model: the other ships online, and the page's own destroyed (the death view)
 let wreck = null;     // (that, for the page's own)
 
@@ -102,10 +108,7 @@ const redEl = document.getElementById('redout'); // red cover: the mine blowing,
 
 // The mission played offline (data.js missionData), from the level picked
 // (newRun): sector N is its Nth level, and the run ends after its last.
-// Online, ?level=descent/level05 (its path under assets/missions) starts a
-// new game there.
 let mission = null;
-const ONLY = params.get('level');
 const levelName = depth => mission?.levels[depth - 1] ?? null;
 
 // Whether there's a level at this depth. One that fails to load counts as
@@ -264,11 +267,12 @@ async function loadSector() {
 
 // ---------------------------------------------------------------- menus
 // One overlay for every screen; each part of it shows on the states its
-// data-on names. Offline: the intro (play offline), the setup screen (the
-// mission and level, then PLAY), and the ready screen (paused, or the ship
-// destroyed: PLAY carries on). Online: the title screen (the lobby, then
-// click to launch) and the ready screen. ABORT goes back a screen (in a
-// game, once confirmed); Enter is PLAY, Esc is ABORT.
+// data-on names. The foyer (intro: play offline, create an online game, or
+// join one), the setup screen (offline: the mission and level, then PLAY),
+// the ready screen (paused, or offline the ship destroyed: PLAY carries on),
+// and online the title screen (as the ready screen, before each sector).
+// ABORT goes back a screen (in a game, once confirmed); Enter is PLAY, Esc
+// is ABORT.
 const overlay = document.getElementById('overlay');
 const overlayGo = overlay.querySelector('.go');
 const confirmEl = document.getElementById('confirm'), errorEl = document.getElementById('error');
@@ -283,23 +287,21 @@ function setState(s) {
 	overlay.style.display = MENUS.includes(s) ? 'flex' : 'none';
 	for (const el of overlay.querySelectorAll('[data-on]')) el.hidden = !el.dataset.on.split(' ').includes(s);
 	confirmEl.hidden = true;
-	// No HUD on the offline screens (online, the title screen shows it behind).
-	document.body.classList.toggle('menu', MENUS.includes(s) && s !== 'title');
+	document.body.classList.toggle('menu', MENUS.includes(s)); // (no HUD)
 	updateOverlay();
 }
-// The title screen stays readable while a sector loads, but can't be
-// clicked through until everything has loaded.
+// The title screen shows while a sector loads, but PLAY waits for it.
 function updateOverlay() {
-	overlayGo.textContent = loading ? 'LOADING ASSETS' : 'CLICK TO LAUNCH';
-	overlay.style.cursor = game.state !== 'title' ? '' : loading ? 'wait' : 'pointer';
+	overlayGo.textContent = loading ? 'LOADING ASSETS' : '';
 }
 
 // Where the page is, in its address (to copy, and come back to): nothing
-// for the intro, #offline for the setup screen, and #offline&level=
+// for the foyer, #offline for the setup screen, #offline&level=
 // descent/level05 for a game on that level (kept up to date as the game goes
-// on; opened, the game starts there, with the settings kept). One changed by
-// hand (or Back, Forward) reloads the page, which goes there.
-const route = new URLSearchParams(location.hash.slice(1));
+// on; opened, the game starts there, with the settings kept), and
+// #online&game=12 for online game 12 (opened, the page joins it;
+// #online&new makes a new one: see join). One changed by hand (or Back,
+// Forward) reloads the page, which goes there.
 function setRoute(hash, replace = false) {
 	if (location.hash !== hash) history[replace ? 'replaceState' : 'pushState'](null, '', location.pathname + location.search + hash);
 }
@@ -356,7 +358,7 @@ async function newRun(name) {
 // PLAY: from the setup screen, the level picked; on the ready screen, on
 // with the game (after the ship was destroyed: another, or the next sector).
 function play() {
-	if (game.state !== 'setup' && game.state !== 'paused') return;
+	if (!['setup', 'paused', 'title'].includes(game.state) || loading && game.state === 'title') return;
 	sfx.unlock();
 	if (game.state === 'setup') { errorEl.textContent = ''; setState('loading'); newRun(); }
 	else if (!net && !player.alive && dead.said) { if (dead.lost) nextSector(); else dead.back = true; }
@@ -364,9 +366,9 @@ function play() {
 }
 
 // ABORT, in a game: nothing of it is drawn, heard or kept; back to the
-// setup screen (online: out of the room).
+// setup screen (online: out of the room, to the foyer).
 function quit() {
-	if (net) { location.reload(); return; }
+	if (net) { toFoyer(); return; }
 	loading = true;
 	sfx.stopAll();
 	if (automap?.active) setAutomap(false);
@@ -379,22 +381,22 @@ overlay.addEventListener('click', e => {
 	sfx.unlock(); // audio can unlock on any click, loaded or not
 	const act = e.target.closest('[data-do]')?.dataset.do;
 	if (act === 'setup') setState('setup');
+	else if (act === 'create') location.hash = '#online&new';
 	else if (act === 'play') play();
 	else if (act === 'abort') abort();
 	else if (act === 'yes') quit();
 	else if (act === 'no') confirmEl.hidden = true;
-	else if (game.state === 'title' && !loading && !e.target.closest('label')) input.requestLock();
 });
 // ABORT: from the setup screen, back to the intro; in a game, asked first
 // (then the setup screen).
 function abort() {
 	if (game.state === 'setup') setState('intro');
-	else if (game.state === 'paused') confirmEl.hidden = false;
+	else if (game.state === 'paused' || game.state === 'title') confirmEl.hidden = false;
 }
 addEventListener('keydown', e => {
 	// Pause: in a game, as Esc (the ready screen); there, again, as PLAY.
 	if (e.code === 'Pause') {
-		if (game.state === 'paused' && confirmEl.hidden) play();
+		if ((game.state === 'paused' || game.state === 'title') && confirmEl.hidden) play();
 		else if (input.locked) document.exitPointerLock();
 		return;
 	}
@@ -412,54 +414,75 @@ document.addEventListener('pointerlockchange', () => {
 });
 renderer.domElement.addEventListener('click', () => { if (!loading && !input.locked && game.state !== 'title') input.requestLock(); });
 
-// Online, the lobby first, on the title screen: quick match into a co-op or
-// anarchy game (one with room, or a new one), a new one, or one of the
-// server's games (listed every 2 s); a new game starts on ?level= if given.
-// Then the room says which level it's on, and when it goes on to another
-// (null: there are no more).
+// The foyer: the games on the game server, listed every 2 s while it shows
+// (a list-only connection), each by its host, mode, status, mission, level,
+// ships and join policy (server/main.js JOIN). One picked: the page reloads
+// into it (#online&game=12). A note left by toFoyer shows once.
 const RULE_NAMES = { coop: 'CO-OP', anarchy: 'ANARCHY' };
-const lobbyEl = document.getElementById('lobby');
-function lobby() {
-	let open = true;
-	lobbyEl.style.display = 'block';
-	overlayGo.style.display = 'none';
-	const button = (what, text, cls = '') => `<button class="${cls}" data-join='${JSON.stringify(what)}'>${text}</button>`;
-	const rules = (label, extra) => `<div>${label} ${Object.entries(RULE_NAMES).map(([r, n]) => button({ rules: r, ...extra }, n)).join('')}</div>`;
-	const show = games => {
-		const html = rules('QUICK MATCH', {}) + rules('NEW GAME', { new: true }) + games.filter(g => !g.over && g.ships < g.max)
-			.map(g => button({ game: g.id }, `GAME ${g.id} · ${RULE_NAMES[g.rules]} · SECTOR ${g.depth} · ${g.ships}/${g.max} SHIPS`, 'game')).join('');
-		if (lobbyEl.innerHTML !== html) lobbyEl.innerHTML = html;
-	};
-	show([]);
-	(function poll() {
-		if (open) net.list().then(show, err => hud.message(`CAN'T REACH THE SERVER<small>${err.message}</small>`)).finally(() => setTimeout(poll, 2000));
-	})();
-	lobbyEl.onclick = e => {
-		e.stopPropagation(); // (not the title screen's click: that launches)
-		sfx.unlock();
-		const b = e.target.closest('[data-join]');
-		if (!b || !open) return;
-		open = false;
-		net.join({ ...JSON.parse(b.dataset.join), ...(ONLY && { level: ONLY }) }).then(w => {
-			lobbyEl.style.display = 'none';
-			overlayGo.style.display = '';
-			document.getElementById('scoreName').textContent = w.rules === 'anarchy' ? 'KILLS' : 'SCORE';
-			net.onLevel = (name, depth) => {
-				if (name === null) { allClear(player.score); return; }
-				game.depth = depth;
-				loadSector();
-			};
-			game.depth = w.depth;
-			loadSector();
-		}, err => {
-			hud.message(`CAN'T JOIN<small>${err.message}</small>`, 3);
-			lobby();
-		});
-	};
+const gamesEl = document.querySelector('#games tbody'), noteEl = document.getElementById('note');
+const named = new Map(); // mission names and level titles, as they're read
+const nameOf = (key, read) => { if (!named.has(key)) named.set(key, read().catch(() => key)); return named.get(key); };
+let lister = null, note = sessionStorage.getItem('undermine-note') ?? '';
+sessionStorage.removeItem('undermine-note');
+async function listGames() {
+	if (game.state === 'intro') {
+		lister ??= new Online(SERVER);
+		try {
+			const rows = await Promise.all((await lister.list()).map(async g => {
+				const m = g.level?.split('/')[0];
+				const tr = document.createElement('tr');
+				for (const text of [g.host, RULE_NAMES[g.rules], g.over ? 'ENDING' : g.between ? 'BETWEEN LEVELS' : 'IN GAME',
+					m ? await nameOf(m, () => missionData(m).then(x => x.name)) : '', g.level ? `${g.depth}. ${await nameOf(g.level, () => levelTitle(g.level))}` : '',
+					`${g.ships} / ${g.max}`, g.policy.toUpperCase()]) tr.insertCell().textContent = text;
+				tr.dataset.game = g.id;
+				if (g.over || g.ships >= g.max) tr.className = 'off';
+				return tr;
+			}));
+			gamesEl.replaceChildren(...rows);
+			noteEl.textContent = note || (rows.length ? '' : 'NO GAMES YET');
+		} catch {
+			gamesEl.replaceChildren();
+			noteEl.textContent = note || "CAN'T REACH THE GAME SERVER";
+		}
+	}
+	setTimeout(listGames, 2000);
 }
-if (net) { setState('title'); lobby(); }
+gamesEl.onclick = e => {
+	const tr = e.target.closest('tr');
+	if (tr && !tr.classList.contains('off')) location.hash = `#online&game=${tr.dataset.game}`;
+};
+// To the foyer, out of online play (a reload), with `text` to show there.
+function toFoyer(text = '') {
+	if (text) sessionStorage.setItem('undermine-note', text);
+	location.href = location.pathname + location.search;
+}
+
+// Online: into the game the address names (#online&game=12), or a new one
+// (#online&new: co-op on the mission and level picked offline, for now; or
+// &mode=anarchy, &level=descent/level05, &join=closed or restricted,
+// &password=), as this player; then the address names the game. The room
+// says which level it's on, and when it goes on to another (null: there are
+// no more).
+async function join() {
+	const options = route.has('new')
+		? { new: true, rules: route.get('mode'), policy: route.get('join'), level: route.get('level') ?? (await missionData(settings.mission).catch(() => null))?.levels[settings.level] }
+		: { game: Number(route.get('game')) };
+	net.join({ ...options, password: route.get('password') ?? '', name: settings.name, guid: settings.guid }).then(w => {
+		setRoute(`#online&game=${w.game}`, true);
+		document.getElementById('scoreName').textContent = w.rules === 'anarchy' ? 'KILLS' : 'SCORE';
+		net.onLevel = (name, depth) => {
+			if (name === null) { allClear(player.score); return; }
+			game.depth = depth;
+			loadSector();
+		};
+		game.depth = w.depth;
+		loadSector();
+	}, err => toFoyer(`CAN'T JOIN: ${err.message.toUpperCase()}`));
+}
+if (net) { setState('title'); join(); }
 else if (route.get('level')) { setState('loading'); newRun(route.get('level')); }
 else setState(route.has('offline') ? 'setup' : 'intro');
+listGames();
 
 // ---------------------------------------------------------------- loop
 // The game runs in fixed steps of TICK seconds (step), as a server will run
@@ -729,7 +752,7 @@ function allClear(score) {
 	game.state = 'complete';
 	fadeEl.style.opacity = 0; // out of the black
 	redEl.style.opacity = 0;
-	hud.message(`ALL SECTORS CLEAR<small>Final score ${score}${net ? '' : ' · Press ENTER to play again'}</small>`);
+	hud.message(`ALL SECTORS CLEAR<small>Final score ${score} · Press ENTER to ${net ? 'leave' : 'play again'}</small>`);
 }
 
 // ---------------------------------------------------------------- exit
@@ -975,7 +998,8 @@ function controls(dt) {
 	// ship, once the room lets it (deathView).
 	if (net && game.state === 'dead' && time - dead.at >= RESPAWN && (input.clicked || [...input.pressed].some(k => k !== 'Escape' && k !== 'Tab' && k !== 'Pause'))) dead.back = true;
 	// Enter, all clear: the whole run again, with a fresh ship.
-	if (!net && game.state === 'complete' && input.hit('Enter')) { setState('loading'); newRun(); }
+	// (Online: back to the foyer.)
+	if (game.state === 'complete' && input.hit('Enter')) { if (net) toFoyer(); else { setState('loading'); newRun(); } }
 }
 
 // A step's controls, from the keys and mouse (what each does: Player.update,

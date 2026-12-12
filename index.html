@@ -60,7 +60,18 @@
 		#overlay button, #overlay select { font: inherit; color: #fff; background: rgba(4,14,22,.7); border: 1px solid rgba(120,220,255,.4); padding: 6px 14px; letter-spacing: .1em; cursor: pointer; }
 		#overlay button:hover { background: rgba(30,90,130,.85); }
 		#overlay .big { font-size: 20px; padding: 10px 40px; letter-spacing: .2em; }
-		#intro { margin: auto 0; }
+		/* The foyer: its two buttons at either end of a row, the games below. */
+		#foyer { align-self: stretch; max-width: 1100px; width: 100%; margin: 0 auto; }
+		#foyer .row { display: flex; justify-content: space-between; margin-bottom: 26px; }
+		#games { width: 100%; }
+		#overlay #games th { padding: 6px 14px; text-align: left; font-size: 11px; letter-spacing: .15em; opacity: .7; border-bottom: 1px solid rgba(120,220,255,.25); }
+		#overlay #games td { text-align: left; color: #bfefff; font-weight: 400; padding: 7px 14px; }
+		#games tbody tr { cursor: pointer; }
+		#games tbody tr:hover { background: rgba(30,90,130,.5); }
+		#games tbody tr.off { cursor: default; opacity: .45; }
+		#games tbody tr.off:hover { background: none; }
+		#note { margin-top: 18px; letter-spacing: .15em; opacity: .8; }
+		#overlay .go:empty { display: none; }
 		#help { display: flex; gap: 40px; align-items: flex-start; }
 		#settings { display: flex; gap: 28px; margin-top: 22px; letter-spacing: .1em; }
 		#settings input { accent-color: #19c; vertical-align: -2px; margin: 0 6px 0 0; }
@@ -77,9 +88,6 @@
 		#confirm small { display: block; margin-top: 8px; font-size: 14px; letter-spacing: .1em; opacity: .8; }
 		#confirm button { margin: 0 8px; min-width: 6em; }
 		body:not(.debug) tr.dbg { display: none; }
-		#lobby { display: none; margin-bottom: 22px; letter-spacing: .15em; }
-		#lobby button { margin: 0 0 8px 8px; }
-		#lobby button.game { display: block; width: 100%; margin: 6px 0 0; }
 		body.menu #top, body.menu .panel, body.menu #powers, body.menu #countdown, body.menu #message, body.menu #crosshair, body.menu #lock { display: none; }
 		#automapLabel { display: none; position: fixed; top: 14px; left: 0; right: 0; text-align: center; font-size: 14px; letter-spacing: .3em; color: #cfe6ff; pointer-events: none; }
 		#automapLabel small { display: block; margin-top: 6px; font-size: 11px; letter-spacing: .15em; opacity: .7; }
@@ -131,8 +139,14 @@
 	<div id="overlay">
 		<h1>UNDERMINE</h1>
 		<div class="sub">SIX DEGREES OF TROUBLE</div>
-		<div id="lobby"></div>
-		<div id="intro" data-on="intro"><button class="big" data-do="setup">PLAY OFFLINE</button></div>
+		<div id="foyer" data-on="intro">
+			<div class="row"><button class="big" data-do="setup">PLAY OFFLINE</button><button class="big" data-do="create">CREATE ONLINE GAME</button></div>
+			<table id="games">
+				<thead><tr><th>HOST</th><th>MODE</th><th>STATUS</th><th>MISSION</th><th>LEVEL</th><th>PLAYERS</th><th>JOIN</th></tr></thead>
+				<tbody></tbody>
+			</table>
+			<div id="note"></div>
+		</div>
 		<div id="help" data-on="setup paused title">
 			<table>
 				<tr><td>Mouse</td><td>Pitch / yaw</td></tr>
@@ -165,8 +179,8 @@
 			<label><input type="checkbox" data-setting="invertY">INVERT MOUSE Y</label>
 			<label><input type="checkbox" data-setting="debug">DEBUG</label>
 		</div>
-		<div class="go" data-on="title">CLICK TO LAUNCH</div>
-		<div id="bottom" data-on="setup paused">
+		<div class="go" data-on="title"></div>
+		<div id="bottom" data-on="setup paused title">
 			<div id="pick" data-on="setup">
 				<label>MISSION<select id="mission"></select></label>
 				<label>LEVEL<select id="level"></select></label>
