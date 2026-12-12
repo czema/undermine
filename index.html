@@ -24,7 +24,12 @@
 		.bar { height: 5px; background: rgba(255,255,255,.08); margin: 4px 0 8px; }
 		.bar > div { height: 100%; width: 50%; }
 		#shieldBar { background: #4aa3ff; }
-		#energyBar { background: #ffd23a; margin-left: auto; }
+		#energyBar { background: #ffd23a; }
+		.bar:last-child { margin-bottom: 0; }
+		#weapon { margin-bottom: 8px; }
+		/* Keys held: the original's status bar icons (16x13), doubled, just above the panel. */
+		#keys { position: absolute; left: 0; bottom: 100%; margin-bottom: 8px; display: flex; gap: 6px; }
+		#keys img { width: 32px; height: 26px; image-rendering: pixelated; display: none; }
 		#top { position: fixed; top: 12px; left: 0; right: 0; display: flex; justify-content: center; gap: 28px; font-size: 13px; letter-spacing: .1em; text-shadow: 0 0 6px #000; }
 		#powers { position: fixed; top: 76px; left: 0; right: 0; text-align: center; font-size: 13px; letter-spacing: .2em; color: #cfe6ff; text-shadow: 0 0 8px #18f; pointer-events: none; }
 		#countdown { position: fixed; top: 40px; left: 0; right: 0; text-align: center; font-size: 26px; letter-spacing: .2em; color: #ff6a4a; text-shadow: 0 0 10px #f30; display: none; pointer-events: none; }
@@ -79,16 +84,17 @@
 	<div id="message"></div>
 
 	<div class="panel" id="left-panel">
+		<div id="keys"><img id="key-blue" src="assets/textures/sbkb_on.png" alt="BLUE KEY"><img id="key-gold" src="assets/textures/sbky_on.png" alt="GOLD KEY"><img id="key-red" src="assets/textures/sbkr_on.png" alt="RED KEY"></div>
 		<div class="label">SHIELDS</div>
 		<div class="value" id="shield">100</div>
 		<div class="bar"><div id="shieldBar"></div></div>
-		<div class="label">PRIMARY</div>
-		<div class="value" id="weapon">LASER 1</div>
-	</div>
-	<div class="panel" id="right-panel">
 		<div class="label">ENERGY</div>
 		<div class="value" id="energy">100</div>
 		<div class="bar"><div id="energyBar"></div></div>
+	</div>
+	<div class="panel" id="right-panel">
+		<div class="label">PRIMARY</div>
+		<div class="value" id="weapon">LASER 1</div>
 		<div class="label" id="secondaryName">CONCUSSION</div>
 		<div class="value" id="missiles">6</div>
 	</div>

@@ -40,6 +40,7 @@ function headless(pilots) {
 	};
 	return {
 		headless: true, effects, sfx: sounds(0),
+		hud: { message: (...a) => send(0, 'hud', 'message', a), flash: (...a) => send(0, 'hud', 'flash', a) }, // (every page's)
 		forShip: id => ({
 			sfx: sounds(id), hud: { message: (...a) => send(id, 'hud', 'message', a), flash: (...a) => send(id, 'hud', 'flash', a) },
 			gunSfx: { play: (name, pos) => pos && send(-id, 'sfx', 'play', [name, pos]), playFile: (f, pos, vol) => pos && send(-id, 'sfx', 'playFile', [f, pos, vol]),

@@ -188,7 +188,7 @@ await test('a robot attacks both ships, after the nearer one it sees', async () 
 	for (const s of ships) s.invuln = Infinity;
 });
 
-await test('one ship\'s key opens a door for the other', async () => {
+await test('one ship\'s key opens a door for the other; every page is told of it', async () => {
 	const door = server.doors.list[1], at = door.center.clone().addScaledVector(door.sides[0].normal, ships[1].radius + 0.2);
 	put(ships[1], at);
 	await fly(1);
@@ -198,6 +198,7 @@ await test('one ship\'s key opens a door for the other', async () => {
 	await fly(1);
 	for (const p of pages) {
 		assert.ok(p.ship.keys.has('red'), 'the key isn\'t on board');
+		assert.ok(p.messages.includes('RED KEY'), 'not told of the key');
 		assert.ok(!p.room.pickups.list.some(q => q.id === key.id), 'the key is still there');
 	}
 	put(ships[1], at);

@@ -394,7 +394,8 @@ export class Room {
 		if (flash) hud?.flash(flash);
 		// A weapon already on board, taken as energy.
 		if (kind !== 'energy' && flash === 'energy') { hud?.message(`${label}<small>+ENERGY</small>`, 1); return; }
-		hud?.message(label ?? { shield: '+SHIELD', energy: '+ENERGY' }[kind], 1);
+		// A key is everyone's (this.keys): every pilot is told.
+		(kind === 'key' ? this.env.hud ?? hud : hud)?.message(label ?? { shield: '+SHIELD', energy: '+ENERGY' }[kind], 1);
 		// A better primary is switched to as it's picked up.
 		const a = this.pilots.get(ship.id)?.arsenal;
 		if (kind === 'primary' && a && item.slot > a.primary) a.select('primary', item.slot, ship);

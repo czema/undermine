@@ -22,6 +22,7 @@ export class Hud {
 			score: $('score'), sector: $('sector'),
 			message: $('message'), hurt: $('hurt'), pickup: $('pickupFlash'), fusion: $('fusionTint'), lock: $('lock'),
 			fps: $('fps'), countdown: $('countdown'), powers: $('powers'),
+			keys: ['blue', 'gold', 'red'].map(k => [k, $(`key-${k}`)]),
 		};
 		this.msgTimer = 0;
 		this.frames = 0; this.fpsTime = 0;
@@ -62,6 +63,7 @@ export class Hud {
 			: Math.min(FUSION_TINT_MAX, FUSION_TINT + 0.05 * (c - FUSION_TINT_SAFE))).toFixed(3)})`;
 		e.secondaryName.textContent = SECONDARIES[a.secondary].name;
 		e.missiles.textContent = p.secondary[a.secondary];
+		for (const [k, img] of e.keys) img.style.display = p.keys?.has(k) ? 'block' : 'none';
 		e.score.textContent = p.score;
 		e.sector.textContent = g.depth;
 		e.hurt.style.opacity = Math.min(1, p.hurtTimer * 2.5);
