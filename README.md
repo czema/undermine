@@ -16,8 +16,9 @@ Then open <http://localhost:8000>. Any static server works, including the IIS
 setup in the parent folder.
 
 URL options:
-- `?sector=3` starts at `assets/levels/level03.rdl`, the third level.
-- `?level=name` plays only `assets/levels/name.rdl`.
+- `?sector=3` starts at the mission's third level.
+- `?level=level05` starts at the mission's level of that name and carries on;
+  `?level=chet/kicker` plays only `assets/missions/chet/kicker.rdl`.
 - `?seed=123` fixes the game's random numbers (robot aim, drops, timing).
 - `?px=1` sets the pixel ratio (default: the screen's, at most 1.5).
 - `?debug` turns on the debug keys (H, N, L: see Controls) and timings in the
@@ -113,7 +114,7 @@ URL Rewrite, and Application Request Routing with its proxy turned on.
 
 | Path | Contents |
 |---|---|
-| `assets/levels/` | Levels (`.rdl`) |
+| `assets/missions/` | Missions: `list.txt`, and a folder each with its `.msn` and levels (`.rdl`) |
 | `assets/textures/` | Every PIG image as PNG (walls, sprites, HUD, cockpits) |
 | `assets/sounds/` | Sounds as WAV |
 | `assets/models/` | Models as glTF (`model_NN.gltf`); they load images from `../textures/`, so keep the folders side by side |
@@ -126,10 +127,15 @@ level a Z flip) to line up.
 
 ## Levels
 
-Levels are `.rdl` files built in DEVIL, played in order: sector 1 is
-`assets/levels/level01.rdl`, sector 2 is `assets/levels/level02.rdl`, and so on. The run
-ends at the first number with no file. To add a level, save it as the next
-number and run the tests (below), which check every `.rdl` in `assets/levels/`.
+Levels are `.rdl` files built in DEVIL, grouped into missions.
+`assets/missions/list.txt` names each mission's folder, one a line; in the
+folder, `<name>.msn` gives the mission's title, its levels in the order they
+are played (sector 1 first; the run ends after the last), and its secret
+levels with the level whose secret exit leads to each (`levels1.rdl,10`).
+The game plays the `descent` mission for now. A level is named by its path
+under `assets/missions` without `.rdl` (`descent/level01`). To add a level,
+list it in the `.msn` and run the tests (below), which check every `.rdl` in
+`assets/missions/descent/`.
 
 `src/rdl.js` reads the file: segments, corners, texture ids, overlay textures
 and their rotation, UVs, per-vertex light, the objects table (player start,
@@ -251,7 +257,7 @@ node test/room.test.mjs
 node test/online.test.mjs
 ```
 
-For every `assets/levels/*.rdl`, the tests check that it imports cleanly, every
+For every `assets/missions/descent/*.rdl`, the tests check that it imports cleanly, every
 texture id is in `gamedata.json`, every segment is reachable, the start is
 clear, walls face inward, and that 1,000 high-speed collisions never let a
 ship escape the level.

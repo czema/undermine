@@ -2,14 +2,14 @@ import * as THREE from 'three';
 import { bfs, downhill, centroid } from './levelutil.js';
 import { buildWorld, mapLight } from './world.js';
 import { loadGlowTexture, loadNamedTextures, updateAnimatedTextures, setCritical, trackAnimatedIn, animationFrames } from './textures.js';
-import { gameData, levelData } from './data.js';
+import { gameData, levelData, missionList, missionData } from './data.js';
 import { Input } from './input.js';
 import { Sfx, SOUND_COUNTDOWN_0 } from './audio.js';
 import { Effects } from './effects.js';
 import { DynamicLighting } from './dynlight.js';
 import { Player, thrustInput, boosting } from './player.js';
 import { PRIMARIES, SECONDARIES } from './weapons.js';
-import { robotShots, shotModel, modelCopy } from './enemies.js';
+import { robotShots, shotModel, modelCopy, paintShip } from './enemies.js';
 import { Room, TICK, COUNTDOWN, MINE_GRACE, HOSTAGE_SCORE, RESPAWN, SHIP_DYING } from './room.js';
 import { Online } from './net/online.js';
 import { Hud } from './hud.js';
@@ -96,13 +96,16 @@ let loading = true;
 const fadeEl = document.getElementById('fade'); // black cover: the exit's fade-out, the mine's destruction
 const redEl = document.getElementById('redout'); // red cover: the mine blowing, after the countdown (under the black)
 
-// Levels are played in order: sector N is assets/levels/levelNN.rdl; the run
-// ends at the first number with no file. `?level=levelNN` starts there and
-// carries on; any other `?level=name` plays just assets/levels/name.rdl.
+// The mission (data.js missionData): its levels are played in order, sector
+// N the Nth, and the run ends after the last. (Descent for now: players will
+// pick one from missionList.) `?level=level05` starts at the mission's level
+// of that name and carries on; a level not in it (?level=chet/kicker, its
+// path under assets/missions) is played alone.
+const missions = await missionList();
+const mission = await missionData(missions.includes('descent') ? 'descent' : missions[0]);
 const ONLY = params.get('level');
-const ONLY_NUM = /^level(\d+)$/.exec(ONLY || '')?.[1];
-const levelName = depth => ONLY && !ONLY_NUM ? (depth === 1 ? ONLY : null)
-	: `level${String((ONLY_NUM ? Number(ONLY_NUM) - 1 : 0) + depth).padStart(2, '0')}`;
+const START = ONLY ? mission.levels.findIndex(l => l === `${mission.id}/${ONLY}`) : 0;
+const levelName = depth => START < 0 ? (depth === 1 ? ONLY : null) : mission.levels[START + depth - 1] ?? null;
 
 // Whether there's a level at this depth. One that fails to load counts as
 // there (loadSector then says why), so it isn't mistaken for the last.
@@ -233,7 +236,7 @@ async function loadSector() {
 		await net.ready();
 	}
 	otherShip = await shipLoaded;
-	if (!wreck && otherShip) { wreck = otherShip.clone(); wreck.visible = false; scene.add(wreck); }
+	if (!wreck && otherShip) { wreck = otherShip.clone(); paintShip(wreck, net?.player ?? 0, gd); wreck.visible = false; scene.add(wreck); }
 	shipWas.copy(player.position); // (the camera doesn't sweep over from where the last sector ended)
 	placeCamera();
 
@@ -308,7 +311,7 @@ function lobby() {
 		const b = e.target.closest('[data-join]');
 		if (!b || !open) return;
 		open = false;
-		net.join({ ...JSON.parse(b.dataset.join), ...(ONLY && { level: ONLY }) }).then(w => {
+		net.join({ ...JSON.parse(b.dataset.join), ...(ONLY && { level: levelName(1) }) }).then(w => {
 			lobbyEl.style.display = 'none';
 			overlayGo.style.display = '';
 			document.getElementById('scoreName').textContent = w.rules === 'anarchy' ? 'KILLS' : 'SCORE';

@@ -209,7 +209,8 @@ export function placeOwn(s, you) {
 // change (dynamic), how many of those (from the first) count as a change
 // (all, if not given)]. Each thing has an id; those gone since are listed.
 //   ships    the other ships: position, orientation, flags (1 shown: flying,
-//            or destroyed but not yet blown up; 2 cloaked, 4 thrusting, 8 afterburning)
+//            or destroyed but not yet blown up; 2 cloaked, 4 thrusting, 8 afterburning;
+//            bits 4-6: its pilot's player number, 0-7, which colours it)
 //   robots   static: robot id, 1 if the reactor. Position, orientation,
 //            flags (1 lit by a hit, 2 a boss dying), how far cloaked (0-255)
 //   shots    static: weapon id, flags (1 a robot's, 2 a blob), the ship that
@@ -253,7 +254,7 @@ export function packRoom(room) {
 	for (const [name] of KINDS) out[name] = { list: [], ids: new Set() };
 	for (const p of room.pilots.values()) {
 		const s = p.ship;
-		if (!s.exited) add('ships', p.id, [], [...s.position.toArray(), ...s.quaternion.toArray(), (s.alive || !s.blown ? 1 : 0) | (s.cloaked ? 2 : 0) | (s.thrusting ? 4 : 0) | (s.boosting ? 8 : 0)]);
+		if (!s.exited) add('ships', p.id, [], [...s.position.toArray(), ...s.quaternion.toArray(), (s.alive || !s.blown ? 1 : 0) | (s.cloaked ? 2 : 0) | (s.thrusting ? 4 : 0) | (s.boosting ? 8 : 0) | (p.start & 7) << 4]);
 	}
 	for (const e of room.enemies.list) add('robots', e.id, [e.robotId ?? 0, e.reactor ? 1 : 0],
 		[...e.position.toArray(), ...e.mesh.quaternion.toArray(), (e.flash > 0 ? 1 : 0) | (e.dying ? 2 : 0), Math.round(e.cloak * 255)]);

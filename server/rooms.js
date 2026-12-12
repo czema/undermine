@@ -8,11 +8,11 @@ import './env.js';
 import { parentPort, isMainThread } from 'node:worker_threads';
 const { Room, TICK } = await import('../src/room.js');
 const { readCommands, packYou, packRoom, writeSnapshot, sendArg, SNAPSHOT_EVERY, FAR, FAR_EVERY } = await import('../src/net/protocol.js');
-const { levelData } = await import('../src/data.js');
+const { missionData, nextLevel } = await import('../src/data.js');
 
 const END_HOLD = 7;       // seconds from the sector's end to the next (the pages' ride out, or the blast)
 const MAX_EVENTS = 500;   // a page's events waiting, at most
-const FIRST = 'level01';  // where a game starts, unless it's given another level
+const FIRST = (await missionData('descent')).levels[0]; // where a game starts, unless it's given another level (players will pick the mission later)
 export const log = text => console.log(new Date().toISOString().slice(11, 19), text);
 
 // What a room draws, plays and shows its pilots (room.js env), recorded as
@@ -82,7 +82,7 @@ export function host(send) {
 				if (!pilot) { post({ to: ship, data: JSON.stringify({ full: true }), close: true }); return; }
 				Object.assign(pilot, { ready: false, sent: {}, events: [], busy: false, room });
 				ships.set(ship, pilot);
-				tell(pilot, { welcome: { id: ship, game: id, rules: room.rules, level: room.name, depth: room.depth } });
+				tell(pilot, { welcome: { id: ship, game: id, player: pilot.start, rules: room.rules, level: room.name, depth: room.depth } });
 				log(`game ${id}: ship ${ship} joined (${room.pilots.size} in it)`);
 			}, err => post({ to: ship, data: JSON.stringify({ error: err.message }), close: true }));
 		} else if (msg.leave) {
@@ -152,10 +152,8 @@ function endSector(room) {
 	room.endAt ??= room.tick + END_HOLD / TICK;
 	if (room.tick < room.endAt || room.going) return;
 	room.going = true;
-	const m = /^level(\d+)$/.exec(room.name);
-	const name = m && `level${String(Number(m[1]) + 1).padStart(2, '0')}`;
-	(name ? levelData(name).catch(() => null) : Promise.resolve(null)).then(async data => {
-		if (!data) {
+	nextLevel(room.name).then(async name => {
+		if (!name) {
 			room.over = true;
 			for (const p of room.pilots.values()) tell(p, { level: null, depth: room.depth });
 			log(`game ${room.key}: all sectors clear`);

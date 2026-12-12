@@ -42,7 +42,7 @@ function put(room, s, pos) {
 await test('the same seed and commands play out the same', async () => {
 	const turn = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 0.004);
 	const play = async seed => {
-		const room = await Room.open('level01', env(), { seed });
+		const room = await Room.open('descent/level01', env(), { seed });
 		room.join(1);
 		// A minute: flying about, turning and firing, which wakes the robots.
 		run(room, 60, (i, p) => { p.ship.quaternion.multiply(turn); return { thrust: i % 600 < 300 ? [0, 0, -1] : [0.5, 0, 0.5], fire: i % 90 < 30, missilePress: i % 400 === 0 }; });
@@ -54,7 +54,7 @@ await test('the same seed and commands play out the same', async () => {
 	assert.deepEqual([a.ship.position.toArray(), a.ship.shields, a.ship.score, a.shots], [b.ship.position.toArray(), b.ship.shields, b.ship.score, b.shots]);
 });
 
-const room = await Room.open('level01', env(), { seed: 3 });
+const room = await Room.open('descent/level01', env(), { seed: 3 });
 const askBack = (i, p) => p === B ? { respawn: true } : {}; // (B's pilot wants another ship)
 const A = room.join(1), B = room.join(2);
 const ship = { A: A.ship, B: B.ship };
@@ -128,7 +128,7 @@ await test('the sector ends when every ship still flying is out', () => {
 });
 
 await test('the mine blows with a ship in it: that one starts over, the one out keeps what it had', async () => {
-	await room.load('level01', 1);
+	await room.load('descent/level01', 1);
 	room._exit(ship.A);
 	ship.A.shields = 150;
 	ship.A.secondary[0] = 1;
@@ -136,7 +136,7 @@ await test('the mine blows with a ship in it: that one starts over, the one out 
 	run(room, COUNTDOWN + MINE_GRACE + 0.1);
 	assert.equal(room.ended, 'blown');
 	assert.equal(ship.B.alive, false);
-	await room.load('level02', 2);
+	await room.load('descent/level02', 2);
 	assert.deepEqual([ship.A.shields, ship.A.secondary[0]], [150, 1]);
 	assert.deepEqual([ship.B.alive, ship.B.shields, ship.B.secondary[0]], [true, 100, 6]);
 	assert.equal(room.ended, null);
@@ -237,7 +237,7 @@ await test('a destroyed ship tumbles 2 s, then blows up and spews what it carrie
 });
 
 await test('anarchy: no robots or hostages, 8 ships, and a ship destroyed scores its destroyer 1', async () => {
-	const ar = await Room.open('level01', env(), { seed: 3, rules: 'anarchy' });
+	const ar = await Room.open('descent/level01', env(), { seed: 3, rules: 'anarchy' });
 	assert.deepEqual(ar.enemies.list.map(e => !!e.reactor), [true]);
 	assert.ok(!ar.pickups.list.some(p => p.kind === 'hostage') && ar.pickups.list.length > 0);
 	const ps = [1, 2, 3, 4, 5, 6, 7, 8].map(id => ar.join(id));
@@ -251,16 +251,16 @@ await test('anarchy: no robots or hostages, 8 ships, and a ship destroyed scores
 });
 
 await test('anarchy: every key from the start, the level\'s keys shields instead', async () => {
-	const ar = await Room.open('level01', env(), { seed: 3, rules: 'anarchy' });
+	const ar = await Room.open('descent/level01', env(), { seed: 3, rules: 'anarchy' });
 	assert.deepEqual([...ar.keys].sort(), ['blue', 'gold', 'red']);
 	assert.ok(!ar.pickups.list.some(p => p.kind === 'key'));
-	const co = await Room.open('level01', env(), { seed: 3 }), keys = co.pickups.list.filter(p => p.kind === 'key').length;
+	const co = await Room.open('descent/level01', env(), { seed: 3 }), keys = co.pickups.list.filter(p => p.kind === 'key').length;
 	assert.ok(keys > 0 && co.keys.size === 0);
 	assert.equal(ar.pickups.list.filter(p => p.powerup === 2).length, co.pickups.list.filter(p => p.powerup === 2).length + keys);
 });
 
 await test('offline, a new ship switches the matcens off and mends the robots left', async () => {
-	const solo = await Room.open('level03', env(), { seed: 3, solo: true }), p = solo.join(1), s = p.ship; // (level01 has no matcens)
+	const solo = await Room.open('descent/level03', env(), { seed: 3, solo: true }), p = solo.join(1), s = p.ship; // (level01 has no matcens)
 	const m = solo.matcens.list[0], e = solo.enemies.list.find(e => !e.reactor);
 	solo.matcens.trigger(m.segment);
 	e.hp = 1;
@@ -271,7 +271,7 @@ await test('offline, a new ship switches the matcens off and mends the robots le
 });
 
 await test('a ship destroyed in the countdown is out of the sector: no new ship, and alone, the sector is over', async () => {
-	const solo = await Room.open('level01', env(), { seed: 3, solo: true }), s = solo.join(1).ship;
+	const solo = await Room.open('descent/level01', env(), { seed: 3, solo: true }), s = solo.join(1).ship;
 	solo.enemies.reactor.damage(1e6);
 	run(solo, 0.1);
 	assert.ok(solo.counting);
@@ -280,6 +280,19 @@ await test('a ship destroyed in the countdown is out of the sector: no new ship,
 	run(solo, 5, () => ({ respawn: true }));
 	assert.ok(!s.alive, 'a new ship');
 	assert.equal(solo.ended, 'exit');
+});
+
+await test('a pilot who leaves: its ship spews what it carried, once launched; not before', async () => {
+	const co = await Room.open('descent/level01', env(), { seed: 3 });
+	const count = () => co.pickups.list.length, before = (co.join(1), co.join(2), count());
+	co.leave(2); // (never launched)
+	assert.equal(count(), before);
+	const s = co.join(3).ship;
+	run(co, 0.1);
+	const drops = shipDrops(s).length;
+	co.leave(3);
+	assert.equal(count(), before + drops);
+	assert.deepEqual([...co.pilots.keys()], [1]);
 });
 
 console.log(failures ? `\n${failures} FAILED` : '\nall passed');

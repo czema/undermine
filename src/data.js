@@ -7,12 +7,13 @@ import { importLevel } from './levelimport.js';
 export const ASSETS = 'assets/';
 
 // reader(path, as): the file at `path` under assets/, as parsed JSON (as
-// 'json') or an ArrayBuffer (as 'bytes'); null if there's no such file.
+// 'json'), a string (as 'text') or an ArrayBuffer (as 'bytes'); null if
+// there's no such file.
 let reader = async (path, as) => {
 	const res = await fetch(ASSETS + path);
 	if (res.status === 404) return null;
 	if (!res.ok) throw new Error(`${ASSETS}${path}: HTTP ${res.status}`);
-	return as === 'json' ? res.json() : res.arrayBuffer();
+	return as === 'json' ? res.json() : as === 'text' ? res.text() : res.arrayBuffer();
 };
 export function setAssetReader(read) { reader = read; }
 export const readAsset = (path, as) => reader(path, as);
@@ -82,14 +83,50 @@ export function textureTable() {
 	return table;
 }
 
-// Level `name`'s data (assets/levels/<name>.rdl, as rdl.js's rdlToLevel
+// Missions: assets/missions/list.txt names their folders, one a line.
+export async function missionList() {
+	const text = await reader('missions/list.txt', 'text');
+	return (text ?? '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+}
+
+// Mission `id` (assets/missions/<id>/<id>.msn): { id, name: its title,
+// levels: its levels' names, sector 1 first, secrets: [{ level, from }]: a
+// secret level, and the sector whose secret exit leads there }. A level's
+// name is its file's path under assets/missions without ".rdl"
+// (descent/level01). The .msn has "key = value" lines; num_levels and
+// num_secrets are followed by that many files (a secret's as "file,sector");
+// ";" starts a comment.
+export async function missionData(id) {
+	const text = await reader(`missions/${id}/${id}.msn`, 'text');
+	if (text === null) throw new Error(`no mission ${id}`);
+	const lines = text.split(/\r?\n/).map(l => l.replace(/;.*/, '').trim());
+	const levelOf = file => `${id}/${file.replace(/\.rdl$/i, '')}`;
+	const m = { id, name: id, levels: [], secrets: [] };
+	for (let i = 0; i < lines.length; i++) {
+		const [, key, value] = /^(\w+)\s*=\s*(.*)$/.exec(lines[i]) ?? [];
+		const files = () => { const f = lines.slice(i + 1, i + 1 + Number(value)); i += f.length; return f; };
+		if (key === 'name') m.name = value;
+		else if (key === 'num_levels') m.levels = files().map(levelOf);
+		else if (key === 'num_secrets') m.secrets = files().map(f => ({ level: levelOf(f.split(',')[0]), from: Number(f.split(',')[1]) }));
+	}
+	return m;
+}
+
+// The level after `name` in its mission, or null: the last, or not in one.
+export async function nextLevel(name) {
+	const m = await missionData(name.split('/')[0]).catch(() => null);
+	const i = m ? m.levels.indexOf(name) : -1;
+	return i < 0 ? null : m.levels[i + 1] ?? null;
+}
+
+// Level `name`'s data (assets/missions/<name>.rdl, as rdl.js's rdlToLevel
 // gives it), or null if there's no such file. Read once; a read that fails
 // is tried again next time.
 const levels = new Map();
 export function levelData(name) {
 	if (!levels.has(name)) {
 		levels.set(name, (async () => {
-			const bytes = await reader(`levels/${name}.rdl`, 'bytes');
+			const bytes = await reader(`missions/${name}.rdl`, 'bytes');
 			if (!bytes) return null;
 			const { byId } = await textureTable();
 			return rdlToLevel(parseRdl(bytes), name, id => byId.get(id) ?? `#${id}`);

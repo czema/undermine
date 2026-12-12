@@ -61,7 +61,7 @@ export class Online {
 	list() { return this._ask('list', { list: true }); }
 
 	// Into a game ({ game } or { rules, new }: protocol.js): resolves to the
-	// welcome ({ id, game, rules, level, depth }). If it's refused, the
+	// welcome ({ id, game, player: its player number, rules, level, depth }). If it's refused, the
 	// connection closes, and the next ask opens another.
 	join(what = {}) { return this._ask('join', { join: what }); }
 

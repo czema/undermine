@@ -111,7 +111,7 @@ wss.on('connection', ws => {
 			if (g.ships.size >= RULES[g.rules].ships) return refuse({ full: true });
 		} else {
 			const rules = Object.hasOwn(RULES, j.rules) ? j.rules : 'coop';
-			g = (!j.new && withRoom(rules)) || open(rules, /^[\w-]{1,40}$/.test(j.level) ? j.level : undefined);
+			g = (!j.new && withRoom(rules)) || open(rules, /^[\w-]{1,40}\/[\w-]{1,40}$/.test(j.level) ? j.level : undefined);
 		}
 		page = { id: nextShip++, ws, game: g, busy: false };
 		pages.set(page.id, page);

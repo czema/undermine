@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { TICK } from '../room.js';
 import { powerupKind } from '../levelutil.js';
-import { robotShots, shotModel } from '../enemies.js';
+import { robotShots, shotModel, paintShip } from '../enemies.js';
 import { HOSTAGE, roomFlags, playArg, SNAPSHOT_EVERY, FAR, FAR_EVERY } from './protocol.js';
 
 const KEEP = 40; // snapshots kept to draw between (over a second)
@@ -171,6 +171,7 @@ export class Mirror {
 				let mesh = this.meshes.get(id);
 				if (!mesh) {
 					mesh = model.clone();
+					paintShip(mesh, d[7] >> 4 & 7, this.room.gd);
 					mesh.userData.engines = [];
 					mesh.traverse(o => {
 						if (!o.isMesh || !o.material.name.startsWith('glow')) return;

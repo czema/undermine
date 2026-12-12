@@ -24,7 +24,7 @@ import * as THREE from 'three';
 import { bfs, downhill, centroid, powerupKind } from './levelutil.js';
 import { loadGltf } from './gltf.js';
 import { trackAnimated } from './textures.js';
-import { gameData } from './data.js';
+import { gameData, ASSETS } from './data.js';
 import { PRIMARIES, SECONDARIES, LASER_LEVELS, VULCAN_MAX, VULCAN_PICKUP, ROBOT_CHILDREN, weaponStats } from './weapons.js';
 import { MODEL_DEFAULTS, DIFFICULTY, atDifficulty } from './robots.js';
 import { LAVA_SOUND_EVERY, faceAlong } from './player.js';
@@ -94,6 +94,27 @@ const template = n => loaded.get(`${n}:${MODEL_DEFAULTS.glow}`) ?? null;
 // A copy of model `n` as robots show it, once loaded (null if it won't
 // load). Online, the other ships are player_ship's model.
 export const modelCopy = n => loadModel(n).then(t => t && fromTemplate(t));
+
+// Player colours: player_ship's model's textures 4 and 5 (shipN-4 and
+// shipN-5, player 1's) are player N's on its ship. paintShip(mesh, n, gd):
+// `mesh`, a copy of that model, in player number n's colours (0-7: blue, red,
+// green, purple, orange, brown, light green, yellow).
+const shipImages = new Map(); // file -> Promise of its image
+export function paintShip(mesh, n, gd) {
+	const files = gd.models?.[gd.player_ship?.model]?.textures?.slice(4, 6) ?? [];
+	mesh.traverse(o => {
+		const file = o.isMesh && o.material.map && files.find(f => f.endsWith(`/${o.material.name}.png`));
+		if (!file) return;
+		const own = file.replace(/ship1-/, `ship${n + 1}-`);
+		if (!shipImages.has(own)) shipImages.set(own, new THREE.ImageLoader().loadAsync(ASSETS + own));
+		const m = o.material = o.material.clone();
+		shipImages.get(own).then(img => {
+			m.map = m.map.clone(); // (a copy shares its image: given its own)
+			m.map.source = new THREE.Source(img);
+			m.map.needsUpdate = true;
+		}, err => console.warn(`${own}: ${err.message}`));
+	});
+}
 const gunsById = new Map(); // robot id -> gamedata.json gun points [{point, submodel}]
 const shotsById = new Map(); // robot id -> shot settings from its weapon (null: melee, no shots)
 const firingById = new Map(); // robot id -> fire timing from gamedata.json (firing_wait, rapidfire_count)

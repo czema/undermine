@@ -15,7 +15,7 @@ setAssetReader(async (path, as) => {
 	const file = new URL(`../assets/${path}`, import.meta.url);
 	if (!fs.existsSync(file)) return null;
 	const buf = await fs.promises.readFile(file);
-	return as === 'json' ? JSON.parse(buf) : buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+	return as === 'json' ? JSON.parse(buf) : as === 'text' ? buf.toString('utf8') : buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
 });
 
 // (url: assets/..., as the page asks for it.)

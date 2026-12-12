@@ -131,7 +131,7 @@ export class Room {
 		this.pilots = new Map();
 	}
 
-	// The room for level `name` (assets/levels/<name>.rdl), loaded.
+	// The room for level `name` (data.js levelData: descent/level01), loaded.
 	static async open(name, env, opts) {
 		const room = new Room(env, opts);
 		await room.load(name);
@@ -246,7 +246,16 @@ export class Room {
 		return pilot;
 	}
 
-	leave(id) { this.pilots.delete(id); }
+	// Pilot `id` gone (its page disconnected). Its ship, if still in the mine,
+	// dematerializes as at the exit and, if it was launched, spews what it
+	// carried as a destroyed one does (one never launched has nothing to give).
+	leave(id) {
+		const p = this.pilots.get(id), s = p?.ship;
+		this.pilots.delete(id);
+		if (!s || !this.level || s.exited || s.blown || this.mineBlown) return;
+		this.env.effects.playClip(POWERUP_GONE_CLIP, s.position, s.radius);
+		if (!p.waiting) this._spew(s);
+	}
 
 	// `pilot`'s ship (again) at its start: carrying its shields, energy and
 	// weapons if `carry` and it's still flying (made it out of the last

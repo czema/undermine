@@ -47,7 +47,7 @@ async function page(lag, jitter) {
 		net.receive(ship, room.world, pg.was, true);
 	};
 	net.onLevel = name => { pg.loading = name && enter(); };
-	await net.join({ rules: 'coop' });
+	await net.join({ rules: 'coop', level: 'descent/level01' });
 	await enter();
 	return pg;
 }
@@ -231,9 +231,9 @@ await test('both out of the mine, both go on to the next level', async () => {
 	server._exit(ships[1]);
 	await fly(0.5);
 	for (const p of pages) assert.equal(p.room.ended, 'exit');
-	await fly(20, () => ({}), () => pages.every(p => p.room.name === 'level02' && p.room.enemies?.list.length));
+	await fly(20, () => ({}), () => pages.every(p => p.room.name === 'descent/level02' && p.room.enemies?.list.length));
 	for (const p of pages) {
-		assert.equal(p.net.level, 'level02');
+		assert.equal(p.net.level, 'descent/level02');
 		assert.deepEqual(ids(p.room.enemies.list), ids(server.enemies.list));
 		assert.ok(p.ship.alive && !p.ship.exited);
 	}

@@ -15,7 +15,7 @@ function test(name, fn) {
 
 const TICK = 1 / 60;
 const gd = await gameData();
-const level = await playableLevel(await levelData('level01'));
+const level = await playableLevel(await levelData('descent/level01'));
 const world = levelCollision(level);
 function newShip() {
 	const ship = new Player();
