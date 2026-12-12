@@ -68,20 +68,36 @@ PLAY goes on to the next one; online, it waits for the others to be out. What a 
 
 Online, the game runs on a server, and each page flies its own ship there.
 The foyer (the page's first screen) lists the games on the server, every 2
-seconds: host, mode, status (in game, between levels, ending), mission,
-level, players and the most it takes, and who may join. Pick one to join it,
-or CREATE ONLINE GAME for a new one (co-op, on the mission and level last
-picked offline, for now: the game's own settings come later). Either way the
-page reloads into online play, its address `#online&game=12`: copy it to
-come back. ABORT leaves the game, back to the foyer.
+seconds: host, mode, status (forming, in game, between levels, ending),
+mission, level, players and the most it takes, and who may join. Pick one to
+join it (a restricted one asks for its password), or CREATE ONLINE GAME for
+a new one. Either way the page reloads into online play, its address
+`#online&game=12`: copy it to come back. ABORT leaves the game, back to the
+foyer.
+
+The waiting room lists the game's players and what each is doing (in the
+mine, escaping, out, dead, lost, loading), and the next level's mode,
+mission and level, who may join and the most players. The host sets them;
+the others see them. A new game forms there: restricted, with a made-up
+password (shown to everyone in it), on the mission and level last picked
+offline; the host's START starts it. Each level loads on every page, then
+counts down 3 seconds once they all have it (or after 15 seconds), the
+ships waiting at their starts; then each launches with a click. A ship out
+of the mine, lost in the countdown, or blown up with the mine goes back to
+the waiting room; the countdown shows there while ships are still in the
+mine. The next level is picked already, the one after in the mission; the
+host may pick another and starts it with NEXT LEVEL, 7 seconds or more after
+the sector's over. After a mission's last level the game is over.
 
 - **Players:** each browser keeps a player id (made once) and a name
   (Anonymous for now). The first to join a game hosts it; when the host
   leaves, the next to have joined does, and a game with no players left is
-  gone.
-- **Who may join:** OPEN (anyone, any time), CLOSED (only players it has
-  had, once it's playing), RESTRICTED (anyone with its password, and players
-  it has had). A player coming back gets a new ship, score 0.
+  gone. The host can KICK a player, who can't come back (as that player id).
+- **Who may join:** OPEN (anyone, any time), CLOSED (anyone until it
+  starts, then only players it has had), RESTRICTED (anyone with its
+  password, and players it has had). Joining during a level drops you into
+  it; between levels, into the waiting room. A player coming back gets a new
+  ship, score 0.
 
 - **Co-op:** up to 4 ships play the sectors together against the robots.
 - **Anarchy:** up to 8 ships, against each other: no robots, matcens or
@@ -97,8 +113,7 @@ Both:
   counts for the ship that shot it). Hostages are lost with the ship carrying
   them.
 - A destroyed ship's pilot gets a new one at its start (see above).
-- Each sector starts on the title screen. A ship can't be hurt
-  until its pilot clicks to launch, nor for a moment after.
+- A ship can't be hurt until its pilot launches, nor for a moment after.
 - Ships collide, and their shots and blasts hurt each other as they hurt
   robots (in co-op, a ship destroyed by another scores nothing for it).
 - A shot hits what its pilot saw: the server tests it against robots and
@@ -109,7 +124,7 @@ Both:
 - A robot goes after the ship that woke it, then a nearer one it sees, or the
   one that hit it.
 - The sector ends when every ship still flying is out of the mine (or lost in
-  the countdown), or the mine blows; then all go on to the next sector together.
+  the countdown), or the mine blows.
 - There's no pause, and the automap doesn't stop the game.
 
 To run the server yourself, with Node.js 24:
@@ -124,9 +139,8 @@ serves the game's files. It restarts when its code changes, and open pages
 reload once it's back.
 
 - `#online&new` makes a new game, as CREATE ONLINE GAME does; add
-  `&mode=anarchy`, `&level=descent/level05`, `&join=closed` (or
-  `restricted`, with `&password=`) to choose (until the game's settings
-  screen).
+  `&mode=anarchy`, `&level=descent/level05`, `&join=open` (or `closed`),
+  `&password=` to start it so.
 - `?lag=150&jitter=20` plays as if the server were further away: each
   message waits half of 150 ms, plus up to 20 ms more, each way.
 - `/status` on the server (not through IIS) lists the games, as the foyer
@@ -312,11 +326,15 @@ destroyed scores 1 for the ship that destroyed it.
 
 The online test runs the server (its rooms in the same thread) and two pages'
 online code in Node, through 150 ms of simulated lag. The second page
-must join the first's game by its number, a new game must be another, closed
-once empty, and the join policies and the host's handover must hold. Each page must have the room as the server does, and
-each ship must end exactly where the server has it. Then, over the network: a
-robot attacks both ships, one ship's key opens a door for the other, a
-destroyed ship comes back, and with both out they go on to the next level.
+must join the first's game by its number; only the first (the host) can
+start it, and it must run only once both pages have the level, after the
+countdown. A new game must be another, restricted with a made-up password,
+closed once empty; the join policies, the host's options, a removed player
+kept out, and the host's handover must hold. Each page must have the room as
+the server does, and each ship must end exactly where the server has it.
+Then, over the network: a robot attacks both ships, one ship's key opens a
+door for the other, a destroyed ship comes back, and with both out the host
+can start the next level after 7 seconds, not before, and both go on to it.
 
 ## Adding things
 

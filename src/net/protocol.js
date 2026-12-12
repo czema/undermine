@@ -7,15 +7,22 @@
 //                          of those rules (room.js RULES), starting on `level`
 //                          if given, joined as its policy says (server/main.js
 //                          JOIN); either with the player's { name, guid }
+//   { set: { rules, level, policy, password, max } }, { kick: ship id },
+//   { start: true }        its game's host's: server/main.js hosting
 //   { ready: level }       it has the room's level loaded: send it the room
 // and its commands in binary (packCommands), two at a time: 60 a second, in
 // 30 messages.
 // The server sends JSON text:
-//   { games: [{ id, rules, level, depth, ships, max, over }] }  the lobby
-//   { welcome: { id, game, rules, level, depth } }  the ship's id, its game,
-//                          and the level the room is on
-//   { level, depth }       the room has gone on to another level (null: there
-//                          are no more); snapshots stop until the page is ready
+//   { games: [{ id, rules, level, forming, between, over, ships, max,
+//              policy, host }] }  the lobby
+//   { joined: { id, game } }  the ship's id, and its game
+//   { room: { host, rules, next, policy, password, max, forming, ready,
+//             countdown, players: [{ id, name, status }] } }  the game's
+//                          waiting room (server/main.js tellRoom)
+//   { level, depth, rules, player }  a level to load, and the ship's player
+//                          number (null: there are no more); snapshots stop
+//                          until the page is ready
+//   { go: seconds }        the level runs in that many: the ship waits till then
 //   { full: true } or { error }  no ship (then it closes)
 // and binary snapshots (writeSnapshot), 30 a second: the server tick, the
 // page's last command its ship has flown (ack), what has changed of the ship
@@ -33,8 +40,8 @@ import { PRIMARIES, SECONDARIES } from '../weapons.js';
 // the room at (for lag compensation: room.js). buttons: BUTTONS' bits, and
 // the flare (1 by key, 2 by the middle button) above them; select: a weapon
 // key pressed (PRIMARIES then SECONDARIES), -1 none. noclip and loadout are
-// for debugging (main.js: N and L with ?debug); waiting: the page is on the
-// title screen (room.js: until it launches, its ship is safe); respawn:
+// for debugging (main.js: N and L with ?debug); waiting: the page hasn't
+// launched its ship (room.js: until it does, its ship is safe); respawn:
 // its ship destroyed, its pilot wants another (room.js RESPAWN).
 export const BUTTONS = ['boost', 'fire', 'firePress', 'missile', 'missilePress', 'bomb', 'noclip', 'loadout', 'waiting', 'respawn'];
 const WEAPONS = PRIMARIES.length + SECONDARIES.length;

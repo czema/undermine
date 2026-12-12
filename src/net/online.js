@@ -46,7 +46,9 @@ export class Online {
 		this.lead = 0;        // ticks the ship is ahead of the server's newest snapshot (the commands it hasn't flown), smoothed
 		this.stats = { sent: 0, received: 0, corrections: 0, since: performance.now() };
 		this._wait = {};      // the lobby's answers awaited on this connection: list, join ({ resolve, reject })
-		this.onLevel = null;  // (level, depth): the room went on to another level (null: no more)
+		this.onRoom = null;   // (room): the game's waiting room (server/main.js tellRoom)
+		this.onLevel = null;  // (level, depth): a level to load (null: no more); rules and player (its number) with it
+		this.onGo = null;     // (seconds): the level runs in that many
 		this.onClose = null;  // the connection dropped
 	}
 
@@ -60,10 +62,13 @@ export class Online {
 	// The lobby: resolves to the server's games (protocol.js).
 	list() { return this._ask('list', { list: true }); }
 
-	// Into a game ({ game } or { new: true, rules }: protocol.js): resolves to the
-	// welcome ({ id, game, player: its player number, rules, level, depth }). If it's refused, the
-	// connection closes, and the next ask opens another.
+	// Into a game ({ game } or { new: true, rules }: protocol.js): resolves to
+	// { id: the ship's, game }. If it's refused, the connection closes, and
+	// the next ask opens another.
 	join(what = {}) { return this._ask('join', { join: what }); }
+
+	// A message for the server (the host's: server/main.js hosting).
+	send(m) { this._post(JSON.stringify(m)); }
 
 	_ask(kind, m) {
 		if (!this.ws) this._open();
@@ -86,8 +91,10 @@ export class Online {
 			this.stats.received += e.data.length;
 			const m = JSON.parse(e.data);
 			if (m.games) wait.list?.resolve(m.games);
-			else if (m.welcome) { Object.assign(this, m.welcome); wait.join?.resolve(m.welcome); }
-			else if (m.level !== undefined) { Object.assign(this, { level: m.level, depth: m.depth, firstState: null }); this.onLevel?.(m.level, m.depth); }
+			else if (m.joined) { Object.assign(this, m.joined); wait.join?.resolve(m.joined); }
+			else if (m.room) this.onRoom?.(m.room);
+			else if (m.go !== undefined) this.onGo?.(m.go);
+			else if (m.level !== undefined) { Object.assign(this, m, { firstState: null }); this.onLevel?.(m.level, m.depth); }
 			else { // (refused: the server closes this one)
 				if (this.ws === ws) this.ws = null;
 				wait.join?.reject(new Error(m.full ? 'the game is full' : m.error));

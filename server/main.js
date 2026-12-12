@@ -14,10 +14,11 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { WebSocketServer } from 'ws';
-import { host, log } from './rooms.js'; // (here too: --watch watches what's imported here)
+import { host, log, FIRST } from './rooms.js'; // (here too: --watch watches what's imported here)
 const { RULES } = await import('../src/room.js');
 
 const PORT = Number(process.env.PORT) || 8080, HOST = process.env.HOST || '127.0.0.1';
@@ -41,7 +42,7 @@ const server = http.createServer((req, res) => {
 });
 
 // The threads running rooms: { send, games: how many }. A thread that fails
-// ends its games (their pages reload, back to the lobby) and is replaced.
+// ends its games (their pages reload, back to the foyer) and is replaced.
 const hosts = WORKERS ? Array.from({ length: WORKERS }, worker) : [{ send: host(fromHost), games: 0 }];
 function worker() {
 	const w = new Worker(new URL('./rooms.js', import.meta.url));
@@ -55,30 +56,70 @@ function worker() {
 	return h;
 }
 
-// The games: id -> { id, rules, level, depth, between (levels), over,
-// ships: their ids, in the order they joined (the first is the game's host:
-// when it leaves, the next), members: every player it has had (guid ->
-// name: they may come back even once it's closed), policy (JOIN), password,
-// host: the thread running it }; the pages in them: ship id -> { id, ws,
-// game, busy, name, guid }. A game with no ships left is gone.
-// JOIN: who may join a game: anyone (open), only its members (closed: and
-// anyone before its first level, once games wait for their host), or anyone
-// with its password (restricted).
+// The games: id -> { id, rules, next (the level its host starts next),
+// policy (JOIN), password, max (ships), started (its room open), and as its
+// room has them: level, depth, between (levels: from the reactor's
+// destruction), endedAt (when the sector was over), over, countdown, status
+// (ship id -> what it's doing); ships: their ids, in the order they joined
+// (the first is the game's host: when it leaves, the next), members: every
+// player it has had (guid -> name: they may come back even once it's
+// closed), kicked: players its host removed (guids: never back), host: the
+// thread running it }; the pages in them: ship id -> { id, ws, game, busy,
+// name, guid }. A game with no ships left is gone.
+// A game forms in its waiting room (main.js showRoom), where its host picks
+// its mode, mission and level, who may join and how many, and starts it;
+// between levels it's back there, and its host starts the next once the
+// sector has been over NEXT_AFTER seconds (it may pick another level).
+// JOIN: who may join a game: anyone (open), only its members once it's
+// started (closed), or anyone with its password (restricted: a new game,
+// with a made-up one).
 // A player's guid (kept in its browser) says it's the same player again;
 // it's made by the page, so a player can always come back as a new one.
 const games = new Map(), pages = new Map();
 let nextGame = 1, nextShip = 1;
-const JOIN = ['open', 'closed', 'restricted'];
+const JOIN = ['open', 'closed', 'restricted'], LEVEL = /^[\w-]{1,40}\/[\w-]{1,40}$/, NEXT_AFTER = 7;
+const PASSWORD = () => Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[randomInt(32)]).join('');
 const hostOf = g => pages.get(g.ships.values().next().value);
-const lobby = () => [...games.values()].map(g => ({ id: g.id, rules: g.rules, level: g.level, depth: g.depth, between: !!g.between, over: g.over,
-	ships: g.ships.size, max: RULES[g.rules].ships, policy: g.policy, host: hostOf(g)?.name ?? '' }));
-function open(rules, level, policy, password) {
-	const h = hosts.reduce((a, b) => b.games < a.games ? b : a);
-	const g = { id: nextGame++, rules, level: null, depth: 1, between: false, over: false, ships: new Set(), members: new Map(), policy, password, host: h };
-	games.set(g.id, g);
-	h.games++;
-	h.send({ open: { id: g.id, rules, level } });
-	return g;
+const lobby = () => [...games.values()].map(g => ({ id: g.id, rules: g.rules, level: g.level ?? g.next, forming: !g.started, between: !!g.between, over: g.over,
+	ships: g.ships.size, max: g.max, policy: g.policy, host: hostOf(g)?.name ?? '' }));
+
+// The game's waiting room, to each of its pages, when it's changed.
+const startable = g => !g.over && (!g.started || g.endedAt > 0 && Date.now() - g.endedAt >= NEXT_AFTER * 1000);
+function tellRoom(g) {
+	const text = JSON.stringify({ room: { host: hostOf(g)?.id, rules: g.rules, next: g.next, policy: g.policy, password: g.password, max: g.max,
+		forming: !g.started, ready: startable(g), countdown: g.countdown ?? null,
+		players: [...g.ships].map(id => ({ id, name: pages.get(id).name, status: g.status?.[id] ?? '' })) } });
+	if (text === g.told) return;
+	g.told = text;
+	for (const id of g.ships) pages.get(id).ws.send(text);
+}
+
+// What a game's host asks: { set: { rules, level, policy, password, max } },
+// { kick: ship id }, { start: true } (the next level).
+function hosting(g, m) {
+	if (m.set) {
+		const s = m.set;
+		if (Object.hasOwn(RULES, s.rules) && g.ships.size <= RULES[s.rules].ships) g.rules = s.rules;
+		if (LEVEL.test(s.level)) g.next = s.level;
+		if (JOIN.includes(s.policy)) g.policy = s.policy;
+		if (typeof s.password === 'string') g.password = s.password.trim().slice(0, 40);
+		g.max = Math.max(1, Math.min(Math.floor(Number(s.max ?? g.max)) || g.max, RULES[g.rules].ships));
+	} else if (m.kick !== undefined) {
+		const p = pages.get(m.kick);
+		if (!p || p.game !== g || p.id === hostOf(g).id) return;
+		if (p.guid) { g.kicked.add(p.guid); g.members.delete(p.guid); }
+		p.ws.send(JSON.stringify({ error: 'you were removed from that game' }));
+		p.ws.close();
+	} else if (m.start && startable(g)) {
+		g.endedAt = 0;
+		if (g.started) g.host.send({ load: { id: g.id, rules: g.rules, level: g.next } });
+		else {
+			g.started = true;
+			g.host.send({ open: { id: g.id, rules: g.rules, level: g.next } });
+			for (const id of g.ships) g.host.send({ join: { id: g.id, ship: id } });
+		}
+	}
+	tellRoom(g);
 }
 
 // From a room thread: a message for a page (and whether to close it), or
@@ -91,8 +132,13 @@ function fromHost(m) {
 		if (m.close) p.ws.close();
 		else if (!p.busy && p.ws.bufferedAmount > BACKED_UP) { p.busy = true; p.game.host.send({ busy: p.id, v: true }); }
 	} else if (m.info) {
-		const g = games.get(m.info.id);
-		if (g) Object.assign(g, m.info, { over: !!(m.info.over || m.info.error) });
+		const { id, next, ended, ...i } = m.info, g = games.get(id);
+		if (!g) return;
+		if (i.level && i.level !== g.level) g.next = next ?? i.level; // (a new level: next, the one after it)
+		Object.assign(g, i, { over: !!(i.over || i.error) });
+		if (ended && !g.endedAt) setTimeout(() => tellRoom(g), NEXT_AFTER * 1000);
+		g.endedAt = ended ? g.endedAt || Date.now() : 0;
+		tellRoom(g);
 	}
 }
 setInterval(() => {
@@ -101,8 +147,11 @@ setInterval(() => {
 
 // A page: { list: true } for the lobby; { join: { game, password } } into
 // that one, or { join: { new: true, rules, level, policy, password } } into a
-// new one (starting on `level`, if given); either with the player's { name,
-// guid }. Then its commands (binary) and the rest go to its room.
+// new one (its first level `level`, if given; restricted, with a made-up
+// password, unless it's given another policy); either with the player's
+// { name, guid }. It's told { joined: { id: its ship's, game } } and the
+// waiting room (tellRoom); then its host's asks are the lobby's (hosting),
+// and its commands (binary) and the rest go to its room.
 const wss = new WebSocketServer({ server, path: '/play', maxPayload: 1 << 16 });
 wss.on('connection', ws => {
 	let page = null;
@@ -111,7 +160,11 @@ wss.on('connection', ws => {
 		if (binary) { if (page) page.game.host.send({ from: page.id, commands: new Uint8Array(data) }); return; } // (a copy)
 		let m;
 		try { m = JSON.parse(data); } catch { ws.close(1003, 'not JSON'); return; }
-		if (page) { page.game.host.send({ from: page.id, m }); return; }
+		if (page) {
+			if (m?.set || m?.kick !== undefined || m?.start) { if (hostOf(page.game) === page) hosting(page.game, m); }
+			else page.game.host.send({ from: page.id, m });
+			return;
+		}
 		if (m?.list) { ws.send(JSON.stringify({ games: lobby() })); return; }
 		const j = m?.join;
 		if (!j) return;
@@ -121,19 +174,26 @@ wss.on('connection', ws => {
 		if (!j.new) {
 			g = games.get(j.game);
 			if (!g || g.over) return refuse({ error: 'that game is over' });
-			if (g.ships.size >= RULES[g.rules].ships) return refuse({ full: true });
+			if (g.ships.size >= g.max) return refuse({ full: true });
+			if (g.kicked.has(guid)) return refuse({ error: 'you were removed from that game' });
 			const member = !!guid && g.members.has(guid);
-			if (g.policy === 'closed' && !member) return refuse({ error: 'that game is closed' });
+			if (g.policy === 'closed' && g.started && !member) return refuse({ error: 'that game is closed' });
 			if (g.policy === 'restricted' && !member && password !== g.password) return refuse({ error: 'wrong password' });
 		} else {
-			const rules = Object.hasOwn(RULES, j.rules) ? j.rules : 'coop', policy = JOIN.includes(j.policy) ? j.policy : 'open';
-			g = open(rules, /^[\w-]{1,40}\/[\w-]{1,40}$/.test(j.level) ? j.level : undefined, policy, password);
+			const h = hosts.reduce((a, b) => b.games < a.games ? b : a), rules = Object.hasOwn(RULES, j.rules) ? j.rules : 'coop';
+			g = { id: nextGame++, rules, next: LEVEL.test(j.level) ? j.level : FIRST, policy: JOIN.includes(j.policy) ? j.policy : 'restricted',
+				password: password || PASSWORD(), max: RULES[rules].ships, started: false, endedAt: 0, over: false,
+				ships: new Set(), members: new Map(), kicked: new Set(), host: h };
+			games.set(g.id, g);
+			h.games++;
 		}
 		page = { id: nextShip++, ws, game: g, busy: false, name, guid };
 		pages.set(page.id, page);
 		g.ships.add(page.id);
 		if (guid) g.members.set(guid, name);
-		g.host.send({ join: { id: g.id, ship: page.id } });
+		ws.send(JSON.stringify({ joined: { id: page.id, game: g.id } }));
+		if (g.started) g.host.send({ join: { id: g.id, ship: page.id } });
+		tellRoom(g);
 	});
 	ws.on('close', () => {
 		if (!page) return;
@@ -141,8 +201,9 @@ wss.on('connection', ws => {
 		pages.delete(page.id);
 		if (games.get(g.id) !== g) return; // (its thread failed)
 		g.ships.delete(page.id);
-		g.host.send({ leave: { id: g.id, ship: page.id } });
+		if (g.started) g.host.send({ leave: { id: g.id, ship: page.id } });
 		if (!g.ships.size) { games.delete(g.id); g.host.games--; }
+		else tellRoom(g);
 	});
 });
 

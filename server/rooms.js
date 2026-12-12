@@ -3,16 +3,19 @@
 // keeps the pages' connections and the lobby; it tells a host which rooms to
 // open and which ships join, leave or send what (host), and the host sends
 // each page its messages back (post: { to: ship id, data, close }) and says
-// how its rooms are doing ({ info: { id, level, depth, between, over } }).
+// how its rooms are doing (info).
 import './env.js';
 import { parentPort, isMainThread } from 'node:worker_threads';
 const { Room, TICK } = await import('../src/room.js');
 const { readCommands, packYou, packRoom, writeSnapshot, sendArg, SNAPSHOT_EVERY, FAR, FAR_EVERY } = await import('../src/net/protocol.js');
-const { missionData, nextLevel } = await import('../src/data.js');
+const { missionData, nextLevel, sectorOf } = await import('../src/data.js');
 
-const END_HOLD = 7;       // seconds from the sector's end to the next (the pages' ride out, or the blast)
+const END_HOLD = 7;       // seconds from the mission's last sector's end to the game's (the pages' ride out, or the blast)
+const LOAD_WAIT = 15;     // seconds a level waits for every page to have it, at most
+const GO = 3;             // then seconds to count down, before it runs
+const INFO_EVERY = 30;    // ticks between reports of how a room is doing
 const MAX_EVENTS = 500;   // a page's events waiting, at most
-const FIRST = (await missionData('descent')).levels[0]; // where a game starts, unless it's given another level (players will pick the mission later)
+export const FIRST = (await missionData('descent')).levels[0]; // where a game starts, unless it's given another level
 export const log = text => console.log(new Date().toISOString().slice(11, 19), text);
 
 // What a room draws, plays and shows its pilots (room.js env), recorded as
@@ -57,25 +60,59 @@ export const rooms = new Map();
 const live = new Set();
 let post = null;
 const tell = (p, m) => post({ to: p.id, data: JSON.stringify(m) });
-const info = room => post({ info: { id: room.key, level: room.name, depth: room.depth, between: room.endAt != null, over: !!room.over } });
+// The level, to a page (to load), with what its ship is: its player number (its start).
+const levelFor = (room, p) => ({ level: room.name, depth: room.depth, rules: room.rules, player: p.start });
+// How the room is doing, for main.js: its level and sector, the level after
+// (next: null, the mission's last), between levels (from the reactor's
+// destruction), the sector over (ended), the game over, the countdown, and
+// what each ship is doing (status).
+const status = (room, p) => !p.ready ? room.ended ? 'WAITING' : 'LOADING' : p.ship.exited ? 'OUT' : p.lost || room.mineBlown ? 'LOST'
+	: !p.ship.alive ? 'DEAD' : room.counting ? 'ESCAPING' : 'IN MINE';
+const info = room => post({ info: { id: room.key, level: room.name, depth: room.depth, next: room.next, between: room.counting || !!room.ended,
+	ended: !!room.ended, over: !!room.over, countdown: room.counting && !room.ended ? Math.max(0, Math.ceil(room.countdown)) : null,
+	status: Object.fromEntries([...room.pilots].map(([id, p]) => [id, status(room, p)])) } });
 
-// What main.js asks: { open: { id, rules, level } }, { join: { id, ship } },
-// { leave: { id, ship } }, { from: ship, m } (a page's message) or { from:
-// ship, commands } (its commands, packed), { busy: ship, v }.
+// Level `name` into `room`: held (hold) until every page has it (and none
+// has yet: the last one's commands are dropped).
+async function start(room, name) {
+	Object.assign(room, { held: true, goAt: 0, loadBy: Infinity, endAt: null });
+	for (const p of room.pilots.values()) Object.assign(p, { ready: false, events: [] });
+	room.next = await nextLevel(name);
+	await room.load(name, await sectorOf(name));
+	room.loadBy = Date.now() + LOAD_WAIT * 1000;
+	info(room);
+}
+
+// What main.js asks: { open: { id, rules, level } } (the game's started),
+// { load: { id, rules, level } } (the next level, once a sector's over),
+// { join: { id, ship } }, { leave: { id, ship } }, { from: ship, m } (a
+// page's message) or { from: ship, commands } (its commands, packed),
+// { busy: ship, v }.
 const ships = new Map(); // ship id -> its pilot, in a room here
 export function host(send) {
 	post = send;
 	return msg => {
 		if (msg.open) {
-			const { id, rules, level = FIRST } = msg.open, pilots = new Map();
-			rooms.set(id, Room.open(level, headless(pilots), { seed: (Math.random() * 1e9) | 0, rules }).then(room => {
-				Object.assign(room, { pilots, key: id });
+			const { id, rules, level } = msg.open, pilots = new Map();
+			const room = Object.assign(new Room(headless(pilots), { seed: (Math.random() * 1e9) | 0, rules }), { pilots, key: id });
+			rooms.set(id, start(room, level).then(() => {
 				live.add(room);
 				log(`game ${id}: ${rules}, ${room.name}`);
-				info(room);
 				return room;
 			}));
 			rooms.get(id).catch(err => { log(`game ${id}: ${err.message}`); post({ info: { id, error: err.message } }); });
+		} else if (msg.load) {
+			const { id, rules, level } = msg.load;
+			rooms.get(id).then(async room => {
+				if (!room.ended || room.held || room.over) return;
+				room.rules = rules;
+				await start(room, level);
+				for (const p of room.pilots.values()) tell(p, levelFor(room, p));
+				log(`game ${id}: on to ${room.name}`);
+			}).catch(err => {
+				log(`game ${id}: ${err.message}`);
+				post({ info: { id, error: err.message } });
+			});
 		} else if (msg.join) {
 			const { id, ship } = msg.join;
 			rooms.get(id).then(room => {
@@ -83,7 +120,9 @@ export function host(send) {
 				if (!pilot) { post({ to: ship, data: JSON.stringify({ full: true }), close: true }); return; }
 				Object.assign(pilot, { ready: false, sent: {}, events: [], busy: false, room });
 				ships.set(ship, pilot);
-				tell(pilot, { welcome: { id: ship, game: id, player: pilot.start, rules: room.rules, level: room.name, depth: room.depth } });
+				// (Between levels, it waits for the next: out of this one.)
+				if (room.ended) pilot.ship.exited = true;
+				else tell(pilot, levelFor(room, pilot));
 				log(`game ${id}: ship ${ship} joined (${room.pilots.size} in it)`);
 			}, err => post({ to: ship, data: JSON.stringify({ error: err.message }), close: true }));
 		} else if (msg.leave) {
@@ -105,8 +144,10 @@ export function host(send) {
 			// for its last ship (the ride out), and would turn the new one.
 			if (msg.commands) { if (pilot.ready) for (const c of readCommands(msg.commands)) room.command(pilot, c); }
 			else if (m.ready !== undefined && m.ready === room.name && room.level) {
-				// The page has the room's level: from its next snapshot, all of the room.
+				// The page has the room's level: from its next snapshot, all of the room;
+				// once the room's counting down to run, or running, it's told when it runs.
 				Object.assign(pilot, { ready: true, sent: {}, events: [] });
+				if (!room.held || room.goAt) tell(pilot, { go: room.held ? (room.goAt - Date.now()) / 1000 : 0 });
 			}
 		} else if (msg.busy !== undefined) {
 			const pilot = ships.get(msg.busy);
@@ -124,9 +165,11 @@ let next = performance.now();
 	if (now - next > 1000) next = now; // (held up a second or more: don't race to catch up)
 	for (; next <= now; next += TICK * 1000) for (const room of live) {
 		if (!room.level || room.over) continue; // (loading the next level, or no more)
-		room.step();
+		if (room.held) hold(room);
+		else room.step();
 		if (room.tick % SNAPSHOT_EVERY === 0) snapshot(room);
-		if (room.ended) endSector(room);
+		if (room.ended && !room.held) endSector(room);
+		if (room.tick % INFO_EVERY === 0) info(room);
 	}
 	setTimeout(run, Math.max(0, next - performance.now()));
 })();
@@ -146,28 +189,31 @@ function snapshot(room) {
 	}
 }
 
+// A level just loaded: nothing moves and the pages' commands are dropped
+// (its clock runs, and the pages that have it get snapshots) until every
+// page has it (or LOAD_WAIT is up); then they're all told to count down GO
+// seconds, and then it runs.
+function hold(room) {
+	room.tick++;
+	for (const p of room.pilots.values()) { p.ack = p.last; p.commands.length = 0; }
+	const now = Date.now();
+	if (!room.goAt && (now >= room.loadBy || [...room.pilots.values()].every(p => p.ready))) {
+		room.goAt = now + GO * 1000;
+		for (const p of room.pilots.values()) if (p.ready) tell(p, { go: GO });
+	}
+	if (room.goAt && now >= room.goAt) room.held = false;
+}
+
 // The sector is over (every ship still flying is out, or the mine blew):
-// after the pages' ride out (or the blast), the room goes on to the next
-// level, and so do the pages; with none, the game is over.
+// the room waits for its host to start the next level (main.js); after the
+// mission's last, once the pages' ride out (or the blast) is over, the game is.
 function endSector(room) {
 	if (room.endAt == null) { room.endAt = room.tick + END_HOLD / TICK; info(room); } // (between levels)
-	if (room.tick < room.endAt || room.going) return;
-	room.going = true;
-	nextLevel(room.name).then(async name => {
-		if (!name) {
-			room.over = true;
-			for (const p of room.pilots.values()) tell(p, { level: null, depth: room.depth });
-			log(`game ${room.key}: all sectors clear`);
-			return;
-		}
-		await room.load(name, room.depth + 1);
-		for (const p of room.pilots.values()) {
-			Object.assign(p, { ready: false, events: [] });
-			tell(p, { level: name, depth: room.depth });
-		}
-		log(`game ${room.key}: on to ${name}`);
-	}).catch(err => { room.over = true; log(`game ${room.key}: ${err.message}`); })
-		.finally(() => { room.endAt = null; room.going = false; info(room); });
+	if (room.next !== null || room.over || room.tick < room.endAt) return;
+	room.over = true;
+	for (const p of room.pilots.values()) tell(p, { level: null, depth: room.depth });
+	log(`game ${room.key}: all sectors clear`);
+	info(room);
 }
 
 // In a worker thread: main.js's messages.

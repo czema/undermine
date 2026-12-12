@@ -5,8 +5,10 @@
 // of simulated lag. Checks that each page has the room as the server does,
 // that a robot attacks both ships, that one ship's key opens a door for the
 // other, that a destroyed ship comes back, and that once both are out of the
-// mine they go on to the next level together; and the lobby: joining by
-// the game's number, new games, join policies and the host's handover. (The game's rules themselves:
+// mine the host starts the next level for both; and the lobby: a game
+// forming and starting, joining by the game's number, new games, join
+// policies, the host's options, removing a player, and the host's
+// handover. (The game's rules themselves:
 // test/room.test.mjs.) The rooms run in this thread (WORKERS=0), to look in.
 import assert from 'node:assert/strict';
 process.env.PORT = '8091';
@@ -26,6 +28,12 @@ async function test(name, fn) {
 	catch (e) { failures++; console.log('FAIL ', name, '\n     ', e.message); }
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function until(ok, secs = 20) {
+	for (const end = performance.now() + secs * 1000; !ok();) {
+		if (performance.now() > end) throw new Error(`waited ${secs} s`);
+		await sleep(25);
+	}
+}
 const SERVER = 'ws://127.0.0.1:8091/play';
 const IDLE = { thrust: [0, 0, 0], boost: false, fire: false, firePress: false, missile: false, missilePress: false, flare: 0, bomb: false, select: -1 };
 
@@ -47,8 +55,9 @@ async function page(lag, jitter, what) {
 		net.receive(ship, room.world, pg.was, true);
 	};
 	net.onLevel = name => { pg.loading = name && enter(); };
+	net.onRoom = r => { pg.lobby = r; };
+	net.onGo = secs => { pg.go = secs; };
 	await net.join(what);
-	await enter();
 	return pg;
 }
 
@@ -103,25 +112,49 @@ await test('a game that isn\'t there is refused', async () => {
 	net.close();
 });
 
-const first = await page(150, 20, { new: true, rules: 'coop', level: 'descent/level01', name: 'Ann', guid: 'ann' });
+// A game forms: two pages in its waiting room; the second's START is
+// nothing (it isn't the host), the first's opens the room, which waits for
+// both to have the level, then counts down, then runs.
+const first = await page(150, 20, { new: true, rules: 'coop', policy: 'open', level: 'descent/level01', name: 'Ann', guid: 'ann' });
 const pages = [first, await page(150, 20, { game: first.net.game, name: 'Bo', guid: 'bo' })];
-const server = await rooms.get(pages[0].net.game);
+await until(() => pages.every(p => p.lobby?.players.length === 2));
+const formed = first.lobby;
+pages[1].net.send({ start: true });
+await sleep(300);
+const startedByGuest = rooms.has(first.net.game);
+first.net.send({ start: true });
+await until(() => pages.every(p => p.loading));
+const server = await rooms.get(first.net.game);
+await Promise.all(pages.map(p => p.loading));
+const heldTillReady = server.held;
+await until(() => !server.held);
+
+await test('a game forms in its waiting room; its host starts it; it runs once both pages have the level, after a countdown', () => {
+	assert.deepEqual([formed.forming, formed.ready, formed.host, formed.players.map(p => p.name)], [true, true, first.net.id, ['Ann', 'Bo']]);
+	assert.equal(startedByGuest, false, 'not the host, and it started');
+	assert.ok(heldTillReady);
+	assert.deepEqual(pages.map(p => p.go), [3, 3]);
+});
 
 await test('the second joins by the game number; a new game is another; the first to join hosts', async () => {
 	assert.equal(pages[1].net.game, pages[0].net.game);
 	const other = new Online(SERVER), w = await other.join({ new: true, rules: 'coop' });
 	assert.notEqual(w.game, pages[0].net.game);
 	const games = await new Online(SERVER).list();
-	assert.deepEqual(games.map(g => [g.id, g.rules, g.ships, g.max, g.host, g.policy]), [[pages[0].net.game, 'coop', 2, 4, 'Ann', 'open'], [w.game, 'coop', 1, 4, 'Anonymous', 'open']]);
+	assert.deepEqual(games.map(g => [g.id, g.rules, g.forming, g.ships, g.max, g.host, g.policy]),
+		[[pages[0].net.game, 'coop', false, 2, 4, 'Ann', 'open'], [w.game, 'coop', true, 1, 4, 'Anonymous', 'restricted']]);
 	other.close();
 	await sleep(200);
 	assert.ok(!rooms.has(w.game), 'the empty game is still open');
 });
 
-await test('join policies: closed refuses strangers; restricted takes its password, or a player it has had; the host goes to the next to join', async () => {
-	const conns = [], at = async what => { const n = new Online(SERVER); conns.push(n); await n.join(what); return n; };
+const conns = [], at = async what => { const n = new Online(SERVER); n.onRoom = r => { n.lobby = r; }; conns.push(n); await n.join(what); return n; };
+await test('join policies: closed refuses strangers once it starts; restricted takes its password, or a player it has had; the host goes to the next to join', async () => {
 	const list = async () => (await new Online(SERVER).list());
 	const closed = await at({ new: true, policy: 'closed', name: 'Cy', guid: 'cy' });
+	await at({ game: closed.game, guid: 'early' });
+	closed.send({ start: true });
+	await sleep(200);
 	await assert.rejects(at({ game: closed.game, guid: 'someone' }), /closed/);
 	const di = await at({ new: true, policy: 'restricted', password: 'pw', name: 'Di', guid: 'di' }), r = di.game;
 	await assert.rejects(at({ game: r, guid: 'x' }), /wrong password/);
@@ -133,9 +166,29 @@ await test('join policies: closed refuses strangers; restricted takes its passwo
 	ed.close();
 	await sleep(200);
 	assert.equal((await list()).find(g => g.id === r).host, 'Di');
-	for (const n of conns) n.close();
+	for (const n of conns.splice(0)) n.close();
 	await sleep(200);
 	assert.ok(!(await list()).some(g => g.id === r || g.id === closed.game), 'an empty game is still listed');
+});
+
+await test('a new game is restricted, with a made-up password; only its host sets its options; a player it removes can\'t come back', async () => {
+	const fy = await at({ new: true, name: 'Fy', guid: 'fy' });
+	await until(() => fy.lobby);
+	assert.equal(fy.lobby.policy, 'restricted');
+	assert.match(fy.lobby.password, /^[A-Z2-9]{6}$/);
+	const gu = await at({ game: fy.game, password: fy.lobby.password, name: 'Gu', guid: 'gu' });
+	gu.send({ set: { max: 1 } });
+	await sleep(200);
+	assert.equal(fy.lobby.max, 4);
+	fy.send({ set: { rules: 'anarchy', level: 'descent/level03', policy: 'open', max: '2' } });
+	await until(() => gu.lobby?.rules === 'anarchy');
+	assert.deepEqual([gu.lobby.next, gu.lobby.policy, gu.lobby.max], ['descent/level03', 'open', 2]);
+	await assert.rejects(at({ game: fy.game, guid: 'third' }), /full/);
+	gu.closing = true; // (not reloaded: there's no page)
+	fy.send({ kick: gu.id });
+	await until(() => fy.lobby.players.length === 1);
+	await assert.rejects(at({ game: fy.game, guid: 'gu' }), /removed/);
+	for (const n of conns.splice(0)) n.close();
 });
 const ships = pages.map(p => server.pilots.get(p.net.id).ship);
 
@@ -246,14 +299,22 @@ await test('a destroyed ship comes back, at its start', async () => {
 	assert.ok(p.ship.position.distanceTo(new Vector3().fromArray(start.position)) < 2);
 });
 
-await test('both out of the mine, both go on to the next level', async () => {
+await test('both out of the mine: 7 s on, the host starts the next level, and both go on to it', async () => {
 	server._exit(ships[0]);
 	await fly(0.5);
 	assert.equal(pages[0].room.ended, null);
 	server._exit(ships[1]);
 	await fly(0.5);
 	for (const p of pages) assert.equal(p.room.ended, 'exit');
-	await fly(20, () => ({}), () => pages.every(p => p.room.name === 'descent/level02' && p.room.enemies?.list.length));
+	assert.equal(first.lobby.next, 'descent/level02');
+	first.net.send({ start: true }); // (too soon)
+	await fly(1);
+	assert.equal(server.name, 'descent/level01');
+	await fly(10, () => ({}), () => first.lobby.ready);
+	assert.deepEqual(first.lobby.players.map(p => p.status), ['OUT', 'OUT']);
+	pages.forEach(p => { p.go = null; });
+	first.net.send({ start: true });
+	await fly(20, () => ({}), () => pages.every(p => p.room.name === 'descent/level02' && p.room.enemies?.list.length && p.go === 3) && !server.held);
 	for (const p of pages) {
 		assert.equal(p.net.level, 'descent/level02');
 		assert.deepEqual(ids(p.room.enemies.list), ids(server.enemies.list));
