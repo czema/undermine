@@ -2,10 +2,10 @@
 // The room (src/room.js) as the server runs it, without pages: the same seed
 // and commands play out the same, and the co-op rules (shared keys and doors,
 // robots after the ships, ships coming back, the sector's end and what the
-// ships keep, ships safe until their pilots launch).
+// ships keep, ships safe until their pilots launch), and anarchy's.
 import assert from 'node:assert/strict';
 import '../server/env.js';
-const { Room, TICK, COUNTDOWN, MINE_GRACE } = await import('../src/room.js');
+const { Room, TICK, COUNTDOWN, MINE_GRACE, shipDrops } = await import('../src/room.js');
 const { Vector3, Quaternion } = await import('three');
 
 let failures = 0;
@@ -54,7 +54,8 @@ await test('the same seed and commands play out the same', async () => {
 	assert.deepEqual([a.ship.position.toArray(), a.ship.shields, a.ship.score, a.shots], [b.ship.position.toArray(), b.ship.shields, b.ship.score, b.shots]);
 });
 
-const room = await Room.open('level01', env(), { seed: 3, respawn: 3 });
+const room = await Room.open('level01', env(), { seed: 3 });
+const askBack = (i, p) => p === B ? { respawn: true } : {}; // (B's pilot wants another ship)
 const A = room.join(1), B = room.join(2);
 const ship = { A: A.ship, B: B.ship };
 
@@ -98,14 +99,16 @@ await test('a robot goes after the ship that woke it, then a nearer one it sees'
 	assert.equal(e.target, ship.A);
 });
 
-await test('a destroyed ship comes back after 3 seconds, new, at its start', () => {
+await test('a destroyed ship comes back once its pilot asks, from 4 seconds on, new, at its start', () => {
 	const life = B.life, score = ship.B.score = 1234;
 	ship.B.secondary[0] = 1;
 	ship.B.invuln = 0; // (a new ship's moment of safety)
 	ship.B.damage(1e6);
+	run(room, 3.9, askBack);
+	assert.equal(ship.B.alive, false, 'back too soon');
 	run(room, 1);
-	assert.equal(ship.B.alive, false);
-	run(room, 2.1);
+	assert.equal(ship.B.alive, false, 'back unasked');
+	run(room, 0.1, askBack);
 	assert.equal(ship.B.alive, true);
 	assert.equal(B.life, (life + 1) & 255);
 	assert.equal(ship.B.shields, 100);
@@ -203,6 +206,80 @@ await test('a shot hits a ship where its pilot saw it (lag compensation), not wh
 	};
 	assert.ok(shot(10) > 0, 'missed what A saw');
 	assert.equal(shot(0), 0, 'hit what A didn\'t see');
+});
+
+await test('a destroyed ship tumbles 2 s, then blows up and spews what it carried', () => {
+	const s = ship.B, far = room.level.segments.map(g => new Vector3().fromArray(g.center)).sort((a, b) => b.distanceTo(s.position) - a.distanceTo(s.position))[0];
+	put(room, ship.A, far); // (out of reach of what's spewed)
+	Object.assign(s, { invuln: 0, laserLevel: 3, quad: true, primaries: [true, true, false, true, false], vulcanAmmo: 1234, secondary: [5, 8, 5, 1, 4], cloak: 10 });
+	// Lasers 2, quad, plasma, the vulcan with its rounds, 4 of 5 concussion (a
+	// pack), 6 of 8 homing (a pack and 2), 5 proximity (2 packs), smart, 3 of 4 mega, cloak.
+	const drops = ['2', '1', '3', '3', '12', '15', '13:1234', '11', '19', '18', '18', '17', '17', '20', '21', '21', '21', '23'];
+	assert.deepEqual(shipDrops(s).map(d => d.join(':')), drops);
+	assert.deepEqual(shipDrops({ ...s, primaries: [true, false, false, false, false], quad: false, laserLevel: 1, vulcanAmmo: 201, secondary: [3, 0, 0, 0, 0], cloak: 0 })
+		.map(d => d.join(':')), ['2', '1', '22:200', '22:200', '10', '10', '10']);
+	const before = new Set(room.pickups.list.map(p => p.id));
+	s.damage(1e6);
+	run(room, 1.9);
+	assert.ok(!s.blown && room.pickups.list.every(p => before.has(p.id)), 'spewed too soon');
+	run(room, 0.2);
+	const spewed = room.pickups.list.filter(p => !before.has(p.id));
+	assert.ok(s.blown);
+	assert.equal(spewed.length, drops.length);
+	assert.ok(spewed.every(p => p.vel && p.life === Infinity));
+	const start = spewed.map(p => p.object.position.clone());
+	run(room, 0.6);
+	assert.ok(spewed.every((p, i) => p.object.position.distanceTo(start[i]) > 0.1), 'not flying');
+	run(room, 1.2, askBack); // (3.9 s)
+	assert.ok(!s.alive, 'back too soon');
+	run(room, 0.2, askBack);
+	assert.ok(s.alive, 'not back');
+});
+
+await test('anarchy: no robots or hostages, 8 ships, and a ship destroyed scores its destroyer 1', async () => {
+	const ar = await Room.open('level01', env(), { seed: 3, rules: 'anarchy' });
+	assert.deepEqual(ar.enemies.list.map(e => !!e.reactor), [true]);
+	assert.ok(!ar.pickups.list.some(p => p.kind === 'hostage') && ar.pickups.list.length > 0);
+	const ps = [1, 2, 3, 4, 5, 6, 7, 8].map(id => ar.join(id));
+	assert.ok(ps.every(Boolean) && ar.join(9) === null);
+	const [a, b] = ps.map(p => p.ship);
+	for (const s of [a, b]) s.invuln = 0;
+	b.damage(1e6, true, a);
+	a.damage(1e6, true, a); // (its own blast: nothing)
+	run(ar, TICK);
+	assert.deepEqual([a.score, b.score], [1, 0]);
+});
+
+await test('anarchy: every key from the start, the level\'s keys shields instead', async () => {
+	const ar = await Room.open('level01', env(), { seed: 3, rules: 'anarchy' });
+	assert.deepEqual([...ar.keys].sort(), ['blue', 'gold', 'red']);
+	assert.ok(!ar.pickups.list.some(p => p.kind === 'key'));
+	const co = await Room.open('level01', env(), { seed: 3 }), keys = co.pickups.list.filter(p => p.kind === 'key').length;
+	assert.ok(keys > 0 && co.keys.size === 0);
+	assert.equal(ar.pickups.list.filter(p => p.powerup === 2).length, co.pickups.list.filter(p => p.powerup === 2).length + keys);
+});
+
+await test('offline, a new ship switches the matcens off and mends the robots left', async () => {
+	const solo = await Room.open('level03', env(), { seed: 3, solo: true }), p = solo.join(1), s = p.ship; // (level01 has no matcens)
+	const m = solo.matcens.list[0], e = solo.enemies.list.find(e => !e.reactor);
+	solo.matcens.trigger(m.segment);
+	e.hp = 1;
+	s.invuln = 0;
+	s.damage(1e6);
+	run(solo, 4.1, () => ({ respawn: true }));
+	assert.ok(s.alive && !m.on && e.hp === e.def.hp);
+});
+
+await test('a ship destroyed in the countdown is out of the sector: no new ship, and alone, the sector is over', async () => {
+	const solo = await Room.open('level01', env(), { seed: 3, solo: true }), s = solo.join(1).ship;
+	solo.enemies.reactor.damage(1e6);
+	run(solo, 0.1);
+	assert.ok(solo.counting);
+	s.invuln = 0;
+	s.damage(1e6);
+	run(solo, 5, () => ({ respawn: true }));
+	assert.ok(!s.alive, 'a new ship');
+	assert.equal(solo.ended, 'exit');
 });
 
 console.log(failures ? `\n${failures} FAILED` : '\nall passed');

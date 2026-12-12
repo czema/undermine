@@ -10,7 +10,7 @@ import { DynamicLighting } from './dynlight.js';
 import { Player, thrustInput, boosting } from './player.js';
 import { PRIMARIES, SECONDARIES } from './weapons.js';
 import { robotShots, shotModel, modelCopy } from './enemies.js';
-import { Room, TICK, COUNTDOWN, MINE_GRACE, HOSTAGE_SCORE } from './room.js';
+import { Room, TICK, COUNTDOWN, MINE_GRACE, HOSTAGE_SCORE, RESPAWN, SHIP_DYING } from './room.js';
 import { Online } from './net/online.js';
 import { Hud } from './hud.js';
 import { Hitboxes } from './hitboxes.js';
@@ -23,7 +23,8 @@ const DEBUG = params.has('debug'); // ?debug: the H, N and L keys and the consol
 // beside the page; ?lag=150&jitter=20 tries it as if further away.
 const net = params.has('online') ? new Online(new URL('play', location.href).href.replace(/^http/, 'ws'),
 	{ lag: Number(params.get('lag')) || 0, jitter: Number(params.get('jitter')) || 0 }) : null;
-let otherShip = null; // online: the model the other ships are drawn with (player_ship's)
+let otherShip = null; // player_ship's model: the other ships online, and the page's own destroyed (the death view)
+let wreck = null;     // (that, for the page's own)
 
 // ---------------------------------------------------------------- renderer
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: DEBUG });
@@ -80,7 +81,7 @@ const game = {
 // The game: offline it runs here, the page's ship flown in it by its pilot;
 // online it runs on the server, and this room holds what's drawn of it
 // (net/mirror.js).
-const room = new Room({ scene, effects, sfx, hud, glow }, { seed: game.seed, mirror: !!net });
+const room = new Room({ scene, effects, sfx, hud, glow }, { seed: game.seed, mirror: !!net, solo: !net });
 const pilot = net ? null : room.join(0, player);
 if (net) {
 	player.predicted = true;
@@ -192,8 +193,7 @@ async function loadSector() {
 	const t0 = performance.now();
 	const gd = await gameData();
 	sfx.sounds = gd.sounds ?? null;
-	const shipLoaded = net && modelCopy(gd.player_ship?.model);
-	if (!net && !player.alive) player.score = 0; // (a new game, or the sector again: from nothing)
+	const shipLoaded = modelCopy(gd.player_ship?.model);
 	// The room loads the level; its walls are drawn here, with every texture.
 	try {
 		const name = net ? net.level : levelName(game.depth);
@@ -230,9 +230,10 @@ async function loadSector() {
 		player.setShip(room.gd);
 		player.level = level;
 		player.powerSounds = room.powerSounds;
-		otherShip = await shipLoaded;
 		await net.ready();
 	}
+	otherShip = await shipLoaded;
+	if (!wreck && otherShip) { wreck = otherShip.clone(); wreck.visible = false; scene.add(wreck); }
 	shipWas.copy(player.position); // (the camera doesn't sweep over from where the last sector ended)
 	placeCamera();
 
@@ -242,7 +243,7 @@ async function loadSector() {
 	if (DEBUG) console.log(`sector ${game.depth} (${level.name}): ${level.segments.length} segments, ${level.walls.length} walls, ` +
 		`${level.spawns.length} robots, built in ${(performance.now() - t0).toFixed(0)} ms`);
 	const bossLevel = enemies.list.some(e => e.def.boss);
-	hud.message(`SECTOR ${game.depth}<small>${net ? 'Online · ' : ''}Destroy the ${bossLevel ? 'boss' : 'reactor'}</small>`, 3);
+	hud.message(`SECTOR ${game.depth}<small>${net ? `Online ${RULE_NAMES[net.rules]} · ` : ''}Destroy the ${bossLevel ? 'boss' : 'reactor'}</small>`, 3);
 	// Out of the black (the exit, the mine's end) at once: seen behind the title screen.
 	fadeEl.style.opacity = 0;
 	redEl.style.opacity = 0;
@@ -279,20 +280,52 @@ document.addEventListener('pointerlockchange', () => {
 });
 renderer.domElement.addEventListener('click', () => { if (!loading && !input.locked && game.state !== 'title') input.requestLock(); });
 
-// Online, into the game on the server first: it says which level its room
-// is on, and when it goes on to another (null: there are no more).
-if (net) net.join(levelName(game.depth)).then(w => {
-	net.onLevel = (name, depth) => {
-		if (name === null) { allClear(player.score); return; }
-		game.depth = depth;
-		loadSector();
+// Online, the lobby first, on the title screen: quick match into a co-op or
+// anarchy game (one with room, or a new one), a new one, or one of the
+// server's games (listed every 2 s); a new game starts on ?level= if given.
+// Then the room says which level it's on, and when it goes on to another
+// (null: there are no more).
+const RULE_NAMES = { coop: 'CO-OP', anarchy: 'ANARCHY' };
+const lobbyEl = document.getElementById('lobby');
+function lobby() {
+	let open = true;
+	lobbyEl.style.display = 'block';
+	overlayGo.style.display = 'none';
+	const button = (what, text, cls = '') => `<button class="${cls}" data-join='${JSON.stringify(what)}'>${text}</button>`;
+	const rules = (label, extra) => `<div>${label} ${Object.entries(RULE_NAMES).map(([r, n]) => button({ rules: r, ...extra }, n)).join('')}</div>`;
+	const show = games => {
+		const html = rules('QUICK MATCH', {}) + rules('NEW GAME', { new: true }) + games.filter(g => !g.over && g.ships < g.max)
+			.map(g => button({ game: g.id }, `GAME ${g.id} · ${RULE_NAMES[g.rules]} · SECTOR ${g.depth} · ${g.ships}/${g.max} SHIPS`, 'game')).join('');
+		if (lobbyEl.innerHTML !== html) lobbyEl.innerHTML = html;
 	};
-	game.depth = w.depth;
-	loadSector();
-}, err => {
-	hud.message(`CAN'T PLAY ONLINE<small>${err.message}</small>`);
-	overlayGo.textContent = 'OFFLINE';
-});
+	show([]);
+	(function poll() {
+		if (open) net.list().then(show, err => hud.message(`CAN'T REACH THE SERVER<small>${err.message}</small>`)).finally(() => setTimeout(poll, 2000));
+	})();
+	lobbyEl.onclick = e => {
+		e.stopPropagation(); // (not the title screen's click: that launches)
+		sfx.unlock();
+		const b = e.target.closest('[data-join]');
+		if (!b || !open) return;
+		open = false;
+		net.join({ ...JSON.parse(b.dataset.join), ...(ONLY && { level: ONLY }) }).then(w => {
+			lobbyEl.style.display = 'none';
+			overlayGo.style.display = '';
+			document.getElementById('scoreName').textContent = w.rules === 'anarchy' ? 'KILLS' : 'SCORE';
+			net.onLevel = (name, depth) => {
+				if (name === null) { allClear(player.score); return; }
+				game.depth = depth;
+				loadSector();
+			};
+			game.depth = w.depth;
+			loadSector();
+		}, err => {
+			hud.message(`CAN'T JOIN<small>${err.message}</small>`, 3);
+			lobby();
+		});
+	};
+}
+if (net) lobby();
 else loadSector();
 
 // ---------------------------------------------------------------- loop
@@ -394,10 +427,50 @@ function watch(dt) {
 	} else if (player.exited && game.state === 'playing') startExit();
 	else if (!player.alive && game.state === 'playing') {
 		game.state = 'dead';
-		hud.message(`SHIP DESTROYED<small>${net ? 'Another is on its way' : 'Press ENTER to retry the sector'}</small>`);
-	} else if (player.alive && game.state === 'dead') { game.state = 'playing'; hud.message(''); } // (online: a new ship)
+		if (!dead.active) { Object.assign(dead, { active: true, at: time, said: false, back: false, lost: room.counting }); deathView(); } // (not again after a pause)
+		hud.message(dead.said ? deadPrompt() : 'SHIP DESTROYED');
+	} else if (player.alive && game.state === 'dead') { // (a new ship)
+		game.state = 'playing';
+		if (wreck) wreck.visible = false;
+		shipWas.copy(player.position);
+		hud.message('');
+	}
+	if (game.state === 'dead' && !dead.said && time - dead.at >= RESPAWN) {
+		dead.said = true;
+		hud.message(deadPrompt());
+	}
+	if (player.alive) dead.active = false;
+	document.body.classList.toggle('dead', game.state === 'dead'); // (no crosshair in the death view)
 	if (game.state === 'exiting' && exitRun) flyExit(dt);
 	else if (game.state === 'mineBlast' && mineRun) tickMineBlast(dt); // the ship can't move or fire
+}
+
+// The ship destroyed: the camera watches it from outside, from where it was
+// destroyed, the clearest way (behind it first; DEATH_VIEW_MARGIN short of a
+// wall): from DEATH_VIEW_NEAR plus the ship's radius away, moving out to
+// DEATH_VIEW plus its radius as it tumbles (SHIP_DYING), then holding there.
+// Once the room lets it (RESPAWN), the pilot's click or key asks for another
+// ship; destroyed in the countdown, it's out of the sector (lost): offline
+// the click or key goes on to the next, online the others carry on.
+const DEATH_VIEW = 20, DEATH_VIEW_NEAR = 10, DEATH_VIEW_MARGIN = 1;
+const VIEW_DIRS = [[0, 0, 1], [0, 1, 1], [1, 0, 1], [-1, 0, 1], [0, -1, 1], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, -1, 0], [0, 0, -1]];
+const TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI); // (the model's front is its +z)
+const dead = { active: false, at: 0, said: false, back: false, lost: false, from: new THREE.Vector3(), dir: new THREE.Vector3(), far: 0 }, _dir = new THREE.Vector3();
+const deadPrompt = () => !dead.lost ? 'SHIP DESTROYED<small>Click or press a key for another ship</small>'
+	: net ? 'SHIP LOST IN THE COUNTDOWN<small>The next sector comes once the others are out</small>'
+	: 'SHIP LOST IN THE COUNTDOWN<small>Click or press a key for the next sector</small>';
+function deathView() {
+	const p = player.position, want = DEATH_VIEW + player.radius;
+	dead.from.copy(p);
+	dead.far = -Infinity;
+	for (const d of VIEW_DIRS) {
+		_dir.fromArray(d).normalize().applyQuaternion(player.quaternion);
+		const hit = world.raycast(p.x, p.y, p.z, _dir.x, _dir.y, _dir.z, want);
+		const t = hit ? hit.t - DEATH_VIEW_MARGIN : want;
+		if (t > dead.far) { dead.far = t; dead.dir.copy(_dir); }
+		if (t >= want) break;
+	}
+	dead.far = Math.max(0, dead.far);
 }
 
 // Whether the page flies its ship (online, ahead of the server): not while
@@ -507,8 +580,8 @@ function tickMineBlast(dt) {
 	if (!net) nextSector();
 }
 
-// Offline: on to the next sector, with the score so far (none if the ship
-// was lost: the mine blew).
+// Offline: on to the next sector, with the score so far (all clear: none
+// if the ship was lost).
 function nextSector() {
 	game.state = 'loading';
 	hasLevel(game.depth + 1).then(more => {
@@ -764,11 +837,17 @@ function controls(dt) {
 	if (DEBUG && input.hit('KeyN')) { noclip = !noclip; say(noclip ? 'NO-CLIP ON' : 'NO-CLIP OFF'); }
 	if (noclip && level && !segLabels) segLabels = segmentLabels();
 	if (segLabels) segLabels.visible = noclip;
-	// Enter: the sector again (dead), or the whole run (all clear), with a
-	// fresh ship. (Online the room sends a new ship.)
-	if (!net && (game.state === 'dead' || game.state === 'complete') && input.hit('Enter')) {
-		if (game.state === 'complete') game.depth = 1;
+	// Destroyed: any click or key (but Esc and Tab) asks for another ship,
+	// once the room lets it (deathView).
+	if (game.state === 'dead' && time - dead.at >= RESPAWN && (input.clicked || [...input.pressed].some(k => k !== 'Escape' && k !== 'Tab'))) {
+		dead.back = true;
+		if (dead.lost && !net) nextSector();
+	}
+	// Enter, all clear: the whole run again, with a fresh ship.
+	if (!net && game.state === 'complete' && input.hit('Enter')) {
+		game.depth = 1;
 		player.alive = false; // (no carry-over)
+		player.score = 0;
 		game.state = 'playing';
 		loadSector();
 	}
@@ -796,6 +875,7 @@ function readCommand() {
 		bomb: hit('NumLock'),
 		select: WEAPON_KEYS.findLastIndex(hit),
 		noclip, loadout: DEBUG && hit('KeyL'),
+		respawn: game.state === 'dead' && dead.back,
 	};
 	input.endTick();
 	return cmd;
@@ -836,9 +916,20 @@ function view(dt) {
 // The camera is the ship, drawn between its last two steps, turned as it is
 // now (its turning is each frame: controls). Online, less what the server
 // corrected lately (easing out: Online.receive).
+// Destroyed, it's seen from outside instead (deathView): drawn there until
+// it blows up.
 function placeCamera() {
 	camera.position.lerpVectors(shipWas, player.position, tickTime / TICK);
 	if (net) camera.position.add(net.correction);
+	if (game.state === 'dead' && wreck) {
+		wreck.position.copy(camera.position);
+		wreck.quaternion.copy(player.quaternion).multiply(TURN);
+		wreck.visible = time - dead.at < SHIP_DYING;
+		const near = Math.min(DEATH_VIEW_NEAR + player.radius, dead.far), out = Math.min(1, (time - dead.at) / SHIP_DYING);
+		camera.position.copy(dead.from).addScaledVector(dead.dir, near + (dead.far - near) * out);
+		camera.lookAt(wreck.position);
+		return;
+	}
 	camera.quaternion.copy(player.quaternion);
 }
 

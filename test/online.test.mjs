@@ -5,11 +5,14 @@
 // of simulated lag. Checks that each page has the room as the server does,
 // that a robot attacks both ships, that one ship's key opens a door for the
 // other, that a destroyed ship comes back, and that once both are out of the
-// mine they go on to the next level together. (The game's rules themselves:
-// test/room.test.mjs.)
+// mine they go on to the next level together; and the lobby: quick match
+// fills a game before opening another. (The game's rules themselves:
+// test/room.test.mjs.) The rooms run in this thread (WORKERS=0), to look in.
 import assert from 'node:assert/strict';
 process.env.PORT = '8091';
-const { rooms } = await import('../server/main.js');
+process.env.WORKERS = '0';
+await import('../server/main.js');
+const { rooms } = await import('../server/rooms.js');
 const { Online } = await import('../src/net/online.js');
 const { readCommand, BUTTONS } = await import('../src/net/protocol.js');
 const { Room, TICK } = await import('../src/room.js');
@@ -44,7 +47,7 @@ async function page(lag, jitter) {
 		net.receive(ship, room.world, pg.was, true);
 	};
 	net.onLevel = name => { pg.loading = name && enter(); };
-	await net.join('level01');
+	await net.join({ rules: 'coop' });
 	await enter();
 	return pg;
 }
@@ -87,12 +90,26 @@ await test('the server takes only well-formed commands', () => {
 		[[0, 0, 0, 1], [0.6, 0, 0.8], true, true, false, true, false, true, 2, 2]);
 });
 
-await test('a level that isn\'t there is refused', async () => {
-	await assert.rejects(new Online(SERVER).join('nope'), /no level nope/);
+await test('a game that isn\'t there is refused', async () => {
+	const net = new Online(SERVER);
+	await assert.rejects(net.join({ game: 999 }), /that game is over/);
+	assert.deepEqual(await net.list(), []); // (and the page can ask again)
+	net.close();
 });
 
 const pages = [await page(150, 20), await page(150, 20)];
-const server = await rooms.get('level01');
+const server = await rooms.get(pages[0].net.game);
+
+await test('quick match puts both in one game; a new game is another', async () => {
+	assert.equal(pages[1].net.game, pages[0].net.game);
+	const other = new Online(SERVER), w = await other.join({ rules: 'coop', new: true });
+	assert.notEqual(w.game, pages[0].net.game);
+	const games = await new Online(SERVER).list();
+	assert.deepEqual(games.map(g => [g.id, g.rules, g.ships, g.max]), [[pages[0].net.game, 'coop', 2, 4], [w.game, 'coop', 1, 4]]);
+	other.close();
+	await sleep(200);
+	assert.ok(!rooms.has(w.game), 'the empty game is still open');
+});
 const ships = pages.map(p => server.pilots.get(p.net.id).ship);
 
 await test('two ships join, at different starts', () => {
@@ -188,8 +205,15 @@ await test('a destroyed ship comes back, at its start', async () => {
 	ships[1].damage(1e6);
 	await fly(1);
 	assert.equal(p.ship.alive, false);
-	await fly(4, () => ({}), () => p.ship.alive);
+	await fly(4, () => ({}));
+	assert.equal(p.ship.alive, false, 'back unasked');
+	await fly(2, (i, q) => q === p ? { respawn: true } : {}, () => p.ship.alive);
 	assert.equal(p.ship.alive, true);
+	// What it spewed, flying, as the server has it on both pages (eased to it: about).
+	for (const q of pages) {
+		assert.deepEqual(ids(q.room.pickups.list), ids(server.pickups.list));
+		for (const k of q.room.pickups.list) assert.ok(k.object.position.distanceTo(server.pickups.list.find(o => o.id === k.id).object.position) < 3, 'a pickup far from where the server has it');
+	}
 	assert.notEqual(p.net.life, life);
 	assert.ok(p.ship.position.distanceTo(new Vector3().fromArray(start.position)) < 2);
 });

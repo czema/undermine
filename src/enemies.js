@@ -161,7 +161,7 @@ async function loadReactor(gd) {
 export function explosionClips() {
 	return [...new Set([...[...dataById.values()].flatMap(d => [d.stats.hitClip, d.stats.deathClip]),
 		...[...shotsById.values(), reactorData.shot].flatMap(s => [s?.impact?.wallClip, s?.impact?.robotClip]),
-		...([...dataById.values()].some(d => d.stats.boss) ? [FIREBALL_CLIP] : [])]
+		FIREBALL_CLIP] // (bosses dying, and ships: room.js)
 		.filter(c => c !== null && c !== undefined && c >= 0))];
 }
 
@@ -590,9 +590,10 @@ export class Enemies {
 				this.onReactorDestroyed?.();
 				continue;
 			}
-			// Its points go to the ship whose shot hit it last (or the one it was after).
+			// Its points go to the ship whose shot hit it last (or the one it was
+			// after); none in anarchy, where the score is ships destroyed (room.js).
 			const by = e.hitBy ?? e.target ?? this.ships[0];
-			if (by) by.score += e.def.score;
+			if (by && !this.noScore) by.score += e.def.score;
 			// The last boss destroyed (a boss level has no reactor): as the reactor's destruction.
 			if (e.def.boss && !this.reactor && !this.list.some(o => o.def.boss && !o.dead)) this.onReactorDestroyed?.();
 		}
@@ -1235,7 +1236,8 @@ const BOSS_ROOM = 6, BOSS_GAP = 30;
 // many after), their vclip and sound. Its dying sound by boss value (the
 // data doesn't say).
 const BOSS_DEATH_TIME = 6, BOSS_DYING_SOUND_TIME = 2.68;
-const BOSS_FIREBALLS = 16, FIREBALL_CLIP = 2, FIREBALL_SOUND = 31;
+const BOSS_FIREBALLS = 16, FIREBALL_SOUND = 31;
+export const FIREBALL_CLIP = 2;
 const BOSS_DYING_SOUNDS = { 1: 185, 2: 186 };
 
 // A cloaked ship can't be seen, but robots that hear it (gunfire, a wall
@@ -1266,13 +1268,15 @@ const topUp = (o, key, max, add) => {
 const PICKUP = {
 	shield: { color: 0x4488ff, flash: 'shield', apply: (p, n = 1) => topUp(p, 'shields', 200, 15 * n) },
 	energy: { color: 0xffdd33, flash: 'energy', apply: (p, n = 1) => topUp(p, 'energy', 200, 15 * n) },
-	// A primary weapon (item.slot, PRIMARIES index); the vulcan comes loaded.
+	// A primary weapon (item.slot, PRIMARIES index); the vulcan comes loaded
+	// (item.ammo rounds, if given: one a ship spews).
 	// An energy weapon the ship already has is taken as energy.
 	primary: { color: 0x66ddff, flash: 'weapon', apply: (p, n, item) => {
 		if (p.primaries[item.slot] && !PRIMARIES[item.slot].ammo) return topUp(p, 'energy', 200, DUPLICATE_WEAPON_ENERGY) && 'energy';
 		let took = !p.primaries[item.slot];
 		p.primaries[item.slot] = true;
-		if (PRIMARIES[item.slot].ammo && topUp(p, 'vulcanAmmo', VULCAN_MAX, VULCAN_PICKUP)) took = true;
+		const ammo = item.ammo ?? VULCAN_PICKUP;
+		if (PRIMARIES[item.slot].ammo && ammo > 0 && topUp(p, 'vulcanAmmo', VULCAN_MAX, ammo)) took = true;
 		return took;
 	} },
 	// item.count of a secondary (item.slot, SECONDARIES index).
@@ -1281,7 +1285,8 @@ const PICKUP = {
 	// (even with energy full: they never stay on the floor).
 	laser: { color: 0x66ddff, flash: 'weapon', apply: p => { if (p.laserLevel >= LASER_LEVELS) return asEnergy(p); p.laserLevel++; return true; } },
 	quad: { color: 0x66ddff, flash: 'weapon', apply: p => { if (p.quad) return asEnergy(p); p.quad = true; return true; } },
-	vulcanAmmo: { color: 0xffaa33, flash: 'weapon', apply: p => topUp(p, 'vulcanAmmo', VULCAN_MAX, VULCAN_PICKUP) },
+	// (item.ammo: the rounds in it, if not VULCAN_PICKUP: those a ship spews.)
+	vulcanAmmo: { color: 0xffaa33, flash: 'weapon', apply: (p, n, item) => topUp(p, 'vulcanAmmo', VULCAN_MAX, item.ammo ?? VULCAN_PICKUP) },
 	key: { color: 0xffffff, apply: (p, n, item) => { (p.keys ??= new Set()).add(item.key); return true; } },
 	// A hostage: on board (player.hostages).
 	hostage: { color: 0x88aaff, apply: p => { p.hostages = (p.hostages || 0) + 1; return true; } },
@@ -1292,8 +1297,12 @@ const PICKUP = {
 };
 
 // Seconds a powerup dropped in play (by a robot) lasts before it
-// dematerializes (Pickups.goneClip, set by main.js).
+// dematerializes (Pickups.goneClip, set by main.js). Those a destroyed ship
+// spews (room.js) stay for good, and fly: slowed by DROP_DRAG (per tick, 60
+// ticks a second), bouncing off walls, at rest below DROP_REST units/s.
 const POWERUP_LIFE = 5 * 60;
+const DROP_DRAG = 0.0078125, DROP_REST = 0.1;
+const _normals = [];
 
 // A unit square facing +z, for pickups that stand a fixed way up.
 const STAND_PLANE = new THREE.PlaneGeometry(1, 1);
@@ -1317,9 +1326,10 @@ export class Pickups {
 	// `size`: its radius, if not its clip's. `up` ([x,y,z]): it faces the ship
 	// with its top this way, whatever the ship's roll (hostages); otherwise
 	// it's a plain sprite, upright on screen. `life`: seconds before it
-	// dematerializes (those dropped in play); for good if not given. `id`: its
-	// own (online, the server's).
-	spawn(kind, pos, { powerup, amount = 1, label, key, slot, count, size, up = null, life = Infinity, id = ++this.lastId } = {}) {
+	// dematerializes (those dropped in play); for good if not given. `vel`:
+	// it flies (drift), from this velocity. `ammo`: vulcan rounds in it, if
+	// not the usual. `id`: its own (online, the server's).
+	spawn(kind, pos, { powerup, amount = 1, label, key, slot, count, size, up = null, life = Infinity, vel = null, ammo, id = ++this.lastId } = {}) {
 		// (this.sounds, set by the room: powerup id -> its gamedata.json hit_sound.)
 		const clip = this.clips.get(powerup);
 		if (!clip) { console.warn(`powerup ${powerup} has no sprite; not placed`); return; }
@@ -1336,7 +1346,7 @@ export class Pickups {
 		s.position.copy(pos);
 		this.scene.add(s);
 		// light: what it gives off (gamedata.json light; main.js lights it).
-		this.list.push({ id, kind, object: s, up: up && new THREE.Vector3().fromArray(up).normalize(), size, radius: r, amount, label, key, slot, count, powerup, light: clip.light || 0, life });
+		this.list.push({ id, kind, object: s, up: up && new THREE.Vector3().fromArray(up).normalize(), size, radius: r, amount, label, key, slot, count, powerup, light: clip.light || 0, life, vel: vel?.clone() ?? null, ammo });
 	}
 
 	// `ships`: the room's ships in play. onPickup(ship, kind, label, item, flash).
@@ -1349,6 +1359,7 @@ export class Pickups {
 				this.remove(i);
 				continue;
 			}
+			if (p.vel) this.drift(p, dt);
 			this.face(p);
 			const ship = ships.find(s => s.alive && p.object.position.distanceTo(s.position) < s.reach + p.radius);
 			const got = ship && PICKUP[p.kind].apply(ship, p.amount, p);
@@ -1360,6 +1371,15 @@ export class Pickups {
 			onPickup?.(ship, p.kind, p.label, p, got === 'energy' ? 'energy' : PICKUP[p.kind].flash);
 			this.remove(i);
 		}
+	}
+
+	// One flying (spewed by a ship), each step (this.world: the room's).
+	drift(p, dt) {
+		p.vel.multiplyScalar(Math.exp(-DROP_DRAG * 60 * dt));
+		_normals.length = 0;
+		this.world.moveSphere(p.object.position, p.vel.x * dt, p.vel.y * dt, p.vel.z * dt, p.radius, _normals);
+		slide(p.vel, _normals, 2); // (off the wall as fast as into it)
+		if (p.vel.lengthSq() < DROP_REST * DROP_REST) p.vel = null;
 	}
 
 	// One with its own way up faces the viewer, as near upright as it can.

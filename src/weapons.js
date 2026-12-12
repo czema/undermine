@@ -439,13 +439,13 @@ export class Projectiles {
 			// What it hit takes its full strength; everything else in reach,
 			// less the further from the blast. Ships' blasts hurt every ship
 			// (the one that fired too); robots' missiles don't hurt robots.
-			if (target?.isShip) target.damage(p.damage);
+			if (target?.isShip) target.damage(p.damage, true, p.ship);
 			else if (target) target.damage(p.damage, _push.copy(p.vel).multiplyScalar(p.mass), at, p.ship);
 			this._splash(at, p.damage, p.splash, ships, p.owner === 'player' ? enemies : null, target, p.ship);
 			return;
 		}
 		if (target) {
-			if (target.isShip) target.damage(p.damage);
+			if (target.isShip) target.damage(p.damage, true, p.ship);
 			else target.damage(p.damage, _push.copy(p.vel).multiplyScalar(p.mass), at, p.ship);
 			if (!shown && !robot?.def?.hitClip) fx.sparks(at, null, p.color, 6, 30);
 			fx.flash(at, p.color, 300, 0.15);
@@ -468,7 +468,7 @@ export class Projectiles {
 		for (const s of ships) {
 			if (!s.alive || s === skip) continue;
 			const n = hurts(s);
-			if (n > 0) s.damage(n);
+			if (n > 0) s.damage(n, true, by);
 		}
 		for (const e of enemies?.list || []) {
 			if (e.dead || e === skip) continue;

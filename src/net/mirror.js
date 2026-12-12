@@ -21,6 +21,7 @@ const KEEP = 40; // snapshots kept to draw between (over a second)
 const EASE_IN = 0.2;  // seconds
 const UNMATCHED = 30; // ticks a shot the page fired is kept without the server's (one the server didn't fire)
 const MAX_SKEW = 30;
+const PICKUP_EASE = 0.05; // seconds (about) a flying pickup takes to catch up with where it was last sent
 const TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI); // (a ship model's front is its +z)
 // A ship's engines (its model's glow textures) are lit by themselves alone,
 // as the original's: a fifth as bright at rest, full while it thrusts. (The
@@ -108,12 +109,16 @@ export class Mirror {
 			const i = projectiles.list.findIndex(p => p.id === id);
 			if (i >= 0) projectiles._remove(i);
 		}
-		for (const { id, s } of k.pickups.put) {
-			if (!s) continue;
+		for (const { id, s, d } of k.pickups.put) {
+			if (!s) { // (on the move: frame eases it there)
+				const p = d && pickups.list.find(q => q.id === id);
+				if (p) (p.to ??= new THREE.Vector3()).fromArray(d);
+				continue;
+			}
 			const kind = s[0] === HOSTAGE ? { kind: 'hostage' } : powerupKind(s[0]);
 			if (!kind) continue;
-			pickups.spawn(kind.kind, _v.set(s[2], s[3], s[4]), {
-				...kind, powerup: s[0] === HOSTAGE ? 'hostage' : s[0], size: s[1] || undefined, up: s[5] || s[6] || s[7] ? s.slice(5) : null, id,
+			pickups.spawn(kind.kind, _v.fromArray(d), {
+				...kind, powerup: s[0] === HOSTAGE ? 'hostage' : s[0], size: s[1] || undefined, up: s[2] || s[3] || s[4] ? s.slice(2) : null, id,
 			});
 		}
 		for (const id of k.pickups.gone) {
@@ -202,7 +207,10 @@ export class Mirror {
 		}
 		for (const e of enemies.list) enemies._animate(e, time);
 		enemies._updateDebris(dt);
-		for (const p of pickups.list) pickups.face(p);
+		for (const p of pickups.list) {
+			if (p.to) p.object.position.lerp(p.to, 1 - Math.exp(-dt / PICKUP_EASE));
+			pickups.face(p);
+		}
 	}
 }
 

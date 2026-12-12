@@ -1,11 +1,17 @@
 // Messages between a page (net/online.js) and the server (server/main.js).
 //
 // The page sends JSON text:
-//   { join: level }        first: a ship in the game that started on that level
+//   { list: true }         the lobby: the games on the server
+//   { join: { game } }     a ship in that game, or { join: { rules, new, level } }:
+//                          quick match into a game of those rules (room.js
+//                          RULES) with room for it, or a new one if `new`
+//                          (a new one starts on `level`, if given)
 //   { ready: level }       it has the room's level loaded: send it the room
 //   { c: [command, ...] }  its commands (packCommand), 60 a second
 // The server sends JSON text:
-//   { welcome: { id, level, depth } }  the ship's id, and the level the room is on
+//   { games: [{ id, rules, level, depth, ships, max, over }] }  the lobby
+//   { welcome: { id, game, rules, level, depth } }  the ship's id, its game,
+//                          and the level the room is on
 //   { level, depth }       the room has gone on to another level (null: there
 //                          are no more); snapshots stop until the page is ready
 //   { full: true } or { error }  no ship (then it closes)
@@ -23,8 +29,9 @@ import { PRIMARIES, SECONDARIES } from '../weapons.js';
 // the flare (1 by key, 2 by the middle button) above them; select: a weapon
 // key pressed (PRIMARIES then SECONDARIES), -1 none. noclip and loadout are
 // for debugging (main.js: N and L with ?debug); waiting: the page is on the
-// title screen (room.js: until it launches, its ship is safe).
-export const BUTTONS = ['boost', 'fire', 'firePress', 'missile', 'missilePress', 'bomb', 'noclip', 'loadout', 'waiting'];
+// title screen (room.js: until it launches, its ship is safe); respawn:
+// its ship destroyed, its pilot wants another (room.js RESPAWN).
+export const BUTTONS = ['boost', 'fire', 'firePress', 'missile', 'missilePress', 'bomb', 'noclip', 'loadout', 'waiting', 'respawn'];
 const WEAPONS = PRIMARIES.length + SECONDARIES.length;
 export const packCommand = c => [c.seq, c.view, ...c.q, ...c.thrust,
 	BUTTONS.reduce((b, k, i) => b | (c[k] ? 1 << i : 0), 0) | c.flare << BUTTONS.length, c.select];
@@ -136,7 +143,8 @@ export function placeOwn(s, you) {
 // sent once, as it first appears (static), the numbers sent whenever they
 // change (dynamic), how many of those (from the first) count as a change
 // (all, if not given)]. Each thing has an id; those gone since are listed.
-//   ships    the other ships: position, orientation, flags (1 flying, 2 cloaked, 4 thrusting, 8 afterburning)
+//   ships    the other ships: position, orientation, flags (1 shown: flying,
+//            or destroyed but not yet blown up; 2 cloaked, 4 thrusting, 8 afterburning)
 //   robots   static: robot id, 1 if the reactor. Position, orientation,
 //            flags (1 lit by a hit, 2 a boss dying), how far cloaked (0-255)
 //   shots    static: weapon id, flags (1 a robot's, 2 a blob), the ship that
@@ -144,7 +152,8 @@ export function placeOwn(s, you) {
 //            the position at server tick t (from which it flies straight on):
 //            sent again only when the velocity changes
 //   pickups  static: powerup id (65535: a hostage), radius (0: its clip's),
-//            position, the way up it stands (0,0,0: a plain sprite)
+//            the way up it stands (0,0,0: a plain sprite). Position (sent
+//            again as it flies: those a destroyed ship spews)
 //   doors    Doors.netState
 //   walls    the walls shot out (their index in level.walls)
 //   matcens  1 if on
@@ -154,7 +163,7 @@ export const KINDS = [
 	['ships', [], ['f32', 'f32', 'f32', 'q', 'q', 'q', 'q', 'u8']],
 	['robots', ['u16', 'u8'], ['f32', 'f32', 'f32', 'q', 'q', 'q', 'q', 'u8', 'u8']],
 	['shots', ['u16', 'u8', 'u16'], ['f32', 'f32', 'f32', 'f32', 'f32', 'f32', 'u32'], 3],
-	['pickups', ['u16', 'f32', 'f32', 'f32', 'f32', 'q', 'q', 'q'], []],
+	['pickups', ['u16', 'f32', 'q', 'q', 'q'], ['f32', 'f32', 'f32']],
 	['doors', [], ['u8', 'u8', 'u8']],
 	['walls', [], []],
 	['matcens', [], ['u8']],
@@ -175,14 +184,14 @@ export function packRoom(room) {
 	for (const [name] of KINDS) out[name] = { list: [], ids: new Set() };
 	for (const p of room.pilots.values()) {
 		const s = p.ship;
-		if (!s.exited) add('ships', p.id, [], [...s.position.toArray(), ...s.quaternion.toArray(), (s.alive ? 1 : 0) | (s.cloaked ? 2 : 0) | (s.thrusting ? 4 : 0) | (s.boosting ? 8 : 0)]);
+		if (!s.exited) add('ships', p.id, [], [...s.position.toArray(), ...s.quaternion.toArray(), (s.alive || !s.blown ? 1 : 0) | (s.cloaked ? 2 : 0) | (s.thrusting ? 4 : 0) | (s.boosting ? 8 : 0)]);
 	}
 	for (const e of room.enemies.list) add('robots', e.id, [e.robotId ?? 0, e.reactor ? 1 : 0],
 		[...e.position.toArray(), ...e.mesh.quaternion.toArray(), (e.flash > 0 ? 1 : 0) | (e.dying ? 2 : 0), Math.round(e.cloak * 255)]);
 	for (const p of room.projectiles.list) add('shots', p.id, [p.weapon ?? 0, (p.owner === 'enemy' ? 1 : 0) | (p.blob ? 2 : 0), p.ship?.id ?? 0],
 		[...p.vel.toArray(), ...p.pos.toArray(), tick]);
 	for (const p of room.pickups.list) add('pickups', p.id, [p.powerup === 'hostage' ? HOSTAGE : p.powerup, p.size ?? 0,
-		...p.object.position.toArray(), ...(p.up ? p.up.toArray() : [0, 0, 0])], []);
+		...(p.up ? p.up.toArray() : [0, 0, 0])], p.object.position.toArray());
 	room.doors.list.forEach((d, i) => add('doors', i, [], room.doors.netState(d)));
 	room.level.walls.forEach((w, i) => { if (w.destroyed) add('walls', i, [], []); });
 	room.matcens.list.forEach((m, i) => add('matcens', i, [], [m.on ? 1 : 0]));

@@ -143,6 +143,7 @@ export class Player {
 		this.quad = false;
 		this.vulcanAmmo = 0;
 		this.alive = true;
+		this.blown = false; // (destroyed, it tumbles a while, then blows up: room.js)
 		this.hurtTimer = 0;
 		this.invuln = 1.5;
 		// Powerups: seconds of cloak and invulnerability left. powerSounds
@@ -180,13 +181,14 @@ export class Player {
 		this.spin.z += (Math.random() * 2 - 1) * amount * z;
 	}
 
-	// `sound`: the ship's hurt sound (not for lava and scraping).
-	damage(amount, sound = true) {
+	// `sound`: the ship's hurt sound (not for lava and scraping); `by`: the
+	// ship whose shot it was (killedBy, if it's destroyed).
+	damage(amount, sound = true, by = null) {
 		if (!this.alive || this.invuln > 0 || this.invulnerable > 0 || this.predicted) return;
 		this.shields -= amount;
 		this.hurtTimer = 0.35;
 		if (sound) this.sfx?.play('hurt');
-		if (this.shields <= 0) { this.shields = 0; this.alive = false; }
+		if (this.shields <= 0) { this.shields = 0; this.alive = false; this.killedBy = by; }
 	}
 
 	// Turning, each frame while the ship is under control: the mouse is

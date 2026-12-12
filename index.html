@@ -38,7 +38,7 @@
 		#fusionTint { position: fixed; inset: 0; pointer-events: none; }
 		#hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 140px 30px rgba(255,40,20,.8); }
 
-		#overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(0,4,8,.5); cursor: pointer; text-align: center; text-shadow: 0 1px 3px #000, 0 0 8px #000; }
+		#overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center; overflow-y: auto; background: rgba(0,4,8,.5); cursor: pointer; text-align: center; text-shadow: 0 1px 3px #000, 0 0 8px #000; }
 		#overlay h1 { font-size: 54px; letter-spacing: .35em; margin: 0 0 6px; color: #dff8ff; text-shadow: 0 0 20px #19c; }
 		#overlay .sub { opacity: .75; margin-bottom: 28px; letter-spacing: .2em; }
 		#overlay table { border-collapse: collapse; color: #bfefff; font-weight: 400; }
@@ -46,9 +46,14 @@
 		#overlay td:first-child { text-align: right; color: #fff; font-weight: 700; }
 		#overlay .go { margin-top: 26px; font-size: 18px; color: #fff; animation: pulse 1.4s infinite; }
 		@keyframes pulse { 50% { opacity: .35; } }
+		#lobby { display: none; margin-bottom: 22px; letter-spacing: .15em; cursor: default; }
+		#lobby button { font: inherit; color: #fff; background: rgba(4,14,22,.7); border: 1px solid rgba(120,220,255,.4); padding: 6px 14px; margin: 0 0 8px 8px; cursor: pointer; letter-spacing: .1em; }
+		#lobby button:hover { background: rgba(30,90,130,.85); }
+		#lobby button.game { display: block; width: 100%; margin: 6px 0 0; }
 		#automapLabel { display: none; position: fixed; top: 14px; left: 0; right: 0; text-align: center; font-size: 14px; letter-spacing: .3em; color: #cfe6ff; pointer-events: none; }
 		#automapLabel small { display: block; margin-top: 6px; font-size: 11px; letter-spacing: .15em; opacity: .7; }
 		body.automap #automapLabel { display: block; }
+		body.dead #crosshair, body.dead #lock { display: none; }
 		body.automap #crosshair, body.automap #lock, body.automap #top, body.automap .panel, body.automap #powers,
 		body.automap #countdown, body.automap #message, body.automap #pickupFlash, body.automap #fusionTint, body.automap #hurt { display: none; }
 	</style>
@@ -66,7 +71,7 @@
 	<div id="hurt"></div>
 	<div id="top">
 		<span>SECTOR <b id="sector">1</b></span>
-		<span>SCORE <b id="score">0</b></span>
+		<span><span id="scoreName">SCORE</span> <b id="score">0</b></span>
 	</div>
 	<div id="fps"></div>
 	<div id="countdown"></div>
@@ -94,6 +99,7 @@
 	<div id="overlay">
 		<h1>UNDERMINE</h1>
 		<div class="sub">SIX DEGREES OF TROUBLE</div>
+		<div id="lobby"></div>
 		<table>
 			<tr><td>Mouse</td><td>Pitch / yaw</td></tr>
 			<tr><td>W A S D</td><td>Thrust / strafe</td></tr>
