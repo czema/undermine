@@ -5,6 +5,7 @@ import { PRIMARIES, SECONDARIES } from './weapons.js';
 const _p = new THREE.Vector3();
 
 // Pickup flashes (see Hud.flash): colour, and how long it takes to fade.
+const LOW_SHIELDS = 50; // under this, the shields are shown red
 const PICKUP_FLASH = { shield: 'rgba(60,130,255,.75)', energy: 'rgba(255,215,50,.75)', weapon: 'rgba(60,240,90,.75)' };
 const PICKUP_FLASH_TIME = 0.5;
 
@@ -16,7 +17,7 @@ export class Hud {
 	constructor() {
 		const $ = id => document.getElementById(id);
 		this.el = {
-			shield: $('shield'), shieldBar: $('shieldBar'),
+			shield: $('shield'), shieldBar: $('shieldBar'), shieldLabel: $('shieldLabel'),
 			energy: $('energy'), energyBar: $('energyBar'),
 			weapon: $('weapon'), missiles: $('missiles'), secondaryName: $('secondaryName'),
 			score: $('score'), sector: $('sector'),
@@ -51,6 +52,7 @@ export class Hud {
 		e.pickup.style.opacity = this.pickupTimer / PICKUP_FLASH_TIME;
 		e.shield.textContent = Math.ceil(p.shields);
 		e.shieldBar.style.width = Math.min(100, p.shields / 2) + '%';
+		for (const el of [e.shield, e.shieldBar, e.shieldLabel]) el.classList.toggle('low', p.shields < LOW_SHIELDS);
 		e.energy.textContent = Math.floor(p.energy);
 		e.energyBar.style.width = Math.min(100, p.energy / 2) + '%';
 		const a = g.arsenal, pi = a.primary;

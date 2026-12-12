@@ -25,6 +25,10 @@
 		.bar > div { height: 100%; width: 50%; }
 		#shieldBar { background: #4aa3ff; }
 		#energyBar { background: #ffd23a; }
+		#energy { color: #ffd23a; }
+		/* Shields low (under 50: hud.js): their label, number and bar red. */
+		.low { color: #ff4a3a; }
+		#shieldBar.low { background: #ff4a3a; }
 		.bar:last-child { margin-bottom: 0; }
 		#weapon { margin-bottom: 8px; }
 		/* Keys held: the original's status bar icons (16x13), doubled, just above the panel. */
@@ -85,7 +89,7 @@
 
 	<div class="panel" id="left-panel">
 		<div id="keys"><img id="key-blue" src="assets/textures/sbkb_on.png" alt="BLUE KEY"><img id="key-gold" src="assets/textures/sbky_on.png" alt="GOLD KEY"><img id="key-red" src="assets/textures/sbkr_on.png" alt="RED KEY"></div>
-		<div class="label">SHIELDS</div>
+		<div class="label" id="shieldLabel">SHIELDS</div>
 		<div class="value" id="shield">100</div>
 		<div class="bar"><div id="shieldBar"></div></div>
 		<div class="label">ENERGY</div>

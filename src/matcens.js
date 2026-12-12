@@ -23,7 +23,8 @@ const GEN_TIME = 5;
 // gamedata.json vclips: the materialize clip (shown radius 10) and the
 // clip where the ship is hit (radius 5).
 export const MORPH_CLIP = 10, PLAYER_HIT_CLIP = 1;
-const MORPH_SIZE = 10, PLAYER_HIT_SIZE = 5;
+const MORPH_SIZE = 10;
+export const PLAYER_HIT_SIZE = 5; // (the original's: a ship hit, by a shot too (weapons.js))
 // Pushes on what's in the way (a force; speed gained = force / mass).
 const ROBOT_PUSH = 8, SHIP_PUSH = 64;
 const ROBOT_HURT = 1, SHIP_HURT = 4;

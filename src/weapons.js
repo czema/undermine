@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { atDifficulty } from './robots.js';
 import { trackAnimated } from './textures.js';
+import { PLAYER_HIT_CLIP, PLAYER_HIT_SIZE } from './matcens.js';
 
 const MISSILE_RECOIL = 6; // units/s: the small kick of most missiles (see SECONDARIES)
 
@@ -423,11 +424,13 @@ export class Projectiles {
 
 		// Its explosion, from the weapon's data: the wall-hit vclip, or the
 		// robot-hit one (a robot shows its own where it has one, unless the
-		// shot blows up anyway). Without data, a drawn burst.
+		// shot blows up anyway). A ship hit shows the original's player-hit
+		// sparks instead, unless the shot blows up. Without data, a drawn burst.
 		let shown = false, heard = false;
 		if (im) {
-			const clip = target ? (robot?.def?.hitClip != null && !p.splash ? null : im.robotClip) : im.wallClip;
-			if (clip !== null) shown = fx.playClip(clip, at, im.size);
+			const shipHit = target?.isShip && !p.splash;
+			const clip = shipHit ? PLAYER_HIT_CLIP : target ? (robot?.def?.hitClip != null && !p.splash ? null : im.robotClip) : im.wallClip;
+			if (clip !== null) shown = fx.playClip(clip, at, shipHit ? PLAYER_HIT_SIZE : im.size);
 			const sound = target ? im.robotSound : im.wallSound;
 			if (sound && !(robot?.def?.hitSound && !p.splash)) { this.sfx.playFile(sound, at); heard = true; }
 		}
