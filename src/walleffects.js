@@ -39,18 +39,25 @@ export class WallEffects {
 	// A shot hit collision triangle `tri` at `at`; true if it shot something out.
 	shot(tri, at) {
 		const w = this.world.wallOfTri?.(tri);
-		if (!w?.destroy || !w.mesh || w.destroyed) return false;
-		w.destroyed = true;
+		if (!w?.destroy || w.destroyed) return false;
 		const d = w.destroy;
 		// The explosion, a little out from the wall so it isn't half inside it.
 		if (d.vclip !== null) {
 			const n = faceNormal(w.corners);
 			this.effects.playClip(d.vclip, at.clone().set(at.x + n[0] * BLAST_OUT, at.y + n[1] * BLAST_OUT, at.z + n[2] * BLAST_OUT), d.size);
 		}
-		const m = w.mesh.material, u = m.userData.u, tex = this.destroyed.get(d.texture);
+		this.destroy(w);
+		return true;
+	}
+
+	// Wall `w` (one of level.walls with destroy) shot out, and drawn so (if
+	// it's drawn: the page's walls have meshes, world.js).
+	destroy(w) {
+		w.destroyed = true;
+		if (!w.mesh) return;
+		const m = w.mesh.material, u = m.userData.u, tex = this.destroyed.get(w.destroy.texture);
 		if (tex) { u.ovlMap.value = tex; u.ovlGlow.value = 0; trackAnimated(m); }
 		else u.hasOvl.value = false;
-		return true;
 	}
 
 	// Effect sounds: each loop at the volume for the listener's distance;

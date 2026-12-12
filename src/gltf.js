@@ -3,24 +3,28 @@
 // primitives (indexed or not), nodes with translation/rotation/scale and
 // children, and materials with a base colour texture or factor. Materials
 // become Lambert (lit by the headlight and ambient like the other robots);
-// textures use nearest filtering when the file asks for it.
+// textures use nearest filtering when the file asks for it. Read the way
+// data.js reads assets; where there's no page to draw on (a server), the
+// textures are left out.
 import * as THREE from 'three';
+import { ASSETS, readAsset } from './data.js';
 
 const TYPES = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
 const SIZES = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
 const ATTRS = { POSITION: 'position', NORMAL: 'normal', TEXCOORD_0: 'uv' };
 
-// Resolves to a THREE.Group holding the default scene.
-export async function loadGltf(url) {
-	const res = await fetch(url);
-	if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-	const g = await res.json();
-	const base = new URL(url, location.href);
+// The file at `path` under assets/ (models/model_05.gltf): resolves to a
+// THREE.Group holding the default scene.
+export async function loadGltf(path) {
+	const g = await readAsset(path, 'json');
+	if (!g) throw new Error(`${ASSETS}${path}: not found`);
+	// (A file a uri names, under assets/; data: uris are fetched as they are.)
+	const at = uri => new URL(uri, `http://assets/${path}`).pathname.slice(1);
 
 	const buffers = await Promise.all((g.buffers || []).map(async b => {
-		const r = await fetch(new URL(b.uri, base));
-		if (!r.ok) throw new Error(`${url}: buffer ${b.uri.slice(0, 40)}: HTTP ${r.status}`);
-		return r.arrayBuffer();
+		const bytes = b.uri.startsWith('data:') ? await (await fetch(b.uri)).arrayBuffer() : await readAsset(at(b.uri), 'bytes');
+		if (!bytes) throw new Error(`${path}: buffer ${b.uri.slice(0, 40)} not found`);
+		return bytes;
 	}));
 
 	const accessor = i => {
@@ -31,9 +35,9 @@ export async function loadGltf(url) {
 		return { data, n };
 	};
 
-	const textures = (g.textures || []).map(t => {
+	const textures = typeof document === 'undefined' ? [] : (g.textures || []).map(t => {
 		const img = g.images[t.source];
-		const tex = new THREE.TextureLoader().load(new URL(img.uri, base).href);
+		const tex = new THREE.TextureLoader().load(ASSETS + at(img.uri));
 		tex.flipY = false; // glTF UVs start at the image's top-left
 		tex.colorSpace = THREE.SRGBColorSpace;
 		tex.wrapS = tex.wrapT = THREE.RepeatWrapping;

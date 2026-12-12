@@ -43,8 +43,9 @@ export const LASER_LEVELS = 4;
 // It sticks where it hits a wall and burns out FLARE_EXTRA seconds (at
 // random within that range) after the data's lifetime, counted from launch,
 // its light flickering by up to FLARE_FLICKER either way. On lava it sets
-// off a blast instead.
-export const FLARE = { name: 'FLARE', weapon: 9, guns: [6] };
+// off a blast instead. It fires every `wait` seconds at most: the
+// original's engine, which ignores the data's fire_wait for flares.
+export const FLARE = { name: 'FLARE', weapon: 9, guns: [6], wait: 1 / 4 };
 const FLARE_EXTRA = [1, 2];
 const FLARE_FLICKER = 0.15;
 
@@ -103,8 +104,9 @@ export function playerWeaponIds() {
 
 // A gamedata.json weapon's settings for firing it, at DIFFICULTY: the
 // player's guns' and robots'. `model` (its 3D model) is filled in by
-// whoever loads it.
-export function weaponStats(id, w) {
+// whoever loads it. Its hit size is the original's: its model's radius
+// (`models`: gamedata.json's) if it's drawn as one, else its blob_size.
+export function weaponStats(id, w, models) {
 	const at = atDifficulty;
 	const clipOk = c => (c !== null && c !== undefined && c >= 0 ? c : null);
 	return {
@@ -115,6 +117,7 @@ export function weaponStats(id, w) {
 		clip: w.render_type === 'vclip' ? clipOk(w.vclip) : w.render_type === 'blob' && w.bitmap ? `blob:${id}` : null,
 		bitmap: w.bitmap || null,
 		size: w.blob_size > 0 ? w.blob_size * 2 : 2, // sprite width
+		radius: (w.render_type === 'polymodel' && models?.[w.model]?.radius) || (w.blob_size > 0 ? w.blob_size : 0.5),
 		sound: w.flash_sound || null,
 		impact: { wallClip: clipOk(w.wall_hit_vclip), robotClip: clipOk(w.robot_hit_vclip), size: w.impact_size || 2,
 			wallSound: w.wall_hit_sound || null, robotSound: w.robot_hit_sound || null },
@@ -125,6 +128,9 @@ export function weaponStats(id, w) {
 }
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3(), _push = new THREE.Vector3();
+// Shots meet walls this close at most, whatever their hit size: a bolt's
+// model reaches back from its head, and it should hit the wall it touches.
+const WALL_RADIUS = 0.5;
 const HOMING_WARN_SCALE = 128, HOMING_WARN_FASTEST = 1 / 8; // homing warnings (see Projectiles.update)
 
 // Shots that give off light (the data's light) carry one along: this
@@ -141,6 +147,11 @@ function modelHead(model) {
 	return model.userData.head;
 }
 
+// Shots hit robots and ships: `ships` below are the room's ships in play
+// (room.js). A ship's shots hit the other ships too, and its blasts hurt
+// every ship in reach, itself included. A ship's shot is tested against
+// robots and ships where they were `lag` ticks before (lag compensation:
+// `at`, given by the room), so it hits what its pilot saw.
 export class Projectiles {
 	constructor(scene, world, effects, sfx, glow) {
 		this.scene = scene; this.world = world; this.effects = effects; this.sfx = sfx;
@@ -148,6 +159,10 @@ export class Projectiles {
 		this.glow = glow;
 		this.materials = new Map();
 		this.clips = new Map(); // vclip id (or 'blob:<weapon>') -> sprite texture (shots with opts.clip)
+		this.rand = Math.random; // (the room's, for play: smart missiles' aim)
+		this.lastId = 0;
+		this.lag = 0; // ticks the next shots fired are lag-compensated by (room.js)
+		this.at = t => t.position; // (t, lag): where robot or ship t was lag ticks ago
 	}
 
 	_spriteMat(color) {
@@ -178,11 +193,13 @@ export class Projectiles {
 	//        bounce (off walls), drag (per tick, as the data's), proximity (goes off near a robot),
 	//        children ({ stats, count }: bursts into these when it goes off),
 	//        light (the data's light: a light rides along with it),
-	//        stick (a flare: sticks to the wall it hits; see FLARE)}
+	//        stick (a flare: sticks to the wall it hits; see FLARE),
+	//        ship (the ship that fired it, if one did), lag (see `lag`)}
 	// A model shot's position (where it hits) is its head: the model is
 	// drawn behind it.
 	fire(opts) {
 		const p = {
+			id: opts.id ?? ++this.lastId, ship: opts.ship ?? null,
 			pos: opts.pos.clone(), vel: opts.vel.clone(), owner: opts.owner,
 			damage: opts.damage, color: opts.color, radius: opts.radius ?? 0.5,
 			life: opts.life ?? 2.5, homing: opts.homing ?? null, splash: opts.splash ?? 0,
@@ -193,6 +210,7 @@ export class Projectiles {
 			// persistent: hits each robot in its way once, and flies on.
 			passed: opts.persistent ? new Set() : null,
 			weapon: opts.weapon ?? null, // gamedata.json weapon id
+			lag: opts.lag ?? this.lag,
 		};
 		p.object = new THREE.Group();
 		p.oriented = !!opts.model;
@@ -219,18 +237,17 @@ export class Projectiles {
 		return p;
 	}
 
-	// The player firing weapon `s` (see weaponStats) from `pos` along unit
-	// `dir`. o: { target (homing target), damageScale, owner (default
-	// 'player'; 'enemy' for a robot's smart missile's blobs) }.
+	// A ship firing weapon `s` (see weaponStats) from `pos` along unit
+	// `dir`. o: { ship, target (homing target), damageScale, owner (default
+	// 'player'; 'enemy' for a robot's smart missile's blobs), lag }.
 	// Shots fly straight along `dir` at the weapon's own speed: the ship's
 	// motion doesn't change either.
 	fireWeapon(s, pos, dir, o = {}) {
 		// (Its own vector for the velocity: `pos` may be one of the shared
 		// temporaries, such as a smart missile's blast point.)
 		return this.fire({
-			pos, vel: new THREE.Vector3().copy(dir).multiplyScalar(s.speed), owner: o.owner ?? 'player', weapon: s.id,
-			// (A bomb's hit size is its sprite's: blob_size, the radius it's drawn at.)
-			damage: s.damage * (o.damageScale ?? 1), color: s.color, size: s.size, radius: s.proximity ? s.size / 2 : 0.5,
+			ship: o.ship, pos, vel: new THREE.Vector3().copy(dir).multiplyScalar(s.speed), owner: o.owner ?? 'player', weapon: s.id, lag: o.lag,
+			damage: s.damage * (o.damageScale ?? 1), color: s.color, size: s.size, radius: s.radius,
 			life: s.life, splash: s.splash, maxSpeed: s.speed,
 			homing: s.homing ? (o.target ?? false) : null,
 			clip: s.clip, model: s.model, invisible: s.render === 'none',
@@ -239,19 +256,21 @@ export class Projectiles {
 		});
 	}
 
-	update(dt, player, enemies) {
-		// The homing warning while a robot's homing shot is after the ship, as
+	update(dt, ships, enemies) {
+		// The homing warning while a robot's homing shot is after a ship, as
 		// the original's: faster the nearer the nearest is, every distance /
 		// HOMING_WARN_SCALE seconds, between HOMING_WARN_FASTEST and 1.
-		let near = Infinity;
-		for (const p of this.list) if (p.owner === 'enemy' && p.homing === player) near = Math.min(near, p.pos.distanceTo(player.position));
-		if (near < Infinity) {
-			this.homingWarn = (this.homingWarn ?? 0) - dt;
-			if (this.homingWarn <= 0) {
-				this.sfx.play('homing');
-				this.homingWarn = Math.min(1, Math.max(HOMING_WARN_FASTEST, near / HOMING_WARN_SCALE));
-			}
-		} else this.homingWarn = 0;
+		for (const ship of ships) {
+			let near = Infinity;
+			for (const p of this.list) if (p.owner === 'enemy' && p.homing === ship) near = Math.min(near, p.pos.distanceTo(ship.position));
+			if (near < Infinity) {
+				ship.homingWarn -= dt;
+				if (ship.homingWarn <= 0) {
+					ship.sfx?.play('homing');
+					ship.homingWarn = Math.min(1, Math.max(HOMING_WARN_FASTEST, near / HOMING_WARN_SCALE));
+				}
+			} else ship.homingWarn = 0;
+		}
 		for (let i = this.list.length - 1; i >= 0; i--) {
 			const p = this.list[i];
 			p.life -= dt;
@@ -265,17 +284,19 @@ export class Projectiles {
 
 			// (Homing shots fly straight at first; see HOMING_STRAIGHT.)
 			if (p.straight > 0) p.straight -= dt;
-			else if (p.homing !== null) this._steer(p, dt, enemies, player);
+			else if (p.homing !== null) this._steer(p, dt, enemies, ships);
 			if (p.drag) p.vel.multiplyScalar(Math.exp(-p.drag * 60 * dt));
 
-			// Bombs go off when a robot comes close, the ship touches one it has
-			// been clear of, or a shot hits one (detonate, below).
+			// Bombs go off when a robot or another ship comes close, the ship
+			// that dropped one touches it having been clear of it, or a shot
+			// hits one (detonate, below).
 			if (p.proximity) {
-				const near = enemies.list.find(e => !e.dead && e.position.distanceTo(p.pos) < e.radius + PROX_RANGE);
-				const touching = player.alive && p.pos.distanceTo(player.position) < player.reach + p.radius;
+				const near = enemies.list.find(e => !e.dead && e.position.distanceTo(p.pos) < e.radius + PROX_RANGE)
+					|| ships.find(s => s !== p.ship && s.alive && s.position.distanceTo(p.pos) < s.reach + PROX_RANGE);
+				const s = p.ship, touching = !!s?.alive && ships.includes(s) && p.pos.distanceTo(s.position) < s.reach + p.radius;
 				if (!touching) p.armed = true;
 				const touched = touching && p.armed;
-				if (near || touched || p.detonate) { this._impact(p, p.pos, null, null, player, enemies); this._remove(i); continue; }
+				if (near || touched || p.detonate) { this._impact(p, p.pos, null, null, ships, enemies); this._remove(i); continue; }
 			}
 
 			const speed = p.vel.length();
@@ -284,15 +305,17 @@ export class Projectiles {
 
 			// Nearest thing along this frame's path: a wall or a target sphere.
 			let hitT = Infinity, hitTarget = null, hitNormal = null;
-			const wall = speed > 1e-3 ? this.world.raycast(p.pos.x, p.pos.y, p.pos.z, _d.x, _d.y, _d.z, dist + p.radius) : null;
-			if (wall) { hitT = Math.max(0, wall.t - p.radius); hitNormal = _b.set(wall.nx, wall.ny, wall.nz); }
+			const wr = Math.min(p.radius, WALL_RADIUS);
+			const wall = speed > 1e-3 ? this.world.raycast(p.pos.x, p.pos.y, p.pos.z, _d.x, _d.y, _d.z, dist + wr) : null;
+			if (wall) { hitT = Math.max(0, wall.t - wr); hitNormal = _b.set(wall.nx, wall.ny, wall.nz); }
 
-			const targets = p.owner === 'player' ? enemies.list : (player.alive ? [player] : []);
-			for (const t of targets) {
-				if (t.dead || p.passed?.has(t)) continue;
-				const ht = raySphere(p.pos, _d, t.position, t.radius + p.radius);
+			const test = t => {
+				if (t.dead || t.alive === false || t === p.ship || p.passed?.has(t)) return;
+				const ht = raySphere(p.pos, _d, p.lag ? this.at(t, p.lag) : t.position, t.radius + p.radius);
 				if (ht >= 0 && ht <= dist && ht < hitT) { hitT = ht; hitTarget = t; }
-			}
+			};
+			if (p.owner === 'player') enemies.list.forEach(test);
+			ships.forEach(test);
 			// A bomb in the way: any shot (not another bomb) sets it off.
 			let hitBomb = null;
 			if (!p.proximity) for (const b of this.list) {
@@ -305,7 +328,7 @@ export class Projectiles {
 				_a.copy(p.pos).addScaledVector(_d, hitT);
 				if (hitBomb) {
 					hitBomb.detonate = true; // (it goes off on its own turn)
-					this._impact(p, _a, null, null, player, enemies);
+					this._impact(p, _a, null, null, ships, enemies);
 					this._remove(i);
 					continue;
 				}
@@ -322,21 +345,21 @@ export class Projectiles {
 				// A flare sticks to the wall (lava sets it off); one that hits a
 				// door opens it and is gone.
 				if (!hitTarget && p.stick && !door) {
-					if (wall && this.world.wallOfTri?.(wall.tri)?.volatile) { this._volatile(p, _a, player, enemies); this._remove(i); continue; }
+					if (wall && this.world.wallOfTri?.(wall.tri)?.volatile) { this._volatile(p, _a, ships, enemies); this._remove(i); continue; }
 					p.pos.copy(_a);
 					p.vel.set(0, 0, 0);
 					p.object.position.copy(p.pos);
 					p.stuck = true; // (burning on for the rest of its life)
 					continue;
 				}
-				this._impact(p, _a, hitTarget, hitNormal, player, enemies);
-				if (hitTarget && p.passed && hitTarget !== player) {
+				this._impact(p, _a, hitTarget, hitNormal, ships, enemies);
+				if (hitTarget && p.passed && !hitTarget.isShip) {
 					p.passed.add(hitTarget);
 					p.pos.addScaledVector(p.vel, dt);
 					p.object.position.copy(p.pos);
 					continue;
 				}
-				if (!hitTarget && wall && this.world.wallOfTri?.(wall.tri)?.volatile) this._volatile(p, _a, player, enemies);
+				if (!hitTarget && wall && this.world.wallOfTri?.(wall.tri)?.volatile) this._volatile(p, _a, ships, enemies);
 				this._remove(i);
 				continue;
 			}
@@ -345,36 +368,40 @@ export class Projectiles {
 			p.object.position.copy(p.pos);
 			if (p.oriented && p.homing !== null) p.object.lookAt(_a.copy(p.pos).add(p.fwd));
 			if (p.life <= 0) {
-				if (p.splash || p.children) this._impact(p, p.pos, null, null, player, enemies);
+				if (p.splash || p.children) this._impact(p, p.pos, null, null, ships, enemies);
 				this._remove(i);
 			}
 		}
 	}
 
 	// Whether homing shot `p` can follow `t`: within `minDot` of its nose,
-	// with nothing in the way (and, for the ship, not cloaked).
-	_trackable(p, t, minDot, player) {
-		if (!t || t.dead || (t === player && (!player.alive || player.cloaked))) return false;
+	// with nothing in the way (and, for a ship, not cloaked).
+	_trackable(p, t, minDot) {
+		if (!t || t.dead || (t.isShip && (!t.alive || t.cloaked))) return false;
 		_a.subVectors(t.position, p.pos).normalize();
 		return _a.dot(p.fwd) >= minDot && this.world.lineClear(p.pos, t.position);
 	}
 
 	// Homing, in fixed ticks (see HOMING_TICK).
-	_steer(p, dt, enemies, player) {
+	_steer(p, dt, enemies, ships) {
 		p.tickTime = (p.tickTime ?? 0) + dt;
 		while (p.tickTime >= HOMING_TICK) {
 			p.tickTime -= HOMING_TICK;
-			this._homingTick(p, HOMING_TICK, enemies, player);
+			this._homingTick(p, HOMING_TICK, enemies, ships);
 		}
 	}
 
-	_homingTick(p, dt, enemies, player) {
+	_homingTick(p, dt, enemies, ships) {
 		p.ticks = (p.ticks ?? 0) + 1;
-		if (p.homing && !this._trackable(p, p.homing, TRACK_DOT, player)) p.homing = false; // lost: looking again
+		if (p.homing && !this._trackable(p, p.homing, TRACK_DOT)) p.homing = false; // lost: looking again
 		if (!p.homing && p.ticks % ACQUIRE_EVERY === 0) {
-			p.homing = (p.owner === 'enemy'
-				? (p.pos.distanceTo(player.position) <= ACQUIRE_RANGE && this._trackable(p, player, ACQUIRE_DOT, player) ? player : null)
-				: enemies.bestTarget(p.pos, p.fwd, ACQUIRE_DOT, ACQUIRE_RANGE)) || false;
+			// A robot's: the nearest ship it can follow; a ship's: the robot nearest its nose.
+			let near = null;
+			if (p.owner === 'enemy') for (const s of ships) {
+				const d = p.pos.distanceTo(s.position);
+				if (d <= ACQUIRE_RANGE && (!near || d < p.pos.distanceTo(near.position)) && this._trackable(p, s, ACQUIRE_DOT)) near = s;
+			}
+			p.homing = (p.owner === 'enemy' ? near : enemies.bestTarget(p.pos, p.fwd, ACQUIRE_DOT, ACQUIRE_RANGE)) || false;
 		}
 		const heading = _b.copy(p.vel).normalize();
 		if (p.homing) {
@@ -389,10 +416,10 @@ export class Projectiles {
 		if (p.oriented) p.fwd.addScaledVector(heading, NOSE_RATE * dt).normalize();
 	}
 
-	_impact(p, at, target, normal, player, enemies) {
+	_impact(p, at, target, normal, ships, enemies) {
 		const fx = this.effects, im = p.impact;
-		const robot = target && target !== player ? target : null;
-		if (p.children) this._burst(p, at, enemies, player);
+		const robot = target && !target.isShip ? target : null;
+		if (p.children) this._burst(p, at, enemies, ships);
 
 		// Its explosion, from the weapon's data: the wall-hit vclip, or the
 		// robot-hit one (a robot shows its own where it has one, unless the
@@ -410,19 +437,19 @@ export class Projectiles {
 			if (!heard) this.sfx.play('explode', at);
 			fx.flash(at, 0xffaa66, 1500, 0.3);
 			// What it hit takes its full strength; everything else in reach,
-			// less the further from the blast. The player's own missiles hurt
-			// the player too; robots' missiles don't hurt robots.
-			if (target === player) player.damage(p.damage, this.sfx);
-			else if (target) target.damage(p.damage, _push.copy(p.vel).multiplyScalar(p.mass), at);
-			this._splash(at, p.damage, p.splash, player, p.owner === 'player' ? enemies : null, target);
+			// less the further from the blast. Ships' blasts hurt every ship
+			// (the one that fired too); robots' missiles don't hurt robots.
+			if (target?.isShip) target.damage(p.damage, true, p.ship);
+			else if (target) target.damage(p.damage, _push.copy(p.vel).multiplyScalar(p.mass), at, p.ship);
+			this._splash(at, p.damage, p.splash, ships, p.owner === 'player' ? enemies : null, target, p.ship);
 			return;
 		}
 		if (target) {
-			if (target === player) player.damage(p.damage, this.sfx);
-			else target.damage(p.damage, _push.copy(p.vel).multiplyScalar(p.mass), at);
+			if (target.isShip) target.damage(p.damage, true, p.ship);
+			else target.damage(p.damage, _push.copy(p.vel).multiplyScalar(p.mass), at, p.ship);
 			if (!shown && !robot?.def?.hitClip) fx.sparks(at, null, p.color, 6, 30);
 			fx.flash(at, p.color, 300, 0.15);
-			if (!heard && (target === player || !target.def?.hitSound)) this.sfx.play('hit', at);
+			if (!heard && (target.isShip || !target.def?.hitSound)) this.sfx.play('hit', at);
 		} else {
 			if (!shown) fx.sparks(at, normal, p.color, 7, 35);
 			fx.flash(at, p.color, 250, 0.12);
@@ -431,51 +458,52 @@ export class Projectiles {
 
 	// Splash damage around `at`: `damage` at the blast, falling to nothing at
 	// `radius` (measured to each one's centre, as the original), for the
-	// player and the robots in `enemies` (if given) that the blast can reach;
-	// `skip` is spared (it took the direct hit).
-	_splash(at, damage, radius, player, enemies, skip) {
+	// `ships` and the robots in `enemies` (if given) that the blast can reach;
+	// `skip` is spared (it took the direct hit). `by`: the ship whose shot it was.
+	_splash(at, damage, radius, ships, enemies, skip, by = null) {
 		const hurts = o => {
 			const d = o.position.distanceTo(at);
 			return d < radius && this.world.lineClear(at, o.position) ? damage * (1 - d / radius) : 0;
 		};
-		if (player.alive && player !== skip) {
-			const n = hurts(player);
-			if (n > 0) player.damage(n, this.sfx);
+		for (const s of ships) {
+			if (!s.alive || s === skip) continue;
+			const n = hurts(s);
+			if (n > 0) s.damage(n, true, by);
 		}
 		for (const e of enemies?.list || []) {
 			if (e.dead || e === skip) continue;
 			const n = hurts(e);
-			if (n > 0) e.damage(n, null);
+			if (n > 0) e.damage(n, null, null, by);
 		}
 	}
 
 	// A shot going off on a volatile wall (lava): a blast that hurts
-	// everything around it, robots and player alike.
-	_volatile(p, at, player, enemies) {
+	// everything around it, robots and ships alike.
+	_volatile(p, at, ships, enemies) {
 		const size = (p.impact?.size ?? 2) + VOLATILE_SIZE;
 		this.effects.playClip(VOLATILE_CLIP, at, size);
 		this.sfx.play('explode', at);
-		this._splash(at, p.damage / 4 + VOLATILE_DAMAGE, p.splash + VOLATILE_RADIUS, player, enemies, null);
+		this._splash(at, p.damage / 4 + VOLATILE_DAMAGE, p.splash + VOLATILE_RADIUS, ships, enemies, null, p.ship);
 	}
 
 	// A smart missile going off, as the original's: up to BURST_TARGETS
 	// targets within BURST_RANGE that it can see, in any direction (robots
-	// for the player's; for a robot's, the ship if it isn't cloaked). Each
+	// for a ship's; for a robot's, the ships that aren't cloaked). Each
 	// child picks one at random and flies at it, off by up to BURST_NOISE
 	// (normalize(toward + BURST_NOISE * a random direction)); with none,
 	// they fly off every which way.
-	_burst(p, at, enemies, player) {
+	_burst(p, at, enemies, ships) {
 		const { stats, count } = p.children;
 		if (!stats) return;
 		const sees = t => t.position.distanceTo(at) < BURST_RANGE && this.world.lineClear(at, t.position);
 		const near = (p.owner === 'enemy'
-			? (player.alive && !player.cloaked && sees(player) ? [player] : [])
+			? ships.filter(s => s.alive && !s.cloaked && sees(s))
 			: enemies.list.filter(e => !e.dead && sees(e))).slice(0, BURST_TARGETS);
 		for (let k = 0; k < count; k++) {
-			const target = near.length ? near[Math.floor(Math.random() * near.length)] : false;
-			const dir = randomUnit(new THREE.Vector3());
+			const target = near.length ? near[Math.floor(this.rand() * near.length)] : false;
+			const dir = randomUnit(new THREE.Vector3(), this.rand);
 			if (target) dir.multiplyScalar(BURST_NOISE).add(_b.subVectors(target.position, at).normalize()).normalize();
-			const c = this.fireWeapon(stats, at, dir, { target, owner: p.owner });
+			const c = this.fireWeapon(stats, at, dir, { target, owner: p.owner, ship: p.ship, lag: p.lag });
 			// A blob: slow at first, bouncing while it flies straight (see BLOB_START).
 			c.blob = true;
 			c.vel.multiplyScalar(stats.thrust > 0 ? BLOB_START / 2 : BLOB_START);
@@ -514,10 +542,11 @@ function raySphere(o, d, c, r) {
 // quad, vulcanAmmo.
 export class Arsenal {
 	constructor(projectiles, effects, sfx) {
-		this.projectiles = projectiles; this.effects = effects; this.sfx = sfx;
+		this.projectiles = projectiles; this.effects = effects; this.sfx = sfx; // (sfx: its ship's)
 		this.weapons = new Map();
 		this.guns = [];
 		this.onMessage = null; // (text) for "you don't have that" and the like
+		this.rand = Math.random; // (the room's: the fusion cannon's jostling, flares' lives)
 		this.reset();
 	}
 
@@ -558,13 +587,19 @@ export class Arsenal {
 		}
 	}
 
-	update(dt, input, player, enemies) {
+	// One step. `cmd`: the step's controls (main.js readCommand): fire and
+	// missile (held), firePress and missilePress (pressed since the last
+	// step), flare (pressed: 1 by key, 2 by the middle button), bomb, and
+	// select (a weapon key pressed: PRIMARIES then SECONDARIES; -1 none).
+	update(dt, cmd, player, enemies) {
 		this.cooldown -= dt;
 		this.missileCooldown -= dt;
 		this.flareCooldown -= dt;
 		this.firedThisFrame = false;
-		PRIMARIES.forEach((w, i) => { if (input.hit(w.key)) this.select('primary', i, player); });
-		SECONDARIES.forEach((w, i) => { if (input.hit(w.key)) this.select('secondary', i, player); });
+		if (cmd.select >= 0) {
+			const p = cmd.select < PRIMARIES.length;
+			this.select(p ? 'primary' : 'secondary', p ? cmd.select : cmd.select - PRIMARIES.length, player);
+		}
 
 		// Homing secondaries lock on to the robot in the sights.
 		const sec = this.weapons.get(SECONDARIES[this.secondary].weapon);
@@ -573,12 +608,12 @@ export class Arsenal {
 
 		const w = PRIMARIES[this.primary];
 		const s = this.primaryStats(this.primary, player);
-		const want = (input.buttons & 1) || input.down('ControlLeft') || input.down('KeyJ');
-		if (s && w.charge) this._fusion(dt, want, input, w, s, player);
+		const want = cmd.fire;
+		if (s && w.charge) this._fusion(dt, want, cmd.firePress, w, s, player);
 		else if (s && want && this.cooldown <= 0) {
 			const short = w.ammo ? player.vulcanAmmo < s.ammo : player.energy < s.energy;
 			if (short) {
-				if (input.clicked & 1) this.sfx.play('empty');
+				if (cmd.firePress) this.sfx.play('empty');
 			} else {
 				if (w.ammo) player.vulcanAmmo -= s.ammo; else player.energy -= s.energy;
 				this.cooldown = s.wait;
@@ -587,10 +622,10 @@ export class Arsenal {
 		}
 
 		// Flares: middle button, G or numpad 5; one per click, every fire_wait at most.
-		if ((input.clicked & 2) || input.hit('KeyG') || input.hit('Numpad5')) this._fireFlare(player, !!(input.clicked & 2));
+		if (cmd.flare) this._fireFlare(player, cmd.flare === 2);
 
 		// Num Lock drops a proximity bomb, whichever secondary is selected.
-		if (input.hit('NumLock') && this.missileCooldown <= 0) {
+		if (cmd.bomb && this.missileCooldown <= 0) {
 			const b = SECONDARIES.findIndex(w => w.proximity), bs = this.weapons.get(SECONDARIES[b].weapon);
 			if (player.secondary[b] > 0 && bs) {
 				player.secondary[b]--;
@@ -603,8 +638,8 @@ export class Arsenal {
 		// Secondaries: right button, or K. Held down, it keeps
 		// firing, one every fire_wait. Running out ends the hold, so the next
 		// kind (selected automatically) waits for a new press.
-		const missilePress = (input.clicked & 4) || input.hit('KeyK');
-		const missileDown = (input.buttons & 4) || input.down('KeyK');
+		const missilePress = cmd.missilePress;
+		const missileDown = cmd.missile;
 		if (missilePress) this.missileHold = true;
 		const wantMissile = this.missileHold && (missileDown || missilePress); // a click shorter than a frame still fires
 		if (!missileDown) this.missileHold = false;
@@ -634,9 +669,9 @@ export class Arsenal {
 
 	// Fusion: holding the trigger charges it (draining energy); letting go
 	// fires, harder the longer it charged.
-	_fusion(dt, want, input, w, s, player) {
+	_fusion(dt, want, press, w, s, player) {
 		if (want && this.charge < 0 && this.cooldown <= 0) {
-			if (player.energy < FUSION_START) { if (input.clicked & 1) this.sfx.play('empty'); return; }
+			if (player.energy < FUSION_START) { if (press) this.sfx.play('empty'); return; }
 			player.energy -= FUSION_START;
 			this.charge = 0;
 			this.fusionTick = 0;
@@ -648,11 +683,12 @@ export class Arsenal {
 			player.energy = Math.max(0, player.energy - FUSION_DRAIN * dt);
 			this.fusionTick -= dt;
 			if (this.fusionTick <= 0) {
-				this.fusionTick = FUSION_TICK[0] + Math.random() * (FUSION_TICK[1] - FUSION_TICK[0]);
+				const rand = this.rand;
+				this.fusionTick = FUSION_TICK[0] + rand() * (FUSION_TICK[1] - FUSION_TICK[0]);
 				const over = this.charge >= FUSION_SAFE;
 				if ((this.fusionBeat = !this.fusionBeat)) this.sfx.playId(over ? SOUND_FUSION_OVERCHARGE : SOUND_FUSION_WARMUP); // every other tick
-				if (over) player.damage(Math.random() * FUSION_BURN, null);
-				_d.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+				if (over) player.damage(rand() * FUSION_BURN, false);
+				_d.set(rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize();
 				player.velocity.addScaledVector(_d, over ? FUSION_BUMP * this.charge : FUSION_BUMP);
 				player.jolt(FUSION_JOLT, 1, 0, 1); // (pitch and roll)
 			}
@@ -689,7 +725,7 @@ export class Arsenal {
 		}
 		for (const g of guns) {
 			const pos = this._muzzle(player, g, new THREE.Vector3());
-			for (const dir of dirs) this.projectiles.fireWeapon(s, pos, dir, { damageScale });
+			for (const dir of dirs) this.projectiles.fireWeapon(s, pos, dir, { damageScale, ship: player });
 			this._flash(s, pos);
 		}
 		this._fired(s, player.position);
@@ -701,10 +737,10 @@ export class Arsenal {
 		const fwd = player.forward(new THREE.Vector3());
 		if (w.proximity) {
 			// Left behind where it's dropped (the data gives it no speed).
-			this.projectiles.fireWeapon({ ...s, proximity: true }, pos, fwd, {});
+			this.projectiles.fireWeapon({ ...s, proximity: true }, pos, fwd, { ship: player });
 		} else {
 			const children = w.children ? { stats: this.weapons.get(w.children.weapon), count: w.children.count } : null;
-			this.projectiles.fireWeapon({ ...s, children }, pos, fwd, { target: this.lockTarget || false });
+			this.projectiles.fireWeapon({ ...s, children }, pos, fwd, { target: this.lockTarget || false, ship: player });
 		}
 		this._flash(s, pos);
 		this._fired(s, pos);
@@ -719,10 +755,10 @@ export class Arsenal {
 		if (!s || this.flareCooldown > 0) return;
 		if (player.energy < s.energy) { if (clicked) this.sfx.play('empty'); return; }
 		player.energy -= s.energy;
-		this.flareCooldown = s.wait;
+		this.flareCooldown = FLARE.wait;
 		const pos = this._muzzle(player, FLARE.guns[0], new THREE.Vector3());
-		const life = s.life + FLARE_EXTRA[0] + Math.random() * (FLARE_EXTRA[1] - FLARE_EXTRA[0]);
-		this.projectiles.fireWeapon({ ...s, stick: true, life }, pos, player.forward(new THREE.Vector3()));
+		const life = s.life + FLARE_EXTRA[0] + this.rand() * (FLARE_EXTRA[1] - FLARE_EXTRA[0]);
+		this.projectiles.fireWeapon({ ...s, stick: true, life }, pos, player.forward(new THREE.Vector3()), { ship: player });
 		this._flash(s, pos);
 		this._fired(s, pos);
 	}
@@ -740,7 +776,7 @@ export class Arsenal {
 }
 
 // A random direction (uniform over the sphere), into `out`.
-function randomUnit(out) {
-	const z = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, r = Math.sqrt(1 - z * z);
+function randomUnit(out, rand) {
+	const z = rand() * 2 - 1, a = rand() * Math.PI * 2, r = Math.sqrt(1 - z * z);
 	return out.set(r * Math.cos(a), r * Math.sin(a), z);
 }

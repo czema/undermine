@@ -8,10 +8,14 @@ export class Input {
 		this.mouseDY = 0;
 		this.buttons = 0;
 		this.clicked = 0;           // buttons pressed since last frame (bitmask)
+		// The same since the last game step's command (main.js readCommand):
+		// a press between steps counts at the next one.
+		this.tickPressed = new Set();
+		this.tickClicked = 0;
 		this.locked = false;
 
 		addEventListener('keydown', e => {
-			if (!this.keys.has(e.code)) this.pressed.add(e.code);
+			if (!this.keys.has(e.code)) { this.pressed.add(e.code); this.tickPressed.add(e.code); }
 			this.keys.add(e.code);
 			if (this.locked && !e.code.startsWith('F')) e.preventDefault();
 		});
@@ -28,6 +32,7 @@ export class Input {
 			const bit = 1 << e.button;
 			this.buttons |= bit;
 			this.clicked |= bit;
+			this.tickClicked |= bit;
 		});
 		addEventListener('mouseup', e => { this.buttons &= ~(1 << e.button); });
 		element.addEventListener('contextmenu', e => e.preventDefault());
@@ -49,5 +54,12 @@ export class Input {
 		this.pressed.clear();
 		this.mouseDX = this.mouseDY = 0;
 		this.clicked = 0;
+	}
+
+	// Done with the presses since the last step (they've gone into a command,
+	// or the game is waiting and they don't count).
+	endTick() {
+		this.tickPressed.clear();
+		this.tickClicked = 0;
 	}
 }

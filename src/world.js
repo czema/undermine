@@ -1,7 +1,7 @@
 // Turns level data into render meshes + collision. Walls are lit by the
 // level's own per-corner light values (baked into vertex colours).
 import * as THREE from 'three';
-import { CollisionWorld } from './collision.js';
+import { levelCollision } from './collision.js';
 import { faceNormal } from './levelutil.js';
 import { dynamicLights } from './dynlight.js';
 
@@ -17,24 +17,8 @@ export const mapLight = { value: 1 };
 // textures give off (drawn at least that bright); destroy, an overlay that
 // can be shot out: the wall gets a mesh of its own (wall.mesh); damage,
 // what touching it does (lava; collision.damageOf).
-export function buildWorld(level, named = new Map()) {
-	// Triangles 2i and 2i + 1 are level.walls[i]; door triangles follow, and
-	// doors.js switches them on and off (door.tris).
-	const collision = new CollisionWorld(10);
-	for (const w of level.walls) {
-		const c = w.corners;
-		collision.addTriangle(c[0], c[1], c[2]);
-		collision.addTriangle(c[0], c[2], c[3]);
-	}
-	for (const d of level.doors || []) {
-		const c = d.sides[0].corners;
-		d.tris = [collision.addTriangle(c[0], c[1], c[2]), collision.addTriangle(c[0], c[2], c[3])];
-	}
-	collision.build();
-	collision.wallOfTri = t => (t >= 0 && t < level.walls.length * 2 ? level.walls[t >> 1] : null);
-	// The worst damage of the walls among triangles `tris`, per second of contact.
-	collision.damageOf = tris => tris.reduce((worst, t) => Math.max(worst, collision.wallOfTri(t)?.damage || 0), 0);
-
+// `collision`: the level's (levelCollision), if it has one already.
+export function buildWorld(level, named = new Map(), collision = levelCollision(level)) {
 	// One mesh per texture and overlay (and kind: light panels and the exit
 	// are drawn unlit). Light panels' corners take full light, the exit's none.
 	const groups = new Map();

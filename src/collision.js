@@ -192,6 +192,29 @@ export class CollisionWorld {
 	}
 }
 
+// A level's collision (levelimport.js's level, its walls given their
+// textures' data: data.js playableLevel). Triangles 2i and 2i + 1 are
+// level.walls[i]; door triangles follow, and doors.js switches them on and
+// off (door.tris). wallOfTri(t): the wall triangle t is part of;
+// damageOf(tris): the worst damage of the walls among triangles `tris`, per
+// second of contact (lava).
+export function levelCollision(level) {
+	const collision = new CollisionWorld(10);
+	for (const w of level.walls) {
+		const c = w.corners;
+		collision.addTriangle(c[0], c[1], c[2]);
+		collision.addTriangle(c[0], c[2], c[3]);
+	}
+	for (const d of level.doors || []) {
+		const c = d.sides[0].corners;
+		d.tris = [collision.addTriangle(c[0], c[1], c[2]), collision.addTriangle(c[0], c[2], c[3])];
+	}
+	collision.build();
+	collision.wallOfTri = t => (t >= 0 && t < level.walls.length * 2 ? level.walls[t >> 1] : null);
+	collision.damageOf = tris => tris.reduce((worst, t) => Math.max(worst, collision.wallOfTri(t)?.damage || 0), 0);
+	return collision;
+}
+
 // Takes the into-wall part of velocity `v` ({x,y,z}) off it for each contact
 // normal in `n` (flat triples, from moveSphere), times `bounce` (over 1: a
 // little bounce back). Returns the fastest it was going into a wall.

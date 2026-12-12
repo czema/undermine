@@ -20,6 +20,92 @@ URL options:
 - `?level=name` plays only `assets/levels/name.rdl`.
 - `?seed=123` fixes the game's random numbers (robot aim, drops, timing).
 - `?px=1` sets the pixel ratio (default: the screen's, at most 1.5).
+- `?debug` turns on the debug keys (H, N, L: see Controls) and timings in the
+  console, offline and online.
+
+## A ship destroyed
+
+Offline and online alike, a destroyed ship tumbles for 2 seconds with small
+explosions going off on it, then blows up and spews what it carried, flying
+out from it and bouncing off the walls. The pilot watches from outside: from
+10 units (plus the ship's radius) away, moving out to 20 as it tumbles, where
+the walls allow; the game runs on meanwhile. From 4 seconds after the ship
+was destroyed, a click or a key (Esc pauses, as ever) brings a new ship at
+the pilot's start; the sector carries on. Offline, the robot generators then
+switch off and the robots left are mended (those destroyed stay destroyed).
+A ship destroyed in the reactor's countdown is out of the sector: offline,
+the click or key goes on to the next one; online, it waits for the others to
+be out. What a ship spews stays until picked up:
+
+- a shield and an energy, always;
+- a laser for each laser level above the first, the quad lasers, and each
+  cannon it has. The vulcan cannon carries all the ship's rounds; with no
+  cannon, its rounds come out in packs of 200 (a part pack counted whole);
+- up to 4 concussion and 6 homing missiles (a pack of 4 if it has that many,
+  the rest singles), its proximity bombs in packs of 4 (a part pack counted
+  whole), and up to 3 smart and 3 mega missiles;
+- a cloak, if it was cloaked. Never invulnerability, nor keys.
+
+## Play online
+
+Online, the game runs on a server, and each page flies its own ship there. On
+the live site, add `?online`: <https://chet.us/projects/undermine/?online>.
+The title screen then shows the lobby: quick match into a co-op or anarchy
+game (one with room for another ship, or a new one if none has), start a new
+one, or join one of the games listed.
+
+- **Co-op:** up to 4 ships play the sectors together against the robots.
+- **Anarchy:** up to 8 ships, against each other: no robots, matcens or
+  hostages, and the score is ships destroyed (the HUD says KILLS). Every
+  door's key is had from the start; the level's keys are shields instead.
+  The reactor, the countdown and the exit work as in co-op.
+
+Both:
+
+- Doors, keys, triggers, matcens and the reactor's countdown are shared: one
+  ship's key opens its doors for all.
+- Each ship has its own shields, energy, weapons and score (a robot destroyed
+  counts for the ship that shot it). Hostages are lost with the ship carrying
+  them.
+- A destroyed ship's pilot gets a new one at its start (see above).
+- Each sector starts on the title screen, as offline. A ship can't be hurt
+  until its pilot clicks to launch, nor for a moment after.
+- Ships collide, and their shots and blasts hurt each other as they hurt
+  robots (in co-op, a ship destroyed by another scores nothing for it).
+- A shot hits what its pilot saw: the server tests it against robots and
+  ships where they were on that pilot's screen, up to 200 ms back.
+- Your guns fire at once on your page (flash, sound, shot, energy, ammo); the
+  server's shots take the place of your page's as they come. Shots are drawn
+  where they are for your ship, so what's coming at you is where it looks.
+- A robot goes after the ship that woke it, then a nearer one it sees, or the
+  one that hit it.
+- The sector ends when every ship still flying is out of the mine (or lost in
+  the countdown), or the mine blows; then all go on to the next sector together.
+- There's no pause, and the automap doesn't stop the game.
+
+To run the server yourself, with Node.js 24:
+
+```
+npm install --prefix server
+node --watch server/main.js
+```
+
+Then open <http://localhost:8080/?online> in two tabs. The server also
+serves the game's files. It restarts when its code changes, and open pages
+reload once it's back.
+
+- A new game starts on the first level, or the one `?level=` names.
+- `&lag=150&jitter=20` plays as if the server were further away: each
+  message waits half of 150 ms, plus up to 20 ms more, each way.
+- `/status` on the server (not through IIS) lists the games, as the lobby
+  does.
+- `game.net.stats`, in the console, counts the bytes and the corrections
+  the server made to the ship.
+
+On the web server, the game server runs as a service (`node --watch
+server/main.js`, in the site's folder), and IIS forwards `/play` to it: the
+rule is in `web.config`. That takes three IIS features: WebSocket Protocol,
+URL Rewrite, and Application Request Routing with its proxy turned on.
 
 ## Assets
 
@@ -118,7 +204,8 @@ The importer (`src/levelimport.js`) handles the rest:
 | 1 – 5 | Laser, Vulcan, Spreadfire, Plasma, Fusion (hold to charge) |
 | 6 – 0 | Concussion, Homing, Proximity, Smart, Mega |
 | Tab | Automap (fly it with the same controls) |
-| Enter | Restart after death or the last sector |
+| Any key or click | Another ship, once destroyed (after 4 seconds) |
+| Enter | Play again after the last sector |
 | Y | Invert mouse Y |
 | H / N / L | Debug, with `?debug` in the URL: hitboxes / no-clip / full loadout |
 
@@ -131,12 +218,12 @@ hostages are lost with the ship.
 | File | What it does |
 |---|---|
 | `src/rdl.js` | Reads `.rdl` level files into level data. Pure JS. |
-| `src/levelimport.js` | Turns level data into a playable level: neighbour links, point-in-segment lookup, start, spawns. Pure JS. |
+| `src/levelimport.js` | Turns level data into a playable level: neighbour links, point-in-segment lookup, player starts, spawns. Pure JS. |
 | `src/levelutil.js` | Seeded random numbers, segment path distances (BFS) and the step down them, powerup kinds, face geometry. Pure JS. |
-| `src/collision.js` | Static-world collision. A spatial hash of triangles, sphere sliding (`moveSphere`), and raycasts (`raycast`, `lineClear`). Pure JS. |
+| `src/collision.js` | Static-world collision. A spatial hash of triangles, sphere sliding (`moveSphere`), and raycasts (`raycast`, `lineClear`); `levelCollision` builds it for a level. Pure JS. |
 | `src/world.js` | Builds the render meshes and collision from a level, with the one material walls and doors share (`levelMaterial`): editor light per vertex, overlays in the same pass. |
-| `src/player.js` | Ship flight: quaternion rotation, inertia, and wall slide/bounce. |
-| `src/weapons.js` | Projectiles for both sides. Each frame tests the swept path against walls and target spheres. Also the player's arsenal. |
+| `src/player.js` | Ship flight: quaternion rotation, inertia, and wall slide/bounce. Turning is per frame (`turn`); flight is per step, from the step's command (`update`). |
+| `src/weapons.js` | Projectiles for both sides. Each step tests the swept path against walls and target spheres. Also the player's arsenal, run from the step's command. |
 | `src/enemies.js` | Robot models, AI, and pickups. Robots fight when they can see you. Otherwise each acts on its behaviour from the level (still, normal, run or station), finding its way along the segment graph. |
 | `src/robots.js`, `src/matcens.js` | What the robot data doesn't say (model scale, glow), and matcens. |
 | `src/effects.js` | Pooled sprites for sparks and explosions, and the lights of explosions, shots and flares. |
@@ -145,20 +232,52 @@ hostages are lost with the ship.
 | `src/walleffects.js` | Monitors that can be shot out, and effect sounds (fans). |
 | `src/automap.js` | The automap. |
 | `src/gltf.js`, `src/hitboxes.js` | The glTF model reader, and the debug hitbox overlay. |
-| `src/textures.js` | Loads `assets/gamedata.json` and the level textures from `assets/textures/`: the `textures` table maps the levels' texture ids to image files, with `frame_time` and `frames` for animations. Also draws the glow sprite. |
+| `src/data.js` | Loads `assets/gamedata.json` and the levels through one reader (`fetch` in the browser; `setAssetReader` swaps it). The `textures` table maps the levels' texture ids to image files, with `frame_time` and `frames` for animations. `playableLevel` adds the wall properties (glow, sound, damage). No DOM or three.js. |
+| `src/textures.js` | Loads the level textures from `assets/textures/` and animates them. Also draws the glow sprite. |
 | `src/audio.js` | Sound effects, from the sound files `gamedata.json` lists. |
-| `src/hud.js`, `src/input.js`, `src/main.js` | HUD, input, and the game loop and state. |
+| `src/hud.js`, `src/input.js`, `src/main.js` | HUD, input, and the page: the game loop, drawing, and how a sector looks and sounds (title, countdown, exit flight, mine blast). The game runs in fixed steps, 60 a second, each from one command (`readCommand`); the camera is drawn between the last two steps. Offline the page runs the room itself; online a step is the ship's flight, sent to the server, and the title screen shows the lobby first. |
+| `src/room.js` | A running level, stepped in fixed ticks: its ships (each flown by its pilot's commands), robots, shots, doors, matcens, pickups, the reactor's countdown and the exit, under co-op or anarchy rules (`RULES`). Its random numbers come from its seed. It runs in the page offline and on the server online, one for each game; there its sounds, effects and HUD messages become events sent to the pages. |
+| `src/net/protocol.js` | The messages between a page and the server, all in binary but the lobby's: commands up, two to a message; snapshots down: what changed of the ship's own state, what changed in the room since the last one (positions in 16 bits across the level), and the events (sound file names and messages sent once, then by number). Robots over 300 units from the ship are sent an eighth as often. |
+| `src/net/mirror.js` | Online, the page's room kept as the server's from its snapshots, in the same lists the room keeps offline, so it's drawn the same way. Robots and the other ships are drawn 100 ms behind, between snapshots; shots fly on to the ship's own time, ahead of the server's: the page's own fired shots give way to the server's, and others' new ones ease in from the gun. |
+| `src/net/online.js` | The page's side of online play: the connection, the ship flown and its guns fired at once and corrected from snapshots, and the lag simulator. |
+| `server/main.js`, `server/rooms.js`, `server/env.js` | The game server (Node). `main.js`: WebSockets at `/play`, the lobby (the games, quick match), and for local development the game's files. `rooms.js`: the games' rooms, run by the clock in worker threads (one per core but the main one's; `WORKERS=0`: in the main one), each new game on the thread with fewest; their snapshots and the sector's end. `env.js` lets the game's modules run in Node: it maps `three`, and reads assets and PNGs (pngjs) from disk. |
 
 ## Tests
 
 ```
 node test/level.test.mjs
+node test/ship.test.mjs
+node test/room.test.mjs
+node test/online.test.mjs
 ```
 
 For every `assets/levels/*.rdl`, the tests check that it imports cleanly, every
 texture id is in `gamedata.json`, every segment is reachable, the start is
 clear, walls face inward, and that 1,000 high-speed collisions never let a
 ship escape the level.
+
+The ship test flies a ship in Node from fixed commands, the way a server
+will: its top speeds, its turning, and the same commands flying the same path.
+
+The room test runs rooms in Node, as the server does. The same seed and
+commands must play out the same over 60 seconds: robots, ships and shots. Then
+the co-op rules: ships start apart, one ship's key opens a door for another,
+which ship a robot goes after, a destroyed ship comes back, what a destroyed
+ship spews and when, the sector ends
+when all are out, the mine blows with one ship still in it, ships bump apart
+and hurt each other, and a shot hits a ship where its pilot saw it 10 ticks
+before, not where it has gone since (lag compensation). Offline, a new ship
+switches the robot generators off and mends the robots; a ship destroyed in
+the countdown is out of the sector. Last, anarchy: no robots or hostages,
+every key from the start (the level's keys shields), 8 ships, and a ship
+destroyed scores 1 for the ship that destroyed it.
+
+The online test runs the server (its rooms in the same thread) and two pages'
+online code in Node, through 150 ms of simulated lag. Quick match must put
+both pages in one game, and a new game must be another, closed once empty. Each page must have the room as the server does, and
+each ship must end exactly where the server has it. Then, over the network: a
+robot attacks both ships, one ship's key opens a door for the other, a
+destroyed ship comes back, and with both out they go on to the next level.
 
 ## Adding things
 

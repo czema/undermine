@@ -3,10 +3,10 @@
 // (Doors.onMatcen). It then runs for ACTIVE_TIME seconds, or until it has
 // made CAPACITY robots, and can be switched on LIVES times in all.
 //
-// While on, it makes a robot every few seconds, sooner the closer the ship
-// is (_waitTime). Each starts with the materialize clip (MORPH_CLIP) at the
-// segment's centre; half way through, the robot appears there, facing the
-// ship, and goes after it.
+// While on, it makes a robot every few seconds, sooner the closer the
+// nearest ship is (_waitTime). Each starts with the materialize clip
+// (MORPH_CLIP) at the segment's centre; half way through, the robot appears
+// there, facing that ship, and goes after it.
 //
 // It waits while the level has its placed robots + EXTRA_ROBOTS alive, or
 // while more than CAPACITY of its own are. Anything in the segment when a
@@ -58,27 +58,29 @@ export class Matcens {
 		m.wait = 0; // the first robot comes at once
 	}
 
-	// Matcens on now (main.js lights them).
+	// Matcens on now (the page lights them).
 	active() { return this.list.filter(m => m.on); }
 
-	update(dt, player) {
+	// `ships`: the room's ships in play (none: nothing is made).
+	update(dt, ships) {
 		for (const m of this.list) {
 			if (!m.on) continue;
 			m.left -= dt;
 			if (m.left <= 0) { m.on = false; continue; }
-			if (m.capacity <= 0 || !m.robots.length) continue;
+			if (m.capacity <= 0 || !m.robots.length || !ships.length) continue;
 			const robots = this.enemies.list.filter(e => !e.reactor && !e.dead);
 			if (robots.length >= this.maxRobots) continue;
 			m.timer += dt;
+			const near = ships.reduce((a, s) => s.position.distanceTo(m.center) < a.position.distanceTo(m.center) ? s : a);
 			if (m.materializing) {
 				// Half way through the clip, the robot.
 				if (m.timer < this._clipTime() / 2) continue;
 				m.materializing = false;
 				m.capacity--;
 				m.timer = 0;
-				m.wait = this._waitTime(m, player);
+				m.wait = this._waitTime(m, near);
 				const id = m.robots[Math.floor(this.rand() * m.robots.length)];
-				const e = this.enemies.spawnMaterializing(m.center, id, m.segment, player);
+				const e = this.enemies.spawnMaterializing(m.center, id, m.segment, near);
 				if (e) e.madeBy = m;
 				continue;
 			}
@@ -87,9 +89,10 @@ export class Matcens {
 			if (robots.filter(e => e.madeBy === m).length > CAPACITY) { m.timer /= 2; continue; }
 			// Anything in the way is hurt and pushed out.
 			const inside = robots.find(e => e.segment === m.segment);
-			if (inside || (player.alive && player.segment === m.segment)) {
+			const ship = ships.find(s => s.alive && s.segment === m.segment);
+			if (inside || ship) {
 				if (inside) this._pushOut(inside, m);
-				else this._pushShipOut(player, m);
+				else this._pushShipOut(ship, m);
 				m.timer = m.wait / 2;
 				continue;
 			}
@@ -131,7 +134,7 @@ export class Matcens {
 		this._exitDir(m, player.position, _v);
 		_v.x += (this.rand() - 0.5) / 2; _v.y += (this.rand() - 0.5) / 2; _v.z += (this.rand() - 0.5) / 2;
 		player.velocity.addScaledVector(_v.normalize(), SHIP_PUSH / player.mass);
-		player.damage(SHIP_HURT, this.sfx);
+		player.damage(SHIP_HURT);
 		this.effects.playClip(PLAYER_HIT_CLIP, player.position, PLAYER_HIT_SIZE);
 	}
 }

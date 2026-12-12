@@ -1,4 +1,6 @@
-// Six-degrees-of-freedom ship. The camera *is* the ship.
+// Six-degrees-of-freedom ship. Its flight runs in the game's fixed steps,
+// from each step's command (update); its turning is the client's own, each
+// frame (turn). The camera follows it (main.js placeCamera).
 import * as THREE from 'three';
 import { SEG_ENERGY } from './rdl.js';
 import { slide } from './collision.js';
@@ -59,22 +61,46 @@ export function thrustInput(input, out) {
 export const boosting = input => input.down('ShiftLeft') || input.down('ShiftRight');
 const ZERO = new THREE.Vector3();
 
+// Turns quaternion `q` to face along `forward` with its top toward `up`
+// (vectors) as nearly as it can: a model's front is its +z (the camera
+// looks down its -z: give it the way back). As it was if they're parallel.
+const _fx = new THREE.Vector3(), _fy = new THREE.Vector3(), _fz = new THREE.Vector3(), _m4 = new THREE.Matrix4();
+export function faceAlong(q, forward, up) {
+	const z = _fz.copy(forward).normalize(), x = _fx.crossVectors(up, z);
+	if (x.lengthSq() < 1e-12) return q;
+	x.normalize();
+	return q.setFromRotationMatrix(_m4.makeBasis(x, _fy.crossVectors(z, x), z));
+}
+
 export class Player {
-	constructor(camera) {
-		this.camera = camera;
-		this.position = camera.position;
-		this.quaternion = camera.quaternion;
+	constructor() {
+		this.position = new THREE.Vector3();
+		this.quaternion = new THREE.Quaternion();
 		this.velocity = new THREE.Vector3();
+		this.flown = 0; // seconds of flight (the idle bob's clock)
 		this.turnRate = new THREE.Vector3(); // keyboard pitch/yaw/roll, smoothed
 		// Turning knocked into the ship (the fusion cannon), radians per second
 		// about its pitch, yaw and roll axes; it dies away (SPIN_DRAG).
 		this.spin = new THREE.Vector3();
 		this.charging = false; // charging the fusion cannon (no energy trickle meanwhile)
+		this.thrusting = false; // thrust asked for this step (online, others see its engines glow: net/mirror.js)
+		this.boosting = false;  // and with the afterburner
 		// radius (walls), reach (robots, pickups), mass, thrust, drag,
 		// turnMax, wiggle and deathClip come from gamedata (setShip).
 		this.mouseSensitivity = 0.00115;
 		this.invertY = false;
 		this.level = null; // set by the game
+		// Set by the room (room.js): its id there, its sounds (Sfx; those
+		// without a place are its own), hud (its pilot's: message and flash)
+		// and keys (shared by the room's ships). score: points so far.
+		this.id = 0;
+		this.sfx = null;
+		this.hud = null;
+		this.keys = new Set();
+		this.score = 0;
+		// Online, the page's own ship: it flies here ahead of the server, but
+		// only the server hurts it (net/online.js).
+		this.predicted = false;
 		this.reset([0, 0, 0]);
 		this._normals = [];
 		this._tris = [];
@@ -117,14 +143,29 @@ export class Player {
 		this.quad = false;
 		this.vulcanAmmo = 0;
 		this.alive = true;
+		this.blown = false; // (destroyed, it tumbles a while, then blows up: room.js)
 		this.hurtTimer = 0;
 		this.invuln = 1.5;
 		// Powerups: seconds of cloak and invulnerability left. powerSounds
-		// ({ cloakOff, invulnerableOff }: sound files) are set by main.js.
+		// ({ cloakOff, invulnerableOff }: sound files) are set by the room.
 		this.cloak = 0;
 		this.invulnerable = 0;
 		this.bumped = false; // hit a wall this frame (robots hear it)
 		this._hazardSfx = 0; // throttles the lava and refuel sounds
+		this.hostages = 0;   // on board
+		this.exited = false; // out through the exit (room.js)
+		this.lastSeg = -1;   // the segment it was in (the triggers it flies through: doors.js)
+		this.homingWarn = 0; // (weapons.js)
+	}
+
+	get isShip() { return true; }
+
+	// A new ship at a player start (level.start, or one of level.starts),
+	// facing its way. `level` must be set.
+	startAt(start) {
+		this.reset(start.position);
+		const f = start.facing;
+		if (f) faceAlong(this.quaternion, _v.fromArray(f.forward).negate(), _up.fromArray(f.up));
 	}
 
 	forward(out) { return out.set(0, 0, -1).applyQuaternion(this.quaternion); }
@@ -140,15 +181,32 @@ export class Player {
 		this.spin.z += (Math.random() * 2 - 1) * amount * z;
 	}
 
-	damage(amount, sfx) {
-		if (!this.alive || this.invuln > 0 || this.invulnerable > 0) return;
+	// `sound`: the ship's hurt sound (not for lava and scraping); `by`: the
+	// ship whose shot it was (killedBy, if it's destroyed).
+	damage(amount, sound = true, by = null) {
+		if (!this.alive || this.invuln > 0 || this.invulnerable > 0 || this.predicted) return;
 		this.shields -= amount;
 		this.hurtTimer = 0.35;
-		sfx?.play('hurt');
-		if (this.shields <= 0) { this.shields = 0; this.alive = false; }
+		if (sound) this.sfx?.play('hurt');
+		if (this.shields <= 0) { this.shields = 0; this.alive = false; this.killedBy = by; }
 	}
 
-	update(dt, input, world, sfx) {
+	// Turning, each frame while the ship is under control: the mouse is
+	// direct, the keys ramp up for precision, and turning knocked into it
+	// (spin) dies away.
+	turn(dt, input) {
+		steer(this.quaternion, input, this.turnRate, dt, this.mouseSensitivity, this.invertY, this.turnMax, this.spin);
+		this.spin.multiplyScalar(Math.exp(-SPIN_DRAG * dt));
+	}
+
+	// One step of flight. `cmd`: the step's controls (main.js readCommand):
+	// thrust ([x, y, z] in ship space, at most 1 long) and boost; noclip (debug:
+	// through walls); online also q, the way the pilot had the ship turned
+	// ([x, y, z, w]).
+	update(dt, cmd, world, sfx) {
+		this.noclip = !!cmd.noclip;
+		this.thrusting = this.alive && cmd.thrust.some(t => t !== 0);
+		this.boosting = this.thrusting && !!cmd.boost;
 		this.hurtTimer = Math.max(0, this.hurtTimer - dt);
 		this._hazardSfx = Math.max(0, this._hazardSfx - dt);
 		this.invuln = Math.max(0, this.invuln - dt);
@@ -168,16 +226,14 @@ export class Player {
 			return;
 		}
 
-		// Rotation: mouse is direct, keys ramp up for precision.
-		steer(this.quaternion, input, this.turnRate, dt, this.mouseSensitivity, this.invertY, this.turnMax, this.spin);
-		this.spin.multiplyScalar(Math.exp(-SPIN_DRAG * dt));
-
+		if (cmd.q) this.quaternion.fromArray(cmd.q);
 		// Thrust in ship space.
-		thrustInput(input, _v).applyQuaternion(this.quaternion).multiplyScalar(this.thrust * (boosting(input) ? 1.6 : 1) * dt);
+		this.flown += dt;
+		_v.fromArray(cmd.thrust).applyQuaternion(this.quaternion).multiplyScalar(this.thrust * (cmd.boost ? 1.6 : 1) * dt);
 		this.velocity.add(_v);
 		// With no thrust asked for, the ship bobs up and down (BOB_PERIOD).
 		if (_v.lengthSq() === 0) this.velocity.addScaledVector(_up.set(0, 1, 0).applyQuaternion(this.quaternion),
-			this.wiggle * BOB_PUSH * Math.sin(performance.now() / 1000 * 2 * Math.PI / BOB_PERIOD) * dt);
+			this.wiggle * BOB_PUSH * Math.sin(this.flown * 2 * Math.PI / BOB_PERIOD) * dt);
 		this.velocity.multiplyScalar(Math.exp(-this.drag * dt));
 
 		this._move(dt, world, sfx, dt);
@@ -214,15 +270,15 @@ export class Player {
 		// Damaging walls: the worst one touched this frame, per second of contact.
 		const burn = world.damageOf(tris);
 		if (burn > 0 && hurtDt > 0) {
-			this.damage(burn * hurtDt, null);
+			this.damage(burn * hurtDt, false);
 			if (this._hazardSfx === 0) { sfx?.play('lava'); this._hazardSfx = LAVA_SOUND_EVERY; }
 		}
 		// Off the walls, with a small bounce.
 		const worst = slide(v, n, 1.25);
 		if (worst > BUMP_SPEED) this.bumped = true;
-		if (worst > 55 && sfx) {
-			sfx.play('scrape');
-			this.damage((worst - 55) * 0.08, null);
+		if (worst > 55 && hurtDt > 0) {
+			sfx?.play('scrape');
+			this.damage((worst - 55) * 0.08, false);
 		}
 	}
 }

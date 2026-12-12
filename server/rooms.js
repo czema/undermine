@@ -1,0 +1,175 @@
+// Rooms running (src/room.js), one game each, for server/main.js: in a
+// worker thread, or in its own thread with WORKERS=0 (the tests). main.js
+// keeps the pages' connections and the lobby; it tells a host which rooms to
+// open and which ships join, leave or send what (host), and the host sends
+// each page its messages back (post: { to: ship id, data, close }) and says
+// how its rooms are doing ({ info: { id, level, depth, over } }).
+import './env.js';
+import { parentPort, isMainThread } from 'node:worker_threads';
+const { Room, TICK } = await import('../src/room.js');
+const { readCommands, packYou, packRoom, writeSnapshot, sendArg, SNAPSHOT_EVERY, FAR, FAR_EVERY } = await import('../src/net/protocol.js');
+const { levelData } = await import('../src/data.js');
+
+const END_HOLD = 7;       // seconds from the sector's end to the next (the pages' ride out, or the blast)
+const MAX_EVENTS = 500;   // a page's events waiting, at most
+const FIRST = 'level01';  // where a game starts, unless it's given another level
+export const log = text => console.log(new Date().toISOString().slice(11, 19), text);
+
+// What a room draws, plays and shows its pilots (room.js env), recorded as
+// events for their pages: to all of them, or to one ship's (`to`, its id;
+// -id: all but that one's). Sounds with no place are its own (the hurt
+// sound). A ship's guns are heard and seen only by the other pages: its
+// own fires them itself (net/online.js), sounds with no place included.
+function headless(pilots) {
+	const send = (to, target, method, args) => {
+		for (const p of pilots.values()) if (p.ready && (!to || to === p.id || -to > 0 && -to !== p.id) && p.events.length < MAX_EVENTS) p.events.push([target, method, ...args.map(sendArg)]);
+	};
+	const sounds = to => ({
+		play: (name, pos) => send(pos ? 0 : to, 'sfx', 'play', [name, pos]),
+		playFile: (file, pos, vol) => send(pos ? 0 : to, 'sfx', 'playFile', [file, pos, vol]),
+		playId: (id, pos, vol) => send(pos ? 0 : to, 'sfx', 'playId', [id, pos, vol]),
+	});
+	const effects = {
+		clips: new Map(), // (room.js fills it: a clip it hasn't isn't played)
+		playClip(id, pos, size, silent) { if (!this.clips.has(id)) return false; send(0, 'fx', 'playClip', [id, pos, size, silent]); return true; },
+		flash: (...a) => send(0, 'fx', 'flash', a),
+		sparks: (...a) => send(0, 'fx', 'sparks', a),
+		spawn: (...a) => send(0, 'fx', 'spawn', a),
+		track: () => ({}), // (shots' lights: the pages light their own)
+		untrack() {},
+	};
+	return {
+		headless: true, effects, sfx: sounds(0),
+		forShip: id => ({
+			sfx: sounds(id), hud: { message: (...a) => send(id, 'hud', 'message', a), flash: (...a) => send(id, 'hud', 'flash', a) },
+			gunSfx: { play: (name, pos) => pos && send(-id, 'sfx', 'play', [name, pos]), playFile: (f, pos, vol) => pos && send(-id, 'sfx', 'playFile', [f, pos, vol]),
+				playId: (n, pos, vol) => pos && send(-id, 'sfx', 'playId', [n, pos, vol]) },
+			gunFx: { flash: (...a) => send(-id, 'fx', 'flash', a) },
+			othersFx: { playClip: (...a) => send(-id, 'fx', 'playClip', a) }, // (seen by the others only)
+		}),
+	};
+}
+
+// This host's rooms: game id -> Promise of its Room. What's done to a room
+// waits for it to open, in the order asked.
+export const rooms = new Map();
+const live = new Set();
+let post = null;
+const tell = (p, m) => post({ to: p.id, data: JSON.stringify(m) });
+const info = room => post({ info: { id: room.key, level: room.name, depth: room.depth, over: !!room.over } });
+
+// What main.js asks: { open: { id, rules, level } }, { join: { id, ship } },
+// { leave: { id, ship } }, { from: ship, m } (a page's message) or { from:
+// ship, commands } (its commands, packed), { busy: ship, v }.
+const ships = new Map(); // ship id -> its pilot, in a room here
+export function host(send) {
+	post = send;
+	return msg => {
+		if (msg.open) {
+			const { id, rules, level = FIRST } = msg.open, pilots = new Map();
+			rooms.set(id, Room.open(level, headless(pilots), { seed: (Math.random() * 1e9) | 0, rules }).then(room => {
+				Object.assign(room, { pilots, key: id });
+				live.add(room);
+				log(`game ${id}: ${rules}, ${room.name}`);
+				info(room);
+				return room;
+			}));
+			rooms.get(id).catch(err => { log(`game ${id}: ${err.message}`); post({ info: { id, error: err.message } }); });
+		} else if (msg.join) {
+			const { id, ship } = msg.join;
+			rooms.get(id).then(room => {
+				const pilot = room.join(ship);
+				if (!pilot) { post({ to: ship, data: JSON.stringify({ full: true }), close: true }); return; }
+				Object.assign(pilot, { ready: false, sent: {}, events: [], busy: false, room });
+				ships.set(ship, pilot);
+				tell(pilot, { welcome: { id: ship, game: id, rules: room.rules, level: room.name, depth: room.depth } });
+				log(`game ${id}: ship ${ship} joined (${room.pilots.size} in it)`);
+			}, err => post({ to: ship, data: JSON.stringify({ error: err.message }), close: true }));
+		} else if (msg.leave) {
+			const { id, ship } = msg.leave;
+			rooms.get(id).then(room => {
+				room.leave(ship);
+				ships.delete(ship);
+				log(`game ${id}: ship ${ship} left (${room.pilots.size} in it)`);
+				if (room.pilots.size) return;
+				rooms.delete(id);
+				live.delete(room);
+				log(`game ${id}: closed`);
+			}, () => rooms.delete(id));
+		} else if (msg.from !== undefined) {
+			const pilot = ships.get(msg.from), m = msg.m;
+			if (!pilot) return;
+			const room = pilot.room;
+			// Commands only once the page has the room's level: until then they're
+			// for its last ship (the ride out), and would turn the new one.
+			if (msg.commands) { if (pilot.ready) for (const c of readCommands(msg.commands)) room.command(pilot, c); }
+			else if (m.ready !== undefined && m.ready === room.name && room.level) {
+				// The page has the room's level: from its next snapshot, all of the room.
+				Object.assign(pilot, { ready: true, sent: {}, events: [] });
+			}
+		} else if (msg.busy !== undefined) {
+			const pilot = ships.get(msg.busy);
+			if (pilot) pilot.busy = msg.v;
+		}
+	};
+}
+
+// The rooms run by the clock: each wake does the ticks due by then (on
+// Windows a timer may wake 15 ms or so late), and every SNAPSHOT_EVERY ticks
+// each page gets a snapshot.
+let next = performance.now();
+(function run() {
+	const now = performance.now();
+	if (now - next > 1000) next = now; // (held up a second or more: don't race to catch up)
+	for (; next <= now; next += TICK * 1000) for (const room of live) {
+		if (!room.level || room.over) continue; // (loading the next level, or no more)
+		room.step();
+		if (room.tick % SNAPSHOT_EVERY === 0) snapshot(room);
+		if (room.ended) endSector(room);
+	}
+	setTimeout(run, Math.max(0, next - performance.now()));
+})();
+
+// A snapshot (protocol.js) to each page in `room` that has its level, except
+// one whose connection is backed up (what's changed goes in a later one).
+// Robots far from a page's ship are sent it less often.
+function snapshot(room) {
+	const packed = packRoom(room), n = room.tick / SNAPSHOT_EVERY;
+	for (const p of room.pilots.values()) {
+		if (!p.ready || p.busy) continue;
+		const at = p.ship.position;
+		const hold = (kind, r) => kind === 'robots' && (r.id + n) % FAR_EVERY !== 0 && Math.hypot(r.d[0] - at.x, r.d[1] - at.y, r.d[2] - at.z) > FAR;
+		const data = writeSnapshot(room.tick, p.ack, packYou(p.ship, p.arsenal, p.life), packed, p.sent, p.events, hold).slice();
+		post({ to: p.id, data }, [data.buffer]);
+		p.events = [];
+	}
+}
+
+// The sector is over (every ship still flying is out, or the mine blew):
+// after the pages' ride out (or the blast), the room goes on to the next
+// level, and so do the pages; with none, the game is over.
+function endSector(room) {
+	room.endAt ??= room.tick + END_HOLD / TICK;
+	if (room.tick < room.endAt || room.going) return;
+	room.going = true;
+	const m = /^level(\d+)$/.exec(room.name);
+	const name = m && `level${String(Number(m[1]) + 1).padStart(2, '0')}`;
+	(name ? levelData(name).catch(() => null) : Promise.resolve(null)).then(async data => {
+		if (!data) {
+			room.over = true;
+			for (const p of room.pilots.values()) tell(p, { level: null, depth: room.depth });
+			log(`game ${room.key}: all sectors clear`);
+			return;
+		}
+		await room.load(name, room.depth + 1);
+		for (const p of room.pilots.values()) {
+			Object.assign(p, { ready: false, events: [] });
+			tell(p, { level: name, depth: room.depth });
+		}
+		log(`game ${room.key}: on to ${name}`);
+	}).catch(err => { room.over = true; log(`game ${room.key}: ${err.message}`); })
+		.finally(() => { room.endAt = null; room.going = false; info(room); });
+}
+
+// In a worker thread: main.js's messages.
+if (!isMainThread) parentPort.on('message', host((m, transfer) => parentPort.postMessage(m, transfer)));

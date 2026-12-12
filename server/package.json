@@ -1,0 +1,16 @@
+{
+  "name": "undermine-server",
+  "private": true,
+  "description": "Undermine's game server: see main.js",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --watch main.js"
+  },
+  "dependencies": {
+    "pngjs": "^7.0.0",
+    "ws": "^8.23.2"
+  }
+}

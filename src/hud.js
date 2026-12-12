@@ -62,7 +62,7 @@ export class Hud {
 			: Math.min(FUSION_TINT_MAX, FUSION_TINT + 0.05 * (c - FUSION_TINT_SAFE))).toFixed(3)})`;
 		e.secondaryName.textContent = SECONDARIES[a.secondary].name;
 		e.missiles.textContent = p.secondary[a.secondary];
-		e.score.textContent = g.enemies.score;
+		e.score.textContent = p.score;
 		e.sector.textContent = g.depth;
 		e.hurt.style.opacity = Math.min(1, p.hurtTimer * 2.5);
 		// Cloak and invulnerability: seconds left.
