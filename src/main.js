@@ -771,16 +771,18 @@ function visibleSegments() {
 }
 // An opening's rectangle on screen (normalized), or null if it's off
 // screen or behind the camera. One reaching behind the camera may cover
-// any of the screen.
+// any of the screen, and so may one the camera is passing through (its
+// corners all within the near distance, or just behind: segments are
+// tracked with a little slack).
 function openingOnScreen(corners) {
-	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, behind = 0;
+	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, behind = 0, close = false;
 	for (const c of corners) {
 		_pv.set(c[0], c[1], c[2]).applyMatrix4(camera.matrixWorldInverse);
-		if (_pv.z > -camera.near) { behind++; continue; }
+		if (_pv.z > -camera.near) { behind++; close ||= _pv.z < camera.near; continue; }
 		_pv.applyMatrix4(camera.projectionMatrix);
 		x0 = Math.min(x0, _pv.x); y0 = Math.min(y0, _pv.y); x1 = Math.max(x1, _pv.x); y1 = Math.max(y1, _pv.y);
 	}
-	if (behind === corners.length) return null;
+	if (behind === corners.length) return close ? [-1, -1, 1, 1] : null;
 	if (behind) return [-1, -1, 1, 1];
 	if (x0 > 1 || y0 > 1 || x1 < -1 || y1 < -1) return null;
 	return [x0, y0, x1, y1];

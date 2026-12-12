@@ -207,10 +207,40 @@ export async function loadNamedTextures(names) {
 
 let loadImage = url => new Promise((resolve, reject) => {
 	const img = new Image();
-	img.onload = () => resolve(img);
+	img.onload = () => resolve(bleed(img));
 	img.onerror = () => reject(new Error(`could not load ${url}`));
 	img.src = url;
 });
+// An image with see-through pixels comes back as ImageData with each of
+// those pixels given its nearest solid neighbours' colour (its alpha kept).
+// Their stored colour (white, in our PNGs) would otherwise blur into the
+// solid pixels' edges in mipmaps, outlining grates and overlays far off.
+function bleed(img) {
+	const w = img.width, h = img.height, c = document.createElement('canvas');
+	c.width = w; c.height = h;
+	const g = c.getContext('2d', { willReadFrequently: true });
+	g.drawImage(img, 0, 0);
+	const id = g.getImageData(0, 0, w, h), d = id.data;
+	let done = new Uint8Array(w * h), todo = 0;
+	for (let i = 0; i < w * h; i++) if (d[i * 4 + 3] >= 128) done[i] = 1; else todo++;
+	if (!todo) return img;
+	for (let changed = true; todo && changed;) {
+		changed = false;
+		const next = done.slice();
+		for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+			const i = y * w + x;
+			if (done[i]) continue;
+			let r = 0, gg = 0, b = 0, n = 0;
+			for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+				const j = ((y + dy + h) % h) * w + (x + dx + w) % w; // (textures repeat)
+				if (done[j]) { r += d[j * 4]; gg += d[j * 4 + 1]; b += d[j * 4 + 2]; n++; }
+			}
+			if (n) { d[i * 4] = r / n; d[i * 4 + 1] = gg / n; d[i * 4 + 2] = b / n; next[i] = 1; todo--; changed = true; }
+		}
+		done = next;
+	}
+	return id;
+}
 // Where there's no Image (a server): `load(url)` resolves to { width,
 // height, data } (RGBA bytes), which alphaAt reads.
 export function setImageLoader(load) { loadImage = load; }
