@@ -58,7 +58,9 @@ export function importLevel(data) {
 	// Side planes (inward facing) for point-in-segment tests, and walls.
 	// Open sides with a door-like wall record are collected for doors.
 	const walls = [];
-	const recs = new Map((data.wallInfo || []).map(w => [`${w.segment}:${w.side}`, w]));
+	// A "none" (normal) record on an open side is solid and drawn, as in the
+	// original (minerva's floors): a closed wall.
+	const recs = new Map((data.wallInfo || []).map(w => [`${w.segment}:${w.side}`, w.type === 'none' ? { ...w, type: 'closed' } : w]));
 	const doorSides = new Map();
 	for (const s of segments) {
 		s.planes = [];

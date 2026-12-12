@@ -238,7 +238,7 @@ export class Room {
 		while (taken.has(start)) start++;
 		if (this.pilots.size >= RULES[this.rules].ships) return null;
 		const own = this.env.forShip?.(id) ?? { sfx: this.env.sfx, hud: this.env.hud };
-		Object.assign(ship, { id, sfx: own.sfx, hud: own.hud });
+		Object.assign(ship, { id, sfx: own.sfx, hud: own.hud, othersFx: own.othersFx ?? null });
 		const arsenal = new Arsenal(null, own.gunFx ?? this.env.effects, own.gunSfx ?? ship.sfx);
 		const pilot = { id, ship, start, arsenal, commands: [], credit: 0, ack: 0, last: 0, deadAt: 0, life: 0, waiting: true };
 		this.pilots.set(id, pilot);
@@ -464,9 +464,11 @@ export class Room {
 	}
 
 	// `ship` flew through the exit: it's out (its hostages are rescued),
-	// waiting for the rest.
+	// waiting for the rest. Online the others see it dematerialize, as a
+	// powerup does (its own page rides it out).
 	_exit(ship) {
 		if (!ship || ship.exited || !ship.alive || this.mineBlown) return;
+		ship.othersFx?.playClip(POWERUP_GONE_CLIP, ship.position, ship.radius);
 		ship.exited = true;
 		ship.invuln = Infinity;
 		ship.score += ship.hostages * HOSTAGE_SCORE;

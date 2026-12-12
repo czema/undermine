@@ -45,6 +45,7 @@ function headless(pilots) {
 			gunSfx: { play: (name, pos) => pos && send(-id, 'sfx', 'play', [name, pos]), playFile: (f, pos, vol) => pos && send(-id, 'sfx', 'playFile', [f, pos, vol]),
 				playId: (n, pos, vol) => pos && send(-id, 'sfx', 'playId', [n, pos, vol]) },
 			gunFx: { flash: (...a) => send(-id, 'fx', 'flash', a) },
+			othersFx: { playClip: (...a) => send(-id, 'fx', 'playClip', a) }, // (seen by the others only)
 		}),
 	};
 }

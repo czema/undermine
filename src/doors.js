@@ -219,14 +219,15 @@ export class Doors {
 		if (trig !== undefined && trig !== null) this.fire(trig, p.ship, true);
 	}
 
-	// Can't be seen through side `side` of segment `seg`: a closed door, an
-	// intact blastable wall, a showing illusion. (Grates can.)
+	// Can't be seen through side `side` of segment `seg`: a closed door or an
+	// intact blastable wall. (Grates and illusions can: an illusion's texture
+	// may be see-through, like misc17's sparkles.)
 	blocksSight(seg, side) {
 		const d = this._at(seg, side);
-		if (!d || d.def.type === 'closed' || !d.shown) return false;
+		if (!d || !d.shown) return false;
 		if (d.def.type === 'door') return d.state === 'closed';
 		if (d.def.type === 'blastable') return d.state !== 'blasted';
-		return true;
+		return false;
 	}
 
 	// Can't be flown through: side `side` of segment `seg` has a door that

@@ -115,6 +115,7 @@ export class Online {
 		this.latest = null;
 		this.life = -1;
 		this.pending.length = 0;
+		this.outbox = []; // (one left from the last level isn't for this ship)
 		this.state = newState(boxOf(room)); // (the server starts this level's snapshots afresh)
 		this._send(JSON.stringify({ ready: this.level }));
 		return new Promise(resolve => { this.firstState = resolve; });
