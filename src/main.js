@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { bfs, downhill, centroid } from './levelutil.js';
 import { buildWorld, mapLight } from './world.js';
 import { loadGlowTexture, loadNamedTextures, updateAnimatedTextures, setCritical, trackAnimatedIn, animationFrames } from './textures.js';
-import { gameData, levelData, missionList, missionData } from './data.js';
+import { gameData, levelData, missionList, missionData, levelTitle } from './data.js';
 import { Input } from './input.js';
 import { Sfx, SOUND_COUNTDOWN_0 } from './audio.js';
 import { Effects } from './effects.js';
@@ -18,7 +18,11 @@ import { Automap } from './automap.js';
 import { MATCEN_LIGHT } from './matcens.js';
 
 const params = new URLSearchParams(location.search);
-const DEBUG = params.has('debug'); // ?debug: the H, N and L keys and the console logs
+// The player's settings, kept in the browser: the mission and level picked
+// on the setup screen, and the menus' checkboxes (data-setting). debug (or
+// ?debug, which checks it): the H, N and L keys and the console logs.
+const settings = { mission: 'descent', level: 0, invertY: false, debug: false, ...JSON.parse(localStorage.getItem('undermine') || '{}') };
+if (params.has('debug')) settings.debug = true;
 // ?online: play in a room on the game server (server/main.js), at /play
 // beside the page; ?lag=150&jitter=20 tries it as if further away.
 const net = params.has('online') ? new Online(new URL('play', location.href).href.replace(/^http/, 'ws'),
@@ -27,7 +31,7 @@ let otherShip = null; // player_ship's model: the other ships online, and the pa
 let wreck = null;     // (that, for the page's own)
 
 // ---------------------------------------------------------------- renderer
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: DEBUG });
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: settings.debug });
 renderer.setPixelRatio(Number(params.get('px')) || Math.min(devicePixelRatio, 1.5)); // ?px=1: force a pixel ratio
 renderer.setSize(innerWidth, innerHeight);
 document.getElementById('container').appendChild(renderer.domElement);
@@ -72,9 +76,9 @@ let noclip = false; // debug (N, with ?debug): through walls, in each command
 if (net) net.onClose = () => hud.message('CONNECTION LOST<small>Reloading when the server is back</small>');
 
 const game = {
-	depth: Number(params.get('sector')) || 1,
+	depth: 1,
 	seed: Number(params.get('seed')) || (Math.random() * 1e9) | 0,
-	state: 'title', // title | playing | paused | dead | exiting | mineBlast | loading | complete
+	state: 'intro', // intro | setup | title (online) | playing | paused | dead | exiting | mineBlast | loading | complete
 	player, camera, arsenal: null, enemies: null, counting: false, countdown: 0,
 };
 
@@ -96,16 +100,13 @@ let loading = true;
 const fadeEl = document.getElementById('fade'); // black cover: the exit's fade-out, the mine's destruction
 const redEl = document.getElementById('redout'); // red cover: the mine blowing, after the countdown (under the black)
 
-// The mission (data.js missionData): its levels are played in order, sector
-// N the Nth, and the run ends after the last. (Descent for now: players will
-// pick one from missionList.) `?level=level05` starts at the mission's level
-// of that name and carries on; a level not in it (?level=chet/kicker, its
-// path under assets/missions) is played alone.
-const missions = await missionList();
-const mission = await missionData(missions.includes('descent') ? 'descent' : missions[0]);
+// The mission played offline (data.js missionData), from the level picked
+// (newRun): sector N is its Nth level, and the run ends after its last.
+// Online, ?level=descent/level05 (its path under assets/missions) starts a
+// new game there.
+let mission = null;
 const ONLY = params.get('level');
-const START = ONLY ? mission.levels.findIndex(l => l === `${mission.id}/${ONLY}`) : 0;
-const levelName = depth => START < 0 ? (depth === 1 ? ONLY : null) : mission.levels[START + depth - 1] ?? null;
+const levelName = depth => mission?.levels[depth - 1] ?? null;
 
 // Whether there's a level at this depth. One that fails to load counts as
 // there (loadSector then says why), so it isn't mistaken for the last.
@@ -154,7 +155,7 @@ async function warmShaders(shots) {
 		scene.remove(extras);
 		for (const o of hidden) o.visible = false;
 	}
-	if (DEBUG) console.log(`shaders: ${renderer.info.programs.length} compiled in ${(performance.now() - t0).toFixed(0)} ms`);
+	if (settings.debug) console.log(`shaders: ${renderer.info.programs.length} compiled in ${(performance.now() - t0).toFixed(0)} ms`);
 	warmTextures();
 }
 
@@ -177,16 +178,18 @@ function warmTextures() {
 	for (const c of pickups.clips.values()) take(c.tex);
 	for (const t of animationFrames()) take(t);
 	for (const t of texs) renderer.initTexture(t);
-	if (DEBUG) console.log(`textures: ${texs.size} sent in ${(performance.now() - t0).toFixed(0)} ms`);
+	if (settings.debug) console.log(`textures: ${texs.size} sent in ${(performance.now() - t0).toFixed(0)} ms`);
 }
 
 async function loadSector() {
 	loading = true;
 	sfx.stopAll(); // the last sector's sounds end with it
 	mapLight.value = 1; // and its countdown's dimming (dimLights)
-	// Every sector starts from the title screen: click to launch.
-	setState('title');
-	document.exitPointerLock?.();
+	// Online every sector starts from the title screen: click to launch.
+	// Offline it starts as soon as it's loaded (the ready screen if the
+	// mouse isn't held by then).
+	if (net) { setState('title'); document.exitPointerLock?.(); } else setState('loading');
+	hud.message('LOADING');
 	if (levelMeshes) {
 		scene.remove(levelMeshes);
 		levelMeshes.traverse(o => { if (o.geometry) o.geometry.dispose(); });
@@ -201,12 +204,13 @@ async function loadSector() {
 	try {
 		const name = net ? net.level : levelName(game.depth);
 		if (!name) throw new Error(`no level for sector ${game.depth}`);
+		if (!net) setRoute(`#offline&level=${name}`, game.depth > 1);
 		await room.load(name, game.depth, async lvl => {
 			const named = await loadNamedTextures([
 				...lvl.walls.flatMap(w => [w.texture, w.overlay]),
 				...lvl.doors.flatMap(d => d.sides.flatMap(s => [s.texture, s.overlay])),
 			].filter(Boolean));
-			if (DEBUG && named.size) console.info('level texture files:', [...named.keys()].join(', '));
+			if (settings.debug && named.size) console.info('level texture files:', [...named.keys()].join(', '));
 			const built = buildWorld(lvl, named);
 			levelMeshes = built.meshes;
 			return { world: built.collision, named };
@@ -215,6 +219,8 @@ async function loadSector() {
 		console.error('could not load the level:', err);
 		hud.message(`SECTOR ${game.depth} FAILED TO LOAD<small>${err.message}</small>`);
 		overlayGo.textContent = 'FAILED TO LOAD';
+		// Offline, back to the setup screen to pick another.
+		if (!net) { document.exitPointerLock?.(); setState('setup'); errorEl.textContent = `SECTOR ${game.depth} FAILED TO LOAD: ${err.message}`; }
 		return;
 	}
 	({ level, world, projectiles, pickups, enemies, doors, wallEffects, matcens } = room);
@@ -243,7 +249,7 @@ async function loadSector() {
 	trackAnimatedIn(scene); // (animated textures switch these materials between frames)
 	await warmShaders([...room.weapons.weapons.values(), ...robotShots().map(s => ({ model: shotModel(s) })), { model: otherShip }]);
 
-	if (DEBUG) console.log(`sector ${game.depth} (${level.name}): ${level.segments.length} segments, ${level.walls.length} walls, ` +
+	if (settings.debug) console.log(`sector ${game.depth} (${level.name}): ${level.segments.length} segments, ${level.walls.length} walls, ` +
 		`${level.spawns.length} robots, built in ${(performance.now() - t0).toFixed(0)} ms`);
 	const bossLevel = enemies.list.some(e => e.def.boss);
 	hud.message(`SECTOR ${game.depth}<small>${net ? `Online ${RULE_NAMES[net.rules]} · ` : ''}Destroy the ${bossLevel ? 'boss' : 'reactor'}</small>`, 3);
@@ -253,33 +259,156 @@ async function loadSector() {
 	hud.update(0, game); // the new ship's readings, behind the title screen
 	loading = false;
 	updateOverlay();
+	if (!net) setState(input.locked || testing ? 'playing' : 'paused');
 }
 
-// ---------------------------------------------------------------- flow
+// ---------------------------------------------------------------- menus
+// One overlay for every screen; each part of it shows on the states its
+// data-on names. Offline: the intro (play offline), the setup screen (the
+// mission and level, then PLAY), and the ready screen (paused, or the ship
+// destroyed: PLAY carries on). Online: the title screen (the lobby, then
+// click to launch) and the ready screen. ABORT goes back a screen (in a
+// game, once confirmed); Enter is PLAY, Esc is ABORT.
 const overlay = document.getElementById('overlay');
 const overlayGo = overlay.querySelector('.go');
+const confirmEl = document.getElementById('confirm'), errorEl = document.getElementById('error');
+const MENUS = ['intro', 'setup', 'title', 'paused'];
+let testing = false; // (game.start: no pointer lock)
+let pausedAt = 0;
 function setState(s) {
 	game.state = s;
-	overlay.style.display = (s === 'title' || s === 'paused') ? 'flex' : 'none';
-	if (s === 'paused' || s === 'title') overlay.querySelector('h1').textContent = s === 'paused' ? 'PAUSED' : 'UNDERMINE';
+	if (s === 'paused') pausedAt = performance.now();
+	if (s === 'setup') fillPicks();
+	if (!net && (s === 'intro' || s === 'setup')) setRoute(s === 'setup' ? '#offline' : '');
+	overlay.style.display = MENUS.includes(s) ? 'flex' : 'none';
+	for (const el of overlay.querySelectorAll('[data-on]')) el.hidden = !el.dataset.on.split(' ').includes(s);
+	confirmEl.hidden = true;
+	// No HUD on the offline screens (online, the title screen shows it behind).
+	document.body.classList.toggle('menu', MENUS.includes(s) && s !== 'title');
 	updateOverlay();
 }
-// The title/pause screen stays readable while a sector loads, but can't be
+// The title screen stays readable while a sector loads, but can't be
 // clicked through until everything has loaded.
 function updateOverlay() {
 	overlayGo.textContent = loading ? 'LOADING ASSETS' : 'CLICK TO LAUNCH';
-	overlay.style.cursor = loading ? 'wait' : 'pointer';
+	overlay.style.cursor = game.state !== 'title' ? '' : loading ? 'wait' : 'pointer';
 }
 
-overlay.addEventListener('click', () => {
+// Where the page is, in its address (to copy, and come back to): nothing
+// for the intro, #offline for the setup screen, and #offline&level=
+// descent/level05 for a game on that level (kept up to date as the game goes
+// on; opened, the game starts there, with the settings kept). One changed by
+// hand (or Back, Forward) reloads the page, which goes there.
+const route = new URLSearchParams(location.hash.slice(1));
+function setRoute(hash, replace = false) {
+	if (location.hash !== hash) history[replace ? 'replaceState' : 'pushState'](null, '', location.pathname + location.search + hash);
+}
+addEventListener('hashchange', () => location.reload());
+
+// The settings' checkboxes, and the setup screen's mission and level: every
+// mission in list.txt, read when the setup screen first shows, and each
+// level by its title (data.js levelTitle).
+function saveSettings() {
+	localStorage.setItem('undermine', JSON.stringify(settings));
+	player.invertY = settings.invertY;
+	document.body.classList.toggle('debug', settings.debug);
+}
+for (const box of overlay.querySelectorAll('[data-setting]')) {
+	box.checked = settings[box.dataset.setting];
+	box.onchange = () => { settings[box.dataset.setting] = box.checked; saveSettings(); };
+}
+saveSettings();
+const missionEl = document.getElementById('mission'), levelEl = document.getElementById('level');
+let missions = null;
+async function fillPicks() {
+	if (missions) return;
+	missions = [];
+	const ids = await missionList();
+	missions = (await Promise.all(ids.map(id => missionData(id).catch(err => { console.error(err); return null; })))).filter(Boolean);
+	missionEl.replaceChildren(...missions.map(m => new Option(m.name, m.id)));
+	missionEl.value = settings.mission;
+	if (missionEl.selectedIndex < 0) missionEl.selectedIndex = 0;
+	showLevels();
+}
+missionEl.onchange = () => { settings.level = 0; showLevels(); };
+levelEl.onchange = () => { settings.level = levelEl.selectedIndex; saveSettings(); };
+function showLevels() {
+	const m = missions.find(m => m.id === missionEl.value);
+	levelEl.replaceChildren(...m.levels.map((l, i) => new Option(`${i + 1}`)));
+	levelEl.selectedIndex = Math.min(settings.level, m.levels.length - 1);
+	Object.assign(settings, { mission: m.id, level: levelEl.selectedIndex });
+	saveSettings();
+	m.levels.forEach((l, i) => levelTitle(l).then(t => { if (missionEl.value === m.id) levelEl.options[i].text = `${i + 1}. ${t}`; }));
+}
+
+// A new run, with a fresh ship: from the level picked, or level `name`
+// (descent/level05: its mission's then, from there on).
+async function newRun(name) {
+	mission = await missionData(name ? name.split('/')[0] : settings.mission).catch(() => null);
+	const start = name ? mission?.levels.indexOf(name) ?? -1 : settings.level;
+	if (start >= 0 && mission) { Object.assign(settings, { mission: mission.id, level: start }); saveSettings(); }
+	game.depth = Math.max(1, start + 1); // (its place in the mission)
+	player.alive = false; // (no carry-over)
+	player.score = 0;
+	loadSector();
+}
+
+// PLAY: from the setup screen, the level picked; on the ready screen, on
+// with the game (after the ship was destroyed: another, or the next sector).
+function play() {
+	if (game.state !== 'setup' && game.state !== 'paused') return;
+	sfx.unlock();
+	if (game.state === 'setup') { errorEl.textContent = ''; setState('loading'); newRun(); }
+	else if (!net && !player.alive && dead.said) { if (dead.lost) nextSector(); else dead.back = true; }
+	input.requestLock();
+}
+
+// ABORT, in a game: nothing of it is drawn, heard or kept; back to the
+// setup screen (online: out of the room).
+function quit() {
+	if (net) { location.reload(); return; }
+	loading = true;
+	sfx.stopAll();
+	if (automap?.active) setAutomap(false);
+	fadeEl.style.opacity = redEl.style.opacity = 0;
+	hud.message('');
+	setState('setup');
+}
+
+overlay.addEventListener('click', e => {
 	sfx.unlock(); // audio can unlock on any click, loaded or not
-	if (!loading) input.requestLock();
+	const act = e.target.closest('[data-do]')?.dataset.do;
+	if (act === 'setup') setState('setup');
+	else if (act === 'play') play();
+	else if (act === 'abort') abort();
+	else if (act === 'yes') quit();
+	else if (act === 'no') confirmEl.hidden = true;
+	else if (game.state === 'title' && !loading && !e.target.closest('label')) input.requestLock();
+});
+// ABORT: from the setup screen, back to the intro; in a game, asked first
+// (then the setup screen).
+function abort() {
+	if (game.state === 'setup') setState('intro');
+	else if (game.state === 'paused') confirmEl.hidden = false;
+}
+addEventListener('keydown', e => {
+	// Pause: in a game, as Esc (the ready screen); there, again, as PLAY.
+	if (e.code === 'Pause') {
+		if (game.state === 'paused' && confirmEl.hidden) play();
+		else if (input.locked) document.exitPointerLock();
+		return;
+	}
+	if (!MENUS.includes(game.state)) return;
+	// (Not the Esc that paused: the browser may pass it on as it lets the mouse go.)
+	if (e.code === 'Escape' && performance.now() - pausedAt > 300) { if (confirmEl.hidden) abort(); else confirmEl.hidden = true; }
+	if (e.code !== 'Enter' || !confirmEl.hidden) return;
+	e.preventDefault(); // (not a focused button's click too)
+	play();
 });
 document.addEventListener('pointerlockchange', () => {
 	if (document.pointerLockElement === renderer.domElement) {
-		if (loading && (game.state === 'title' || game.state === 'paused')) document.exitPointerLock();
-		else if (game.state === 'title' || game.state === 'paused') setState('playing');
-	} else if (game.state === 'playing') setState('paused');
+		if (!loading && (game.state === 'title' || game.state === 'paused')) setState('playing');
+	} else if (game.state === 'playing' || game.state === 'dead') setState('paused');
 });
 renderer.domElement.addEventListener('click', () => { if (!loading && !input.locked && game.state !== 'title') input.requestLock(); });
 
@@ -311,7 +440,7 @@ function lobby() {
 		const b = e.target.closest('[data-join]');
 		if (!b || !open) return;
 		open = false;
-		net.join({ ...JSON.parse(b.dataset.join), ...(ONLY && { level: levelName(1) }) }).then(w => {
+		net.join({ ...JSON.parse(b.dataset.join), ...(ONLY && { level: ONLY }) }).then(w => {
 			lobbyEl.style.display = 'none';
 			overlayGo.style.display = '';
 			document.getElementById('scoreName').textContent = w.rules === 'anarchy' ? 'KILLS' : 'SCORE';
@@ -328,8 +457,9 @@ function lobby() {
 		});
 	};
 }
-if (net) lobby();
-else loadSector();
+if (net) { setState('title'); lobby(); }
+else if (route.get('level')) { setState('loading'); newRun(route.get('level')); }
+else setState(route.has('offline') ? 'setup' : 'intro');
 
 // ---------------------------------------------------------------- loop
 // The game runs in fixed steps of TICK seconds (step), as a server will run
@@ -385,7 +515,7 @@ function frame(now) {
 	if (net && !loading) net.frame(dt, otherShip, time);
 	if (!loading) placeCamera();
 	if (running && !loading) view(dt);
-	if (DEBUG && input.hit('KeyH')) hitboxes.visible = !hitboxes.visible;
+	if (settings.debug && input.hit('KeyH')) hitboxes.visible = !hitboxes.visible;
 	if (!loading) hitboxes.update({ enemies, pickups, projectiles });
 	if (!loading) wallEffects?.updateSounds(player.position, running);
 	setCritical(game.counting); // the countdown's monitor frames
@@ -431,7 +561,7 @@ function watch(dt) {
 	else if (!player.alive && game.state === 'playing') {
 		game.state = 'dead';
 		if (!dead.active) { Object.assign(dead, { active: true, at: time, said: false, back: false, lost: room.counting }); deathView(); } // (not again after a pause)
-		hud.message(dead.said ? deadPrompt() : 'SHIP DESTROYED');
+		hud.message(dead.said && net ? deadPrompt() : 'SHIP DESTROYED');
 	} else if (player.alive && game.state === 'dead') { // (a new ship)
 		game.state = 'playing';
 		if (wreck) wreck.visible = false;
@@ -440,7 +570,8 @@ function watch(dt) {
 	}
 	if (game.state === 'dead' && !dead.said && time - dead.at >= RESPAWN) {
 		dead.said = true;
-		hud.message(deadPrompt());
+		if (net) hud.message(deadPrompt());
+		else { setState('paused'); document.exitPointerLock?.(); } // offline: the ready screen
 	}
 	if (player.alive) dead.active = false;
 	document.body.classList.toggle('dead', game.state === 'dead'); // (no crosshair in the death view)
@@ -459,9 +590,9 @@ const DEATH_VIEW = 20, DEATH_VIEW_NEAR = 10, DEATH_VIEW_MARGIN = 1;
 const VIEW_DIRS = [[0, 0, 1], [0, 1, 1], [1, 0, 1], [-1, 0, 1], [0, -1, 1], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, -1, 0], [0, 0, -1]];
 const TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI); // (the model's front is its +z)
 const dead = { active: false, at: 0, said: false, back: false, lost: false, from: new THREE.Vector3(), dir: new THREE.Vector3(), far: 0 }, _dir = new THREE.Vector3();
+// (Online: offline it's the ready screen's PLAY.)
 const deadPrompt = () => !dead.lost ? 'SHIP DESTROYED<small>Click or press a key for another ship</small>'
-	: net ? 'SHIP LOST IN THE COUNTDOWN<small>The next sector comes once the others are out</small>'
-	: 'SHIP LOST IN THE COUNTDOWN<small>Click or press a key for the next sector</small>';
+	: 'SHIP LOST IN THE COUNTDOWN<small>The next sector comes once the others are out</small>';
 function deathView() {
 	const p = player.position, want = DEATH_VIEW + player.radius;
 	dead.from.copy(p);
@@ -586,11 +717,10 @@ function tickMineBlast(dt) {
 // Offline: on to the next sector, with the score so far (all clear: none
 // if the ship was lost).
 function nextSector() {
-	game.state = 'loading';
+	setState('loading');
 	hasLevel(game.depth + 1).then(more => {
 		if (!more) { allClear(player.alive ? player.score : 0); return; }
 		game.depth++;
-		game.state = 'playing';
 		loadSector();
 	});
 }
@@ -838,24 +968,14 @@ function segmentLabels() {
 // steps), and the keys that aren't the ship's controls.
 function controls(dt) {
 	if (game.state !== 'exiting' && game.state !== 'mineBlast' && player.alive) player.turn(dt, input);
-	if (input.hit('KeyY')) player.invertY = !player.invertY;
-	if (DEBUG && input.hit('KeyN')) { noclip = !noclip; say(noclip ? 'NO-CLIP ON' : 'NO-CLIP OFF'); }
+	if (settings.debug && input.hit('KeyN')) { noclip = !noclip; say(noclip ? 'NO-CLIP ON' : 'NO-CLIP OFF'); }
 	if (noclip && level && !segLabels) segLabels = segmentLabels();
 	if (segLabels) segLabels.visible = noclip;
-	// Destroyed: any click or key (but Esc and Tab) asks for another ship,
-	// once the room lets it (deathView).
-	if (game.state === 'dead' && time - dead.at >= RESPAWN && (input.clicked || [...input.pressed].some(k => k !== 'Escape' && k !== 'Tab'))) {
-		dead.back = true;
-		if (dead.lost && !net) nextSector();
-	}
+	// Destroyed, online: any click or key (but Esc and Tab) asks for another
+	// ship, once the room lets it (deathView).
+	if (net && game.state === 'dead' && time - dead.at >= RESPAWN && (input.clicked || [...input.pressed].some(k => k !== 'Escape' && k !== 'Tab' && k !== 'Pause'))) dead.back = true;
 	// Enter, all clear: the whole run again, with a fresh ship.
-	if (!net && game.state === 'complete' && input.hit('Enter')) {
-		game.depth = 1;
-		player.alive = false; // (no carry-over)
-		player.score = 0;
-		game.state = 'playing';
-		loadSector();
-	}
+	if (!net && game.state === 'complete' && input.hit('Enter')) { setState('loading'); newRun(); }
 }
 
 // A step's controls, from the keys and mouse (what each does: Player.update,
@@ -879,7 +999,7 @@ function readCommand() {
 		flare: clicked & 2 ? 2 : hit('KeyG') || hit('Numpad5') ? 1 : 0,
 		bomb: hit('NumLock'),
 		select: WEAPON_KEYS.findLastIndex(hit),
-		noclip, loadout: DEBUG && hit('KeyL'),
+		noclip, loadout: settings.debug && hit('KeyL'),
 		respawn: game.state === 'dead' && dead.back,
 	};
 	input.endTick();
@@ -906,7 +1026,7 @@ function view(dt) {
 		p.segment ??= level.segmentAt(at.x, at.y, at.z);
 		glowing.push({ position: at, power: OBJECT_LIGHT * p.light, color: POWERUP_LIGHT_COLOR, visible: inView(p.segment) });
 	}
-	if (DEBUG) logWhere();
+	if (settings.debug) logWhere();
 	// One portal walk a frame: what the camera sees goes on the map, and
 	// only robots and door sides there are drawn.
 	const vis = game.state === 'playing' || game.state === 'exiting' || game.state === 'mineBlast' ? visibleSegments() : null;
@@ -945,7 +1065,8 @@ Object.defineProperties(game, {
 	level: { get: () => level }, world: { get: () => world }, doors: { get: () => doors },
 	scene: { value: scene }, renderer: { value: renderer }, headlight: { value: Object.assign(HEADLIGHT, { light: headlight }) }, hitboxes: { value: hitboxes }, automap: { get: () => automap },
 	setAutomap: { value: setAutomap }, sfx: { value: sfx }, wallEffects: { get: () => wallEffects }, pickups: { get: () => pickups }, matcens: { get: () => matcens }, dynamicLighting: { value: dynamicLighting },
-	start: { value: () => setState('playing') }, // lets automated tests skip pointer lock
+	settings: { value: settings },
+	start: { value: () => { testing = true; setState('loading'); newRun(); } }, // offline, the level picked (settings), with no pointer lock (automated tests)
 	net: { value: net }, room: { value: room },
 	noclip: { get: () => noclip, set: on => { noclip = !!on; } }, // (the ship's own noclip is each command's)
 });

@@ -14,7 +14,8 @@
 //              doors) once the reactor is destroyed. Key doors need the
 //              player's key.
 //   blastable  takes damage from the player's shots, showing damage frames,
-//              then explodes and stays open, showing its last frame.
+//              then explodes and stays open, showing its last frame. Ships
+//              and robots pass once the explosion is half way, as a door's.
 //   illusion   drawn but never solid; triggers can hide and show it.
 //   closed     drawn and always solid (shots and sight pass its holes).
 //
@@ -317,6 +318,7 @@ export class Doors {
 				}
 			} else if (type === 'blastable' && d.state === 'exploding') {
 				d.t = Math.min(d.play, d.t + dt);
+				if (d.t >= d.play / 2) this._setPassable(d, true); // (half way, as a door opening)
 				this._setFrame(d, d.from + Math.floor(d.t / d.play * (n - d.from)));
 				if (d.t >= d.play) { d.state = 'blasted'; this._setFrame(d, n - 1); this._setSolid(d, false); if (!n) this._setVisible(d, false); }
 			}

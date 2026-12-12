@@ -6,7 +6,7 @@
 // A steps file exports `async function ({ evaluate, shot, sleep })`:
 // evaluate(expr) runs JS in the page and returns its value, shot(name) saves a
 // screenshot, and sleep(ms) waits. The game is on window.game; game.start()
-// launches it without pointer lock. Headless game time runs about 3x slower
+// starts the level picked (game.settings) without pointer lock. Headless game time runs about 3x slower
 // than real time, and sound can't be heard.
 // If it fails with "webSocketDebuggerUrl", the browser didn't start: run it again.
 // Environment overrides: CDP_CHROME (the browser), CDP_OUT (screenshots and

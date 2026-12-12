@@ -112,6 +112,29 @@ export async function missionData(id) {
 	return m;
 }
 
+// Level `name`'s title (the level name its file's game info ends with), or
+// its name if it has none. In the browser only: it reads just those bytes of
+// the file (HTTP ranges: the header's game info offset, then the game info).
+export async function levelTitle(name) {
+	const bytes = async (from, n) => {
+		const res = await fetch(`${ASSETS}missions/${name}.rdl`, { headers: { Range: `bytes=${from}-${from + n - 1}` } });
+		if (!res.ok) throw new Error(`${ASSETS}missions/${name}.rdl: HTTP ${res.status}`);
+		const b = new Uint8Array(await res.arrayBuffer());
+		return res.status === 206 ? b : b.slice(from, from + n); // (a server that sends the whole file)
+	};
+	const info = new DataView((await bytes(12, 4)).buffer).getInt32(0, true);
+	const game = await bytes(info, 192), dv = new DataView(game.buffer), at = dv.getInt32(4, true);
+	if (dv.getUint16(2, true) < 14 || at >= game.length) return name;
+	const end = game.indexOf(0, at);
+	return new TextDecoder('latin1').decode(game.subarray(at, end < 0 ? game.length : end)).trim() || name;
+}
+
+// Level `name`'s sector: its place in its mission (1: the first, or not in one).
+export async function sectorOf(name) {
+	const m = await missionData(name.split('/')[0]).catch(() => null);
+	return Math.max(1, (m?.levels.indexOf(name) ?? -1) + 1);
+}
+
 // The level after `name` in its mission, or null: the last, or not in one.
 export async function nextLevel(name) {
 	const m = await missionData(name.split('/')[0]).catch(() => null);

@@ -15,14 +15,31 @@ python -m http.server 8000
 Then open <http://localhost:8000>. Any static server works, including the IIS
 setup in the parent folder.
 
+The intro screen's PLAY OFFLINE leads to the setup screen: pick a mission
+(each one listed in `assets/missions/list.txt`, by the name in its `.msn`) and
+the level to start on (by the title in its `.rdl`, read with an HTTP range
+request), then PLAY (or Enter): the level loads and the game starts, and the
+mission's later levels follow in order. Esc (or Pause) pauses: the ready
+screen is the setup screen without the picks; PLAY (or Enter, or Pause)
+carries on. ABORT (or Esc, on a menu) goes back a screen: from the setup
+screen to the intro, and from a game (once confirmed) to the setup screen.
+The picks and the settings (invert mouse Y, debug) are kept in the browser's local storage.
+
+The address says where you are, so it can be copied to come back:
+- no `#`: the intro;
+- `#offline`: the setup screen;
+- `#offline&level=descent/level05`: a game on that level (kept up to date as
+  the game goes on). Opened, it loads that level with the settings kept and
+  shows the ready screen (the browser lets the game have the mouse only after
+  a click or a key).
+
+Changing the `#` part by hand, or Back and Forward, reloads the page there.
+
 URL options:
-- `?sector=3` starts at the mission's third level.
-- `?level=level05` starts at the mission's level of that name and carries on;
-  `?level=chet/kicker` plays only `assets/missions/chet/kicker.rdl`.
 - `?seed=123` fixes the game's random numbers (robot aim, drops, timing).
 - `?px=1` sets the pixel ratio (default: the screen's, at most 1.5).
-- `?debug` turns on the debug keys (H, N, L: see Controls) and timings in the
-  console, offline and online.
+- `?debug` checks the debug setting: the debug keys (H, N, L: see Controls)
+  and timings in the console, offline and online.
 
 ## A ship destroyed
 
@@ -31,12 +48,12 @@ explosions going off on it, then blows up and spews what it carried, flying
 out from it and bouncing off the walls. The pilot watches from outside: from
 10 units (plus the ship's radius) away, moving out to 20 as it tumbles, where
 the walls allow; the game runs on meanwhile. From 4 seconds after the ship
-was destroyed, a click or a key (Esc pauses, as ever) brings a new ship at
-the pilot's start; the sector carries on. Offline, the robot generators then
-switch off and the robots left are mended (those destroyed stay destroyed).
+was destroyed, a new ship can start at the pilot's start; the sector carries
+on. Offline, the ready screen shows then, and PLAY brings the new ship; the
+robot generators switch off and the robots left are mended (those destroyed
+stay destroyed). Online, a click or a key (Esc pauses, as ever) brings it.
 A ship destroyed in the reactor's countdown is out of the sector: offline,
-the click or key goes on to the next one; online, it waits for the others to
-be out. What a ship spews stays until picked up:
+PLAY goes on to the next one; online, it waits for the others to be out. What a ship spews stays until picked up:
 
 - a shield and an energy, always;
 - a laser for each laser level above the first, the quad lasers, and each
@@ -69,7 +86,7 @@ Both:
   counts for the ship that shot it). Hostages are lost with the ship carrying
   them.
 - A destroyed ship's pilot gets a new one at its start (see above).
-- Each sector starts on the title screen, as offline. A ship can't be hurt
+- Each sector starts on the title screen. A ship can't be hurt
   until its pilot clicks to launch, nor for a moment after.
 - Ships collide, and their shots and blasts hurt each other as they hurt
   robots (in co-op, a ship destroyed by another scores nothing for it).
@@ -95,7 +112,8 @@ Then open <http://localhost:8080/?online> in two tabs. The server also
 serves the game's files. It restarts when its code changes, and open pages
 reload once it's back.
 
-- A new game starts on the first level, or the one `?level=` names.
+- A new game starts on the first level, or the one `?level=` names (its
+  path under `assets/missions`: `?level=descent/level05`).
 - `&lag=150&jitter=20` plays as if the server were further away: each
   message waits half of 150 ms, plus up to 20 ms more, each way.
 - `/status` on the server (not through IIS) lists the games, as the lobby
@@ -210,10 +228,11 @@ The importer (`src/levelimport.js`) handles the rest:
 | 1 – 5 | Laser, Vulcan, Spreadfire, Plasma, Fusion (hold to charge) |
 | 6 – 0 | Concussion, Homing, Proximity, Smart, Mega |
 | Tab | Automap (fly it with the same controls) |
-| Any key or click | Another ship, once destroyed (after 4 seconds) |
-| Enter | Play again after the last sector |
-| Y | Invert mouse Y |
-| H / N / L | Debug, with `?debug` in the URL: hitboxes / no-clip / full loadout |
+| Any key or click | Online: another ship, once destroyed (after 4 seconds) |
+| Esc | Pause (the ready screen) |
+| Pause | Pause; again, resume |
+| Enter | PLAY, on the setup and ready screens; play again after the last sector |
+| H / N / L | Debug, with the debug setting checked: hitboxes / no-clip / full loadout |
 
 The exit autopilot rolls the ship level with the floor as it flies out.
 Each hostage on board when the ship exits the mine scores 20,000 points;
@@ -241,7 +260,7 @@ hostages are lost with the ship.
 | `src/data.js` | Loads `assets/gamedata.json` and the levels through one reader (`fetch` in the browser; `setAssetReader` swaps it). The `textures` table maps the levels' texture ids to image files, with `frame_time` and `frames` for animations. `playableLevel` adds the wall properties (glow, sound, damage). No DOM or three.js. |
 | `src/textures.js` | Loads the level textures from `assets/textures/` and animates them. Also draws the glow sprite. |
 | `src/audio.js` | Sound effects, from the sound files `gamedata.json` lists. |
-| `src/hud.js`, `src/input.js`, `src/main.js` | HUD, input, and the page: the game loop, drawing, and how a sector looks and sounds (title, countdown, exit flight, mine blast). The game runs in fixed steps, 60 a second, each from one command (`readCommand`); the camera is drawn between the last two steps. Offline the page runs the room itself; online a step is the ship's flight, sent to the server, and the title screen shows the lobby first. |
+| `src/hud.js`, `src/input.js`, `src/main.js` | HUD, input, and the page: the game loop, drawing, and how a sector looks and sounds (menus, countdown, exit flight, mine blast). The game runs in fixed steps, 60 a second, each from one command (`readCommand`); the camera is drawn between the last two steps. Offline the page runs the room itself; online a step is the ship's flight, sent to the server, and the title screen shows the lobby first. |
 | `src/room.js` | A running level, stepped in fixed ticks: its ships (each flown by its pilot's commands), robots, shots, doors, matcens, pickups, the reactor's countdown and the exit, under co-op or anarchy rules (`RULES`). Its random numbers come from its seed. It runs in the page offline and on the server online, one for each game; there its sounds, effects and HUD messages become events sent to the pages. |
 | `src/net/protocol.js` | The messages between a page and the server, all in binary but the lobby's: commands up, two to a message; snapshots down: what changed of the ship's own state, what changed in the room since the last one (positions in 16 bits across the level), and the events (sound file names and messages sent once, then by number). Robots over 300 units from the ship are sent an eighth as often. |
 | `src/net/mirror.js` | Online, the page's room kept as the server's from its snapshots, in the same lists the room keeps offline, so it's drawn the same way. Robots and the other ships are drawn 100 ms behind, between snapshots; shots fly on to the ship's own time, ahead of the server's: the page's own fired shots give way to the server's, and others' new ones ease in from the gun. |

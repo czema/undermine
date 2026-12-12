@@ -21,7 +21,7 @@
 // flying in the mine (ended), or when the mine blows.
 import * as THREE from 'three';
 import { Player } from './player.js';
-import { gameData, levelData, playableLevel } from './data.js';
+import { gameData, levelData, playableLevel, sectorOf } from './data.js';
 import { levelCollision } from './collision.js';
 import { mulberry32, powerupKind } from './levelutil.js';
 import { loadNamedTextures, loadSpriteClip, loadClipFrames, loadFrameTexture } from './textures.js';
@@ -134,7 +134,7 @@ export class Room {
 	// The room for level `name` (data.js levelData: descent/level01), loaded.
 	static async open(name, env, opts) {
 		const room = new Room(env, opts);
-		await room.load(name);
+		await room.load(name, await sectorOf(name)); // (the sector: its place in its mission)
 		return room;
 	}
 

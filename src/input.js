@@ -43,7 +43,7 @@ export class Input {
 	}
 
 	requestLock() {
-		this.el.requestPointerLock?.();
+		this.el.requestPointerLock?.()?.catch(() => {}); // (refused: too soon after Esc, say; the menu stays up)
 	}
 
 	down(code) { return this.keys.has(code); }
