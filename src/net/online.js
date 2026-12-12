@@ -15,7 +15,7 @@
 // waits half of `lag` ms, plus up to `jitter` more at random, each way.
 import * as THREE from 'three';
 import { TICK } from '../room.js';
-import { packCommand, readSnapshot, placeOwn, placeYou } from './protocol.js';
+import { packCommand, packCommands, commandAsRead, readSnapshot, newState, boxOf, placeOwn, placeYou } from './protocol.js';
 import { Mirror } from './mirror.js';
 import { Arsenal } from '../weapons.js';
 
@@ -115,13 +115,14 @@ export class Online {
 		this.latest = null;
 		this.life = -1;
 		this.pending.length = 0;
+		this.state = newState(boxOf(room)); // (the server starts this level's snapshots afresh)
 		this._send(JSON.stringify({ ready: this.level }));
 		return new Promise(resolve => { this.firstState = resolve; });
 	}
 
 	_snapshot(data) {
 		this.stats.received += data.byteLength;
-		const snap = readSnapshot(data);
+		const snap = readSnapshot(data, this.state);
 		const sample = snap.tick - ticksNow();
 		this.offset = this.offset === null ? sample : this.offset + (sample - this.offset) * 0.05;
 		this.mirror.apply(snap);
@@ -132,13 +133,17 @@ export class Online {
 
 	// A step's command (main.js readCommand), with `q`, the ship's
 	// orientation as the page flies it: kept to fly again, and sent (flush).
+	// Its orientation and thrust become as the server will read them, so the
+	// page flies exactly what the server does.
 	command(cmd, q) {
 		cmd.seq = ++this.seq;
 		cmd.view = Math.round(this.view);
 		cmd.q = q.toArray();
+		const packed = packCommand(cmd), read = commandAsRead(packed);
+		Object.assign(cmd, { q: read.q, thrust: read.thrust });
 		this.pending.push(cmd);
 		if (this.pending.length > KEEP) this.pending.shift();
-		this.outbox.push(packCommand(cmd));
+		this.outbox.push(packed);
 	}
 
 	// A step's command fired from `ship` (after its flight; `enemies`: the
@@ -159,9 +164,10 @@ export class Online {
 		for (let i = n; i < list.length; i++) Object.assign(list[i], { id: -list[i].id, predicted: true, from: list[i].pos.clone(), t0: at }); // (ids apart from the server's)
 	}
 
+	// The commands waiting, sent two at a time (30 messages a second).
 	flush() {
-		if (!this.outbox.length) return;
-		this._send(JSON.stringify({ c: this.outbox }));
+		if (this.outbox.length < 2) return;
+		this._send(packCommands(this.outbox));
 		this.outbox = [];
 	}
 

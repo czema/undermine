@@ -14,7 +14,7 @@ process.env.WORKERS = '0';
 await import('../server/main.js');
 const { rooms } = await import('../server/rooms.js');
 const { Online } = await import('../src/net/online.js');
-const { readCommand, BUTTONS } = await import('../src/net/protocol.js');
+const { readCommand, packCommands, readCommands, BUTTONS } = await import('../src/net/protocol.js');
 const { Room, TICK } = await import('../src/room.js');
 const { Player } = await import('../src/player.js');
 const { LASER_LEVELS, VULCAN_MAX, SECONDARIES } = await import('../src/weapons.js');
@@ -88,6 +88,12 @@ await test('the server takes only well-formed commands', () => {
 	const c = readCommand([1, 0, 0, 0, 0, 1.5, 3, 0, 4, bit('boost') | bit('fire') | bit('noclip') | bit('waiting') | flare(2), 2]);
 	assert.deepEqual([c.q, c.thrust, c.boost, c.fire, c.missile, c.noclip, c.loadout, c.waiting, c.flare, c.select],
 		[[0, 0, 0, 1], [0.6, 0, 0.8], true, true, false, true, false, true, 2, 2]);
+	// In binary, two at a time; a message of the wrong length is none.
+	const two = packCommands([ok, [2, 5, 0, 0.6, 0, 0.8, 0, 0, -1, bit('fire'), -1]]);
+	assert.deepEqual(readCommands(two).map(c => [c.seq, c.view, c.fire, c.select]), [[1, 0, true, 2], [2, 5, true, -1]]);
+	assert.ok(Math.abs(readCommands(two)[1].q[1] - 0.6) < 1e-4);
+	assert.deepEqual(readCommands(two.slice(0, -1)), []);
+	assert.deepEqual(readCommands(new Uint8Array(0)), []);
 });
 
 await test('a game that isn\'t there is refused', async () => {

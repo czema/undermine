@@ -90,12 +90,14 @@ setInterval(() => {
 
 // A page: { list: true } for the lobby; { join: { game } } into that one,
 // or { join: { rules, new, level } }: quick match (one with room, or a new
-// one), or always a new one (starting on `level`, if given). Then its commands and the rest go to its room.
+// one), or always a new one (starting on `level`, if given). Then its
+// commands (binary) and the rest go to its room.
 const wss = new WebSocketServer({ server, path: '/play', maxPayload: 1 << 16 });
 wss.on('connection', ws => {
 	let page = null;
 	const refuse = m => { ws.send(JSON.stringify(m)); ws.close(); };
-	ws.on('message', data => {
+	ws.on('message', (data, binary) => {
+		if (binary) { if (page) page.game.host.send({ from: page.id, commands: new Uint8Array(data) }); return; } // (a copy)
 		let m;
 		try { m = JSON.parse(data); } catch { ws.close(1003, 'not JSON'); return; }
 		if (page) { page.game.host.send({ from: page.id, m }); return; }

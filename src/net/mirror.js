@@ -15,9 +15,11 @@ import * as THREE from 'three';
 import { TICK } from '../room.js';
 import { powerupKind } from '../levelutil.js';
 import { robotShots, shotModel } from '../enemies.js';
-import { HOSTAGE, roomFlags, playArg } from './protocol.js';
+import { HOSTAGE, roomFlags, playArg, SNAPSHOT_EVERY, FAR, FAR_EVERY } from './protocol.js';
 
 const KEEP = 40; // snapshots kept to draw between (over a second)
+const NET_KEEP = 8; // a robot's newest numbers kept to draw between (back past INTERP, net/online.js, with room to spare)
+const FAR_EASE = 0.5; // seconds (about) a robot takes to settle to drawing further behind, or back
 const EASE_IN = 0.2;  // seconds
 const UNMATCHED = 30; // ticks a shot the page fired is kept without the server's (one the server didn't fire)
 const MAX_SKEW = 30;
@@ -45,7 +47,7 @@ export class Mirror {
 		this.self = self;
 		this.robots = new Map(); // id -> the robot (in room.enemies.list)
 		this.now = { robots: new Map(), ships: new Map() }; // id -> the newest numbers
-		this.snaps = [];         // { tick, robots, ships }: as they were at each snapshot, oldest first
+		this.snaps = [];         // { tick, ships }: as they were at each snapshot, oldest first
 		this.stats = null;       // shots' weapons: 'owner:weapon id' -> weaponStats
 		this.skew = 0;           // ticks the ship's tick is further ahead than net/online.js reckons (see apply)
 		for (const mesh of this.meshes.values()) mesh.removeFromParent();
@@ -66,6 +68,8 @@ export class Mirror {
 			if (d[7] & 2 && !e.dying) { e.dying = {}; enemies.showDying(e); }
 			e.cloak = d[8] / 255;
 			this.now.robots.set(id, d);
+			(e.net ??= []).push({ tick: snap.tick, d }); // (frame)
+			if (e.net.length > NET_KEEP) e.net.shift();
 		}
 		for (const id of k.robots.gone) {
 			const e = this.robots.get(id);
@@ -130,7 +134,7 @@ export class Mirror {
 		for (const { id, d } of k.matcens.put) if (room.matcens.list[id]) room.matcens.list[id].on = !!d[0];
 		for (const { d } of k.room.put) Object.assign(room, { countdown: d[0] }, roomFlags(d[1]));
 		for (const [target, method, ...args] of snap.events) this.play[target]?.[method]?.(...args.map(playArg));
-		this.snaps.push({ tick: snap.tick, robots: new Map(this.now.robots), ships: new Map(this.now.ships) });
+		this.snaps.push({ tick: snap.tick, ships: new Map(this.now.ships) });
 		if (this.snaps.length > KEEP) this.snaps.shift();
 	}
 
@@ -162,10 +166,6 @@ export class Mirror {
 			if (b < 0) b = snaps.length - 1; // (none that new yet: the newest, held)
 			const A = snaps[Math.max(0, b - 1)], B = snaps[b];
 			const k = B.tick > A.tick ? THREE.MathUtils.clamp((view - A.tick) / (B.tick - A.tick), 0, 1) : 1;
-			for (const [id, e] of this.robots) {
-				const d = B.robots.get(id);
-				if (d) between(e.position, e.mesh.quaternion, A.robots.get(id) ?? d, d, k);
-			}
 			for (const [id, mesh] of this.meshes) if (!B.ships.has(id)) { mesh.removeFromParent(); this.meshes.delete(id); }
 			if (model) for (const [id, d] of B.ships) {
 				let mesh = this.meshes.get(id);
@@ -192,6 +192,7 @@ export class Mirror {
 				}
 			}
 		}
+		this.drawRobots(view, dt);
 		const world = this.room.world;
 		for (let i = projectiles.list.length - 1; i >= 0; i--) {
 			const p = projectiles.list[i];
@@ -210,6 +211,27 @@ export class Mirror {
 		for (const p of pickups.list) {
 			if (p.to) p.object.position.lerp(p.to, 1 - Math.exp(-dt / PICKUP_EASE));
 			pickups.face(p);
+		}
+	}
+
+	// Each robot between the numbers it was last sent (e.net), at tick
+	// `view`; one far from the page's ship (sent less often: FAR) up to FAR_EVERY
+	// snapshots later than that (e.lag, easing to it and back), so there's
+	// always newer numbers to move it towards. Numbers held unchanged for a
+	// while (it was still) count from a snapshot before the new ones.
+	drawRobots(view, dt) {
+		const me = this.room.pickups.viewer?.position;
+		for (const e of this.robots.values()) {
+			const h = e.net;
+			if (!h) continue;
+			const last = h.at(-1).d, far = !!me && Math.hypot(last[0] - me.x, last[1] - me.y, last[2] - me.z) > FAR;
+			const gap = SNAPSHOT_EVERY * (far ? FAR_EVERY : 1);
+			e.lag = (e.lag ?? 0) + ((gap - SNAPSHOT_EVERY) - (e.lag ?? 0)) * Math.min(1, dt / FAR_EASE);
+			const t = view - e.lag;
+			let i = h.length - 1;
+			while (i > 0 && h[i].tick > t) i--;
+			const a = h[i], b = h[i + 1] ?? a, from = Math.max(a.tick, b.tick - gap);
+			between(e.position, e.mesh.quaternion, a.d, b.d, b.tick > from ? THREE.MathUtils.clamp((t - from) / (b.tick - from), 0, 1) : 1);
 		}
 	}
 }

@@ -7,13 +7,10 @@
 import './env.js';
 import { parentPort, isMainThread } from 'node:worker_threads';
 const { Room, TICK } = await import('../src/room.js');
-const { readCommand, packYou, packRoom, writeSnapshot, sendArg } = await import('../src/net/protocol.js');
+const { readCommands, packYou, packRoom, writeSnapshot, sendArg, SNAPSHOT_EVERY, FAR, FAR_EVERY } = await import('../src/net/protocol.js');
 const { levelData } = await import('../src/data.js');
 
-const SNAPSHOT_EVERY = 2; // ticks: 30 snapshots a second
 const END_HOLD = 7;       // seconds from the sector's end to the next (the pages' ride out, or the blast)
-const FAR = 200;          // robots further than this from a ship are sent it FAR_EVERY times less often
-const FAR_EVERY = 8;
 const MAX_EVENTS = 500;   // a page's events waiting, at most
 const FIRST = 'level01';  // where a game starts, unless it's given another level
 export const log = text => console.log(new Date().toISOString().slice(11, 19), text);
@@ -61,7 +58,8 @@ const tell = (p, m) => post({ to: p.id, data: JSON.stringify(m) });
 const info = room => post({ info: { id: room.key, level: room.name, depth: room.depth, over: !!room.over } });
 
 // What main.js asks: { open: { id, rules, level } }, { join: { id, ship } },
-// { leave: { id, ship } }, { from: ship, m } (a page's message), { busy: ship, v }.
+// { leave: { id, ship } }, { from: ship, m } (a page's message) or { from:
+// ship, commands } (its commands, packed), { busy: ship, v }.
 const ships = new Map(); // ship id -> its pilot, in a room here
 export function host(send) {
 	post = send;
@@ -101,12 +99,10 @@ export function host(send) {
 			const pilot = ships.get(msg.from), m = msg.m;
 			if (!pilot) return;
 			const room = pilot.room;
-			if (Array.isArray(m.c)) {
-				for (const a of m.c.slice(0, 60)) {
-					const c = readCommand(a);
-					if (c) room.command(pilot, c);
-				}
-			} else if (m.ready !== undefined && m.ready === room.name && room.level) {
+			// Commands only once the page has the room's level: until then they're
+			// for its last ship (the ride out), and would turn the new one.
+			if (msg.commands) { if (pilot.ready) for (const c of readCommands(msg.commands)) room.command(pilot, c); }
+			else if (m.ready !== undefined && m.ready === room.name && room.level) {
 				// The page has the room's level: from its next snapshot, all of the room.
 				Object.assign(pilot, { ready: true, sent: {}, events: [] });
 			}
