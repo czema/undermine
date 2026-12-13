@@ -386,6 +386,7 @@ export class Enemies {
 		this.debris = []; // pieces of destroyed robots (_breakUp)
 		this.reactor = null; // the live reactor, if any
 		this.ships = []; // the room's ships in play (update)
+		this.shipTargets = false; // anarchy: ships are targets too (bestTarget), set by the room
 		this.flow = null;
 		this.flowTimer = 0;
 		this._paths = new Map(); // segment -> path distances to it (_distTo)
@@ -536,11 +537,13 @@ export class Enemies {
 	}
 
 	// Enemy most aligned with `dir` from `from`, within range and visible
-	// (not cloaked, nor a boss fading out or in).
-	bestTarget(from, dir, minDot, range) {
+	// (not cloaked, nor a boss fading out or in). In anarchy (shipTargets),
+	// the other ships in play count too, but for `self`.
+	bestTarget(from, dir, minDot, range, self = null) {
 		let best = null, bestDot = minDot;
-		for (const e of this.list) {
-			if (e.dead || e.def.cloaked || e.cloak > 0) continue;
+		const ships = this.shipTargets ? this.ships.filter(s => s !== self && s.alive) : [];
+		for (const e of [...this.list, ...ships]) {
+			if (e.dead || e.def?.cloaked || e.cloak > 0) continue;
 			_w.subVectors(e.position, from);
 			const d = _w.length();
 			if (d > range || d < 1e-3) continue;

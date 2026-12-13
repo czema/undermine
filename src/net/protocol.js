@@ -179,18 +179,22 @@ const YOU_GROUPS = [[0, 6], [6, 8], [8, 9], [9, 14, 13], [14, 20], [20, YOU.leng
 const SHIP_FLAGS = ['alive', 'charging', 'exited', 'quad'], KEY_NAMES = ['blue', 'red', 'gold'];
 const bits = (names, has) => names.reduce((b, k, i) => b | (has(k) ? 1 << i : 0), 0);
 
+// A lock's id: a robot's, or a ship's past SHIP_LOCK (anarchy).
+const SHIP_LOCK = 2 ** 31;
+const lockId = t => !t ? 0 : t.isShip ? SHIP_LOCK + t.id : t.id;
+
 export function packYou(s, a, life) {
 	return [...s.position.toArray(), ...s.velocity.toArray(), s.flown, s.energy, s.segment, ...s.quaternion.toArray(), life,
 		s.shields, s.invuln, s.invulnerable, s.cloak, s.hurtTimer, a.charge,
 		bits(SHIP_FLAGS, k => s[k]), s.primaries.reduce((b, on, i) => b | (on ? 1 << i : 0), 0), s.laserLevel, s.vulcanAmmo, ...s.secondary,
-		s.hostages, s.score, bits(KEY_NAMES, k => s.keys.has(k)), a.primary, a.secondary, a.lockTarget?.id ?? 0];
+		s.hostages, s.score, bits(KEY_NAMES, k => s.keys.has(k)), a.primary, a.secondary, lockId(a.lockTarget)];
 }
 
 // Ship `s` (and `a`, its guns' state: { primary, secondary, charge,
 // lockTarget }) as `you` has it, but for its position, velocity, segment,
-// flown and energy (placeOwn) and its orientation; `robot(id)`: the robot
-// locked on to. Returns its life.
-export function placeYou(s, a, you, robot) {
+// flown and energy (placeOwn) and its orientation; `robot(id)` and
+// `ship(id)`: the robot or ship locked on to. Returns its life.
+export function placeYou(s, a, you, robot, ship) {
 	let i = 14;
 	[s.shields, s.invuln, s.invulnerable, s.cloak, s.hurtTimer, a.charge] = you.slice(i, i += 6);
 	const flags = you[i++];
@@ -203,7 +207,7 @@ export function placeYou(s, a, you, robot) {
 	const keys = you[i++];
 	s.keys = new Set(KEY_NAMES.filter((_, j) => keys & 1 << j));
 	[a.primary, a.secondary] = you.slice(i, i += 2);
-	a.lockTarget = you[i] ? robot(you[i]) : null;
+	a.lockTarget = !you[i] ? null : you[i] >= SHIP_LOCK ? ship(you[i] - SHIP_LOCK) : robot(you[i]);
 	return you[13];
 }
 export function placeOwn(s, you) {

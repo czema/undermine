@@ -258,12 +258,13 @@ export class Projectiles {
 	}
 
 	update(dt, ships, enemies) {
-		// The homing warning while a robot's homing shot is after a ship, as
+		// The homing warning while a homing shot (a robot's, or in anarchy a
+		// ship's) is after a ship, as
 		// the original's: faster the nearer the nearest is, every distance /
 		// HOMING_WARN_SCALE seconds, between HOMING_WARN_FASTEST and 1.
 		for (const ship of ships) {
 			let near = Infinity;
-			for (const p of this.list) if (p.owner === 'enemy' && p.homing === ship) near = Math.min(near, p.pos.distanceTo(ship.position));
+			for (const p of this.list) if (p.homing === ship) near = Math.min(near, p.pos.distanceTo(ship.position));
 			if (near < Infinity) {
 				ship.homingWarn -= dt;
 				if (ship.homingWarn <= 0) {
@@ -396,13 +397,14 @@ export class Projectiles {
 		p.ticks = (p.ticks ?? 0) + 1;
 		if (p.homing && !this._trackable(p, p.homing, TRACK_DOT)) p.homing = false; // lost: looking again
 		if (!p.homing && p.ticks % ACQUIRE_EVERY === 0) {
-			// A robot's: the nearest ship it can follow; a ship's: the robot nearest its nose.
+			// A robot's: the nearest ship it can follow; a ship's: the robot (in anarchy, or
+			// other ship) nearest its nose.
 			let near = null;
 			if (p.owner === 'enemy') for (const s of ships) {
 				const d = p.pos.distanceTo(s.position);
 				if (d <= ACQUIRE_RANGE && (!near || d < p.pos.distanceTo(near.position)) && this._trackable(p, s, ACQUIRE_DOT)) near = s;
 			}
-			p.homing = (p.owner === 'enemy' ? near : enemies.bestTarget(p.pos, p.fwd, ACQUIRE_DOT, ACQUIRE_RANGE)) || false;
+			p.homing = (p.owner === 'enemy' ? near : enemies.bestTarget(p.pos, p.fwd, ACQUIRE_DOT, ACQUIRE_RANGE, p.ship)) || false;
 		}
 		const heading = _b.copy(p.vel).normalize();
 		if (p.homing) {
@@ -501,7 +503,8 @@ export class Projectiles {
 		const sees = t => t.position.distanceTo(at) < BURST_RANGE && this.world.lineClear(at, t.position);
 		const near = (p.owner === 'enemy'
 			? ships.filter(s => s.alive && !s.cloaked && sees(s))
-			: enemies.list.filter(e => !e.dead && sees(e))).slice(0, BURST_TARGETS);
+			: [...enemies.list.filter(e => !e.dead && sees(e)),
+				...(enemies.shipTargets ? ships.filter(s => s !== p.ship && s.alive && !s.cloaked && sees(s)) : [])]).slice(0, BURST_TARGETS);
 		for (let k = 0; k < count; k++) {
 			const target = near.length ? near[Math.floor(this.rand() * near.length)] : false;
 			const dir = randomUnit(new THREE.Vector3(), this.rand);
@@ -604,9 +607,9 @@ export class Arsenal {
 			this.select(p ? 'primary' : 'secondary', p ? cmd.select : cmd.select - PRIMARIES.length, player);
 		}
 
-		// Homing secondaries lock on to the robot in the sights.
+		// Homing secondaries lock on to the robot (in anarchy, or ship) in the sights.
 		const sec = this.weapons.get(SECONDARIES[this.secondary].weapon);
-		this.lockTarget = player.alive && sec?.homing ? enemies.bestTarget(player.position, player.forward(_d), 0.93, 200) : null;
+		this.lockTarget = player.alive && sec?.homing ? enemies.bestTarget(player.position, player.forward(_d), 0.93, 200, player) : null;
 		if (!player.alive) { this.charge = -1; player.charging = false; return; }
 
 		const w = PRIMARIES[this.primary];

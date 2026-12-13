@@ -164,6 +164,8 @@ export class Online {
 		const had = [ship.energy, ship.vulcanAmmo, ...ship.secondary];
 		_v.copy(ship.velocity); _s.copy(ship.spin);
 		this.arsenal.update(TICK, cmd, ship, enemies);
+		// (A lock on another ship, in anarchy, is the server's: the page has only their meshes.)
+		if (!this.arsenal.lockTarget && this.server.lockTarget?.isMesh) this.arsenal.lockTarget = this.server.lockTarget;
 		const used = [had[0] - ship.energy, had[1] - ship.vulcanAmmo, ...ship.secondary.map((c, i) => had[i + 2] - c)];
 		if (used.some(u => u !== 0)) cmd.used = used;
 		_v.subVectors(ship.velocity, _v); _s.subVectors(ship.spin, _s);
@@ -193,7 +195,7 @@ export class Online {
 		while (this.pending.length && this.pending[0].seq <= snap.ack) this.pending.shift();
 		this.lead += (this.pending.length - this.lead) * 0.1;
 		const sv = this.server, a = this.arsenal;
-		const life = placeYou(ship, sv, snap.you, id => this.mirror.robots.get(id) ?? null);
+		const life = placeYou(ship, sv, snap.you, id => this.mirror.robots.get(id) ?? null, id => this.mirror.meshes.get(id) ?? null);
 		// The weapons selected are the server's, but for a switch it hasn't flown yet.
 		if (!this.pending.some(c => c.select >= 0)) { a.primary = sv.primary; a.secondary = sv.secondary; }
 		if (life !== this.life) {

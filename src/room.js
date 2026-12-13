@@ -187,7 +187,7 @@ export class Room {
 		enemies.headless = !!env.headless;
 		enemies.passable = (seg, side) => !doors.blocksPassage(seg, side);
 		enemies.onReactorDestroyed = () => this._reactorDestroyed();
-		enemies.noScore = this.rules === 'anarchy';
+		enemies.noScore = enemies.shipTargets = this.rules === 'anarchy';
 		const matcens = new Matcens(level, enemies, env.effects, env.sfx, rand);
 		if (this.rules !== 'anarchy') doors.onMatcen = seg => matcens.trigger(seg);
 		doors.onExit = ship => this._exit(ship);
