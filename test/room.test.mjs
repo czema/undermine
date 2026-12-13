@@ -328,11 +328,14 @@ await test('difficulty: the data\'s column for robots, and the countdown 30 + 15
 
 await test('anarchy: the reactor can\'t be hurt until reactorSafe minutes are up (-1: ever)', async () => {
 	const ar = await Room.open('descent/level01', env(), { seed: 3, rules: 'anarchy', reactorSafe: 5 });
-	ar.join(1);
+	const s = ar.join(1).ship;
 	run(ar, 0.1);
-	ar.enemies.reactor.damage(1e6);
+	messages.delete(1);
+	ar.enemies.reactor.damage(1e6, null, null, s);
+	ar.enemies.reactor.damage(1e6, null, null, s); // (told once)
 	run(ar, TICK);
 	assert.ok(ar.enemies.reactor && !ar.counting);
+	assert.deepEqual(messages.get(1), ['REACTOR INVULNERABLE<small>FOR 05:00</small>'], "its pilot told it's safe");
 	ar.startedAt -= 5 * 60;
 	run(ar, TICK);
 	ar.enemies.reactor.damage(1e6);
@@ -368,6 +371,21 @@ await test('anarchy: the reactor is destroyed at the time limit, and at the kill
 	b.damage(1e6, true, a);
 	run(ar, TICK * 2);
 	assert.ok(ar.kills === 2 && ar.counting);
+	assert.deepEqual([a.kills, a.deaths, b.kills, b.deaths, b.totalDeaths], [2, 0, 0, 2, 2], 'kills and deaths');
+	await ar.load('descent/level01', 1);
+	assert.deepEqual([b.deaths, b.totalDeaths], [0, 2], "the level's deaths start over; the room's don't");
+});
+
+await test("the host's NEXT LEVEL destroys the reactor, whatever the limits; the room says the host did", async () => {
+	const co = await Room.open('descent/level01', env(), { seed: 3 });
+	co.join(1);
+	run(co, 1);
+	assert.ok(co.enemies.reactor && !co.counting && !co.byHost);
+	co.endLevel();
+	run(co, TICK * 2);
+	assert.ok(!co.enemies.reactor && co.counting && co.byHost);
+	await co.load('descent/level01', 1);
+	assert.ok(!co.byHost && !co.counting);
 });
 
 await test('homing missiles picked up with none on board switch from concussion; out of a kind, the next lower one (never bombs)', async () => {

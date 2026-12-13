@@ -13,6 +13,7 @@ import { robotShots, shotModel, modelCopy, paintShip } from './enemies.js';
 import { DIFFICULTIES, DEFAULT_DIFFICULTY } from './robots.js';
 import { Room, RULES, TICK, MINE_GRACE, HOSTAGE_SCORE, RESPAWN, SHIP_DYING } from './room.js';
 import { Online } from './net/online.js';
+import { cleanName, NAME_MAX } from './net/protocol.js';
 import { Hud } from './hud.js';
 import { Hitboxes } from './hitboxes.js';
 import { Automap } from './automap.js';
@@ -94,6 +95,7 @@ const game = {
 // online it runs on the server, and this room holds what's drawn of it
 // (net/mirror.js).
 const room = new Room({ scene, effects, sfx, hud, glow }, { seed: game.seed, mirror: !!net, solo: !net });
+game.room = room; // (the HUD's clock)
 const pilot = net ? null : room.join(0, player);
 if (net) {
 	player.predicted = true;
@@ -284,10 +286,12 @@ function launch() {
 // join one), the setup screen (offline: the mission and level, then PLAY),
 // the ready screen (paused, or offline the ship destroyed: PLAY carries on),
 // and online the waiting room (room: showRoom). ABORT goes back a screen
-// (in a game, once confirmed); Enter is PLAY, Esc is ABORT.
+// (in a game, once confirmed); Enter is PLAY; Esc is PLAY on the ready
+// screen, and back to the foyer from the setup screen. Online, the game's
+// host also has NEXT LEVEL on the ready screen (#admin).
 const overlay = document.getElementById('overlay');
 const confirmEl = document.getElementById('confirm'), errorEl = document.getElementById('error');
-const playEl = overlay.querySelector('[data-do="play"]');
+const playEl = overlay.querySelector('[data-do="play"]'), adminEl = document.getElementById('admin');
 const MENUS = ['intro', 'setup', 'room', 'paused'];
 let testing = false; // (game.start: no pointer lock)
 let pausedAt = 0;
@@ -301,6 +305,10 @@ function setState(s) {
 	overlay.style.display = MENUS.includes(s) ? 'flex' : 'none';
 	for (const el of overlay.querySelectorAll('[data-on]')) el.hidden = !el.dataset.on.split(' ').includes(s);
 	confirmEl.hidden = true;
+	if (s === 'paused') {
+		adminEl.hidden = !(net && roomNow?.host === net.id);
+		adminEl.querySelector('button').disabled = room.counting || !!room.ended; // (the level already ending)
+	}
 	document.body.classList.toggle('menu', MENUS.includes(s)); // (no HUD)
 	document.body.classList.toggle('launching', s === 'title'); // (the view dimmed, as the pause screen dims it)
 }
@@ -320,6 +328,29 @@ addEventListener('hashchange', () => location.reload());
 // The settings' checkboxes, and the mission and level picked (the setup
 // screen's, and the waiting room's): every mission in list.txt, read when
 // they first show, and each level by its title (data.js levelTitle).
+// The player's name, top right on the foyer: the pencil turns it into a
+// box to type a new one in (Enter or leaving it keeps it; Esc doesn't).
+const nameEl = document.getElementById('name'), nameBox = document.getElementById('nameBox');
+nameEl.textContent = settings.name;
+nameBox.maxLength = NAME_MAX * 2; // (code units: an emoji is two; cleanName counts it one)
+function editName(on) {
+	nameEl.hidden = on;
+	nameBox.hidden = !on;
+	if (on) { nameBox.value = settings.name; nameBox.focus(); nameBox.select(); }
+}
+function nameDone(keep) {
+	if (nameBox.hidden) return;
+	if (keep) { settings.name = cleanName(nameBox.value) || settings.name; saveSettings(); }
+	nameEl.textContent = settings.name;
+	editName(false);
+}
+document.getElementById('nameEdit').onclick = () => nameBox.hidden ? editName(true) : nameDone(true);
+nameBox.onkeydown = e => {
+	if (e.code === 'Enter' || e.code === 'NumpadEnter') nameDone(true);
+	if (e.code === 'Escape') nameDone(false);
+};
+nameBox.onblur = () => nameDone(true);
+
 function saveSettings() {
 	localStorage.setItem('undermine', JSON.stringify(settings));
 	player.invertY = settings.invertY;
@@ -327,7 +358,7 @@ function saveSettings() {
 }
 // Debug, the keys (H, N, L) and the console's timings and whereabouts:
 // offline, with DEBUG checked; online, in a debug game (its host's pick).
-const debugOn = () => net ? !!roomNow?.debug : settings.debug;
+const debugOn = () => net ? !!roomNow?.debugNow : settings.debug;
 for (const box of overlay.querySelectorAll('[data-setting]')) {
 	box.checked = settings[box.dataset.setting];
 	box.onchange = () => { settings[box.dataset.setting] = box.checked; saveSettings(); };
@@ -415,6 +446,7 @@ overlay.addEventListener('click', e => {
 	else if (act === 'yes') quit();
 	else if (act === 'no') confirmEl.hidden = true;
 	else if (act === 'kick') net.send({ kick: Number(e.target.dataset.ship) });
+	else if (act === 'endLevel') { net.send({ endLevel: true }); play(); } // (back in, to see it go)
 });
 // ABORT: from the setup screen, back to the intro; in a game, asked first
 // (then the setup screen).
@@ -433,7 +465,11 @@ addEventListener('keydown', e => {
 	}
 	if (!MENUS.includes(game.state) || e.target.type === 'text') return;
 	// (Not the Esc that paused: the browser may pass it on as it lets the mouse go.)
-	if (e.code === 'Escape' && performance.now() - pausedAt > 300) { if (confirmEl.hidden) abort(); else confirmEl.hidden = true; }
+	if (e.code === 'Escape' && performance.now() - pausedAt > 300) {
+		if (!confirmEl.hidden) confirmEl.hidden = true;
+		else if (game.state === 'setup') setState('intro');
+		else if (game.state === 'paused') play();
+	}
 	if (e.code !== 'Enter' || !confirmEl.hidden) return;
 	e.preventDefault(); // (not a focused button's click too)
 	play();
@@ -514,11 +550,12 @@ async function join() {
 }
 
 // The waiting room: the game's players, each with what it's doing (server/
-// rooms.js status), and the next level's mode, mission and level, who may
+// rooms.js status) and its kills and deaths (the last level's, all the
+// game's), and the next level's mode, mission and level, who may
 // join (and the password) and how many, and whether it's a debug game, and
 // the mode's own: co-op's difficulty, anarchy's rules (room.js); its
-// host picks them (the others see them; the mode, debug and how many only
-// before the game starts; only the host sees DEBUG, everyone DEBUG ROOM), may remove a player, and starts it (PLAY: START, or NEXT LEVEL
+// host picks them (the others see them; the mode and how many only
+// before the game starts; debug from the next level; only the host sees DEBUG, everyone DEBUG ROOM), may remove a player, and starts it (PLAY: START, or NEXT LEVEL
 // once the room says it's ready). The countdown shows while ships are still
 // in the mine. The page's address is the game's, with its password: copied,
 // an invite.
@@ -529,7 +566,8 @@ for (const el of setEls) el.onchange = () => net.send({ set: { [el.dataset.set]:
 let roomNow = null;
 function showRoom(r) {
 	roomNow = r;
-	document.body.classList.toggle('debug', r.debug); // (DEBUG ROOM, and the HUD's DEBUG)
+	document.body.classList.toggle('debug', r.debugNow); // (the HUD's DEBUG, and the debug keys' help: the level playing's)
+	document.body.classList.toggle('debugNext', r.debug); // (DEBUG ROOM: the host's pick, from the next level)
 	// The address: an invite (#online&game=482915&password=ABC123).
 	setRoute(`#online&game=${net.game}${r.policy === 'restricted' ? `&password=${encodeURIComponent(r.password)}` : ''}`, true);
 	if (game.state !== 'room') return;
@@ -537,14 +575,15 @@ function showRoom(r) {
 	playersEl.replaceChildren();
 	for (const p of r.players) {
 		const tr = playersEl.insertRow();
-		for (const text of [p.id === net.id ? `${p.name} (YOU)` : p.name, p.id === r.host ? 'HOST' : '', p.status]) tr.insertCell().textContent = text;
+		const kd = (k, d) => p.stats ? `${p.stats[k]} / ${p.stats[d]}` : '';
+		for (const text of [p.id === net.id ? `${p.name} (YOU)` : p.name, p.id === r.host ? 'HOST' : '', p.status, kd(0, 1), kd(2, 3)]) tr.insertCell().textContent = text;
 		tr.cells[0].insertAdjacentHTML('afterbegin', `<i class="paint" style="background-image: url(assets/textures/ship${p.player + 1}-4.png)"></i>`); // (its ship's paint)
 		if (hosting && p.id !== net.id) tr.insertCell().innerHTML = `<button data-do="kick" data-ship="${p.id}">KICK</button>`;
 	}
 	mineEl.textContent = r.countdown === null ? '' : `MINE DESTROYED IN ${r.countdown}`;
 	if (maxEl.length !== RULES[r.rules].ships) maxEl.replaceChildren(...Array.from({ length: RULES[r.rules].ships }, (_, i) => new Option(i + 1)));
 	for (const el of setEls) if (document.activeElement !== el) el[box(el)] = r[el.dataset.set];
-	for (const el of [...setEls, missionEl, levelEl]) el.disabled = !hosting || !r.forming && ['rules', 'max', 'debug'].includes(el.dataset.set);
+	for (const el of [...setEls, missionEl, levelEl]) el.disabled = !hosting || !r.forming && ['rules', 'max'].includes(el.dataset.set);
 	setEls.find(el => el.dataset.set === 'debug').parentElement.hidden = !hosting;
 	setEls.find(el => el.dataset.set === 'password').parentElement.hidden = r.policy !== 'restricted';
 	document.getElementById('anarchy').hidden = r.rules !== 'anarchy';
@@ -734,7 +773,7 @@ function reactorDestroyed() {
 	effects.flash(player.position, 0xffaa66, 3000, 1);
 	sfx.play('bigExplode');
 	sfx.playId(SOUND_SELF_DESTRUCT);
-	hud.message(`REACTOR DESTROYED<small>Self-destruct in ${room.countdownTime} seconds · Get to the exit</small>`, 4);
+	hud.message(`${room.byHost ? 'THE HOST ENDED THE LEVEL' : 'REACTOR DESTROYED'}<small>Self-destruct in ${room.countdownTime} seconds · Get to the exit</small>`, 4);
 }
 
 // The countdown (room.js) shown and played. From RED_FROM seconds before zero

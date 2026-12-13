@@ -20,6 +20,7 @@ import { Worker } from 'node:worker_threads';
 import { WebSocketServer } from 'ws';
 import { host, log, FIRST } from './rooms.js'; // (here too: --watch watches what's imported here)
 const { RULES } = await import('../public/src/room.js');
+const { cleanName } = await import('../public/src/net/protocol.js');
 const { DIFFICULTIES } = await import('../public/src/robots.js');
 
 const PORT = Number(process.env.PORT) || 8080, HOST = process.env.HOST || '127.0.0.1';
@@ -57,7 +58,8 @@ function worker() {
 	return h;
 }
 
-// The games: id -> { id, rules, debug (no-clip and full loadout for all),
+// The games: id -> { id, rules, debug (no-clip and full loadout for all: its
+// host's pick, from the next level it starts), debugNow (the level playing's),
 // next (the level its host starts next),
 // policy (JOIN), password, max (ships), difficulty (co-op's), reactorSafe,
 // timeLimit, killLimit (anarchy's: room.js), started (its room open), and as its
@@ -97,24 +99,25 @@ const lobby = () => [...games.values()].map(g => ({ id: g.id, rules: g.rules, le
 const startable = g => !g.over && (!g.started || g.endedAt > 0 && Date.now() - g.endedAt >= NEXT_AFTER * 1000);
 function tellRoom(g) {
 	const text = JSON.stringify({ room: { host: hostOf(g)?.id, rules: g.rules, next: g.next, policy: g.policy, password: g.password, max: g.max,
-		debug: !!g.debug, ...optsOf(g), killLimit: g.killLimit || '', forming: !g.started, ready: startable(g), countdown: g.countdown ?? null,
-		players: [...g.ships].map(id => ({ id, name: pages.get(id).name, player: pages.get(id).player, status: g.status?.[id] ?? '' })) } });
+		debug: !!g.debug, debugNow: !!g.debugNow, ...optsOf(g), killLimit: g.killLimit || '', forming: !g.started, ready: startable(g), countdown: g.countdown ?? null,
+		players: [...g.ships].map(id => ({ id, name: pages.get(id).name, player: pages.get(id).player, status: g.status?.[id] ?? '', stats: g.stats?.[id] ?? null })) } });
 	if (text === g.told) return;
 	g.told = text;
 	for (const id of g.ships) pages.get(id).ws.send(text);
 }
 
 // What a game's host asks: { set: { rules, debug, level, policy, password,
-// max, difficulty, reactorSafe, timeLimit, killLimit } } (its mode, debug
-// and most players only while it forms: they're the game's; the rest go
+// max, difficulty, reactorSafe, timeLimit, killLimit } } (its mode and
+// most players only while it forms: they're the game's; the rest go
 // with each level it starts),
-// { kick: ship id }, { start: true } (the next level).
+// { kick: ship id }, { start: true } (the next level), { endLevel: true }
+// (the level running: its reactor destroyed now, Room.endLevel).
 function hosting(g, m) {
 	if (m.set) {
 		const s = m.set;
 		if (!g.started && Object.hasOwn(RULES, s.rules) && g.ships.size <= RULES[s.rules].ships) Object.assign(g, { rules: s.rules, max: RULES[s.rules].ships }); // (as many as it takes)
 		if (LEVEL.test(s.level)) g.next = s.level;
-		if (!g.started && typeof s.debug === 'boolean') g.debug = s.debug;
+		if (typeof s.debug === 'boolean') g.debug = s.debug;
 		if (JOIN.includes(s.policy)) g.policy = s.policy;
 		if (typeof s.password === 'string') g.password = s.password.trim().slice(0, 40);
 		for (const [k, list] of Object.entries(CHOICES)) if (s[k] !== undefined && list.includes(Number(s[k]))) g[k] = Number(s[k]);
@@ -128,13 +131,14 @@ function hosting(g, m) {
 		p.ws.close();
 	} else if (m.start && startable(g)) {
 		g.endedAt = 0;
-		if (g.started) g.host.send({ load: { id: g.id, rules: g.rules, level: g.next, opts: optsOf(g) } });
+		g.debugNow = !!g.debug;
+		if (g.started) g.host.send({ load: { id: g.id, rules: g.rules, debug: g.debugNow, level: g.next, opts: optsOf(g) } });
 		else {
 			g.started = true;
 			g.host.send({ open: { id: g.id, rules: g.rules, debug: !!g.debug, level: g.next, opts: optsOf(g) } });
 			for (const id of g.ships) g.host.send({ join: { id: g.id, ship: id, player: pages.get(id).player } });
 		}
-	}
+	} else if (m.endLevel && g.started) g.host.send({ endLevel: g.id });
 	tellRoom(g);
 }
 
@@ -177,7 +181,7 @@ wss.on('connection', ws => {
 		let m;
 		try { m = JSON.parse(data); } catch { ws.close(1003, 'not JSON'); return; }
 		if (page) {
-			if (m?.set || m?.kick !== undefined || m?.start) { if (hostOf(page.game) === page) hosting(page.game, m); }
+			if (m?.set || m?.kick !== undefined || m?.start || m?.endLevel) { if (hostOf(page.game) === page) hosting(page.game, m); }
 			else page.game.host.send({ from: page.id, m });
 			return;
 		}
@@ -185,7 +189,7 @@ wss.on('connection', ws => {
 		const j = m?.join;
 		if (!j) return;
 		const text = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
-		const name = text(j.name, 24) || 'Anonymous', guid = text(j.guid, 64), password = text(j.password, 40);
+		const name = cleanName(j.name) || 'Anonymous', guid = text(j.guid, 64), password = text(j.password, 40);
 		let g;
 		if (!j.new) {
 			g = games.get(j.game);

@@ -22,7 +22,7 @@ export class Hud {
 			weapon: $('weapon'), missiles: $('missiles'), secondaryName: $('secondaryName'),
 			score: $('score'), sector: $('sector'),
 			message: $('message'), hurt: $('hurt'), pickup: $('pickupFlash'), fusion: $('fusionTint'), lock: $('lock'),
-			fps: $('fps'), countdown: $('countdown'), powers: $('powers'),
+			fps: $('fps'), countdown: $('countdown'), powers: $('powers'), kd: $('kd'), clock: $('clock'),
 			keys: ['blue', 'gold', 'red'].map(k => [k, $(`key-${k}`)]),
 		};
 		this.msgTimer = 0;
@@ -68,6 +68,10 @@ export class Hud {
 		for (const [k, img] of e.keys) img.style.display = p.keys?.has(k) ? 'block' : 'none';
 		e.score.textContent = p.score;
 		e.sector.textContent = g.depth;
+		// Top right: this level's kills and deaths, and its time (minutes go past 59).
+		e.kd.textContent = `${p.kills} / ${p.deaths}`;
+		const secs = Math.floor(g.room.levelTime ?? 0), two = n => String(n).padStart(2, '0');
+		e.clock.textContent = `${two(Math.floor(secs / 60))}:${two(secs % 60)}`;
 		e.hurt.style.opacity = Math.min(1, p.hurtTimer * 2.5);
 		// Cloak and invulnerability: seconds left.
 		e.powers.textContent = [p.invulnerable > 0 && `INVULNERABLE ${Math.ceil(p.invulnerable)}`, p.cloak > 0 && `CLOAKED ${Math.ceil(p.cloak)}`].filter(Boolean).join('   ');

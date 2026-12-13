@@ -27,8 +27,12 @@ the level to start on (by the title in its `.rdl`, read with an HTTP range
 request), then PLAY (or Enter): the level loads and the game starts, and the
 mission's later levels follow in order. Esc (or Pause) pauses: the ready
 screen is the setup screen without the picks; PLAY (or Enter, or Pause)
-carries on. ABORT (or Esc, on a menu) goes back a screen: from the setup
-screen to the intro, and from a game (once confirmed) to the setup screen.
+carries on, as does Esc. ABORT goes back a screen: from the setup screen
+(or Esc there) to the intro, and from a game (once confirmed) to the setup
+screen. Online, the game's host's ready screen also has NEXT LEVEL: the
+reactor is destroyed at once (or, in a level with none, its countdown
+starts), whatever anarchy's limits, and every page says the host ended the
+level.
 The picks and the settings (invert mouse Y, debug) are kept in the browser's local storage.
 Online there are no settings: invert mouse Y is the one set offline.
 
@@ -86,8 +90,8 @@ back, or send it as an invite. ABORT leaves the game, back to the foyer.
 The waiting room lists the game's players and what each is doing (in the
 mine, escaping, out, dead, lost, loading), and the next level's mode,
 mission and level, who may join and the most players, and (the host's
-alone) DEBUG. The host sets them (the mode, debug and the most players only
-before the game starts); the others see them. In a debug game everyone's
+alone) DEBUG. The host sets them (the mode and the most players only
+before the game starts; debug from the next level on); the others see them. In a debug game everyone's
 debug keys work (the server takes no-clip and full loadout from no other),
 and DEBUG ROOM shows in the waiting room. A new game forms there: anarchy, restricted, with a made-up
 password (shown to everyone in it), on the mission and level last picked
@@ -101,7 +105,8 @@ host may pick another and starts it with NEXT LEVEL, 7 seconds or more after
 the sector's over. After a mission's last level the game is over.
 
 - **Players:** each browser keeps a player id (made once) and a name
-  (Anonymous for now). The first to join a game hosts it; when the host
+  (Anonymous at first; changed on the foyer, with the pencil at the top
+  right: up to 24 characters, any language's, emoji too; not unique). The first to join a game hosts it; when the host
   leaves, the next to have joined does, and a game with no players left is
   gone. The host can KICK a player, who can't come back (as that player id).
 - **Who may join:** OPEN (anyone, any time), CLOSED (anyone until it
@@ -276,7 +281,7 @@ The importer (`src/levelimport.js`) handles the rest:
 | 6 – 0 | Concussion, Homing, Proximity, Smart, Mega |
 | Tab | Automap (fly it with the same controls) |
 | Any key or click | Online: another ship, once destroyed (after 4 seconds) |
-| Esc | Pause (the ready screen) |
+| Esc | Pause (the ready screen); again, resume |
 | Pause | Pause; again, resume |
 | Enter | PLAY, on the setup and ready screens; play again after the last sector |
 | H / N / L | Debug, with the debug setting checked (online, in a debug game): hitboxes / no-clip / full loadout. DEBUG shows at the top left. |

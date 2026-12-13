@@ -39,12 +39,14 @@
 		#top { position: fixed; top: 12px; left: 0; right: 0; display: flex; justify-content: center; gap: 28px; font-size: 13px; letter-spacing: .1em; text-shadow: 0 0 6px #000; }
 		#powers { position: fixed; top: 76px; left: 0; right: 0; text-align: center; font-size: 13px; letter-spacing: .2em; color: #cfe6ff; text-shadow: 0 0 8px #18f; pointer-events: none; }
 		#countdown { position: fixed; top: 40px; left: 0; right: 0; text-align: center; font-size: 26px; letter-spacing: .2em; color: #ff6a4a; text-shadow: 0 0 10px #f30; display: none; pointer-events: none; }
-		#fps { position: fixed; top: 12px; right: 14px; font-size: 11px; opacity: .5; }
-		/* The debug keys work (main.js debugOn): DEBUG in play; online, DEBUG ROOM in the waiting room (above the picks: below the room's free space, so nothing moves). */
-		#debugTag { position: fixed; top: 12px; left: 14px; font-size: 11px; letter-spacing: .2em; color: #ffb040; display: none; pointer-events: none; }
+		/* Top right: this level's kills / deaths, then its time. */
+		#corner { position: fixed; top: 12px; right: 14px; display: flex; gap: 28px; font-size: 13px; letter-spacing: .1em; text-shadow: 0 0 6px #000; pointer-events: none; }
+		#fps { position: fixed; top: 32px; right: 14px; font-size: 11px; opacity: .5; }
+		/* The debug keys work (main.js debugOn): DEBUG in play (on the keys' row, at the panel's right); online, DEBUG ROOM in the waiting room (above the picks: below the room's free space, so nothing moves). */
+		#debugTag { position: absolute; right: 0; bottom: 100%; margin-bottom: 8px; line-height: 26px; font-size: 11px; letter-spacing: .2em; color: #ffb040; display: none; pointer-events: none; }
 		body.debug:not(.menu) #debugTag { display: block; }
 		#debugNote { margin-bottom: 16px; letter-spacing: .2em; color: #ffb040; }
-		body:not(.debug) #debugNote { display: none; }
+		body:not(.debugNext) #debugNote { display: none; }
 		body.online #settings { display: none; } /* (offline's: used online too) */
 
 		#message { position: fixed; top: 30%; left: 0; right: 0; text-align: center; font-size: 30px; letter-spacing: .2em; color: #e9fbff; text-shadow: 0 0 12px #1ad; transition: opacity .3s; pointer-events: none; }
@@ -69,8 +71,13 @@
 		/* The foyer: its two buttons at either end of a row, the games below. */
 		#foyer { align-self: stretch; max-width: 1100px; width: 100%; margin: 0 auto; }
 		#foyer .row { display: flex; justify-content: space-between; margin-bottom: 26px; }
+		/* The player's name, top right (main.js editName). */
+		#who { position: absolute; top: 18px; right: 24px; letter-spacing: .1em; display: flex; align-items: center; gap: 8px; }
+		#who #name { color: #fff; white-space: pre; }
+		#overlay #who input { width: 16em; padding: 3px 8px; letter-spacing: 0; }
+		#overlay #who button { padding: 2px 8px; }
 		#games { width: 100%; }
-		#players { width: 640px; max-width: 100%; margin: 0 auto; }
+		#players { width: 900px; max-width: 100%; margin: 0 auto; }
 		#overlay .list th { padding: 6px 14px; text-align: left; font-size: 11px; letter-spacing: .15em; opacity: .7; border-bottom: 1px solid rgba(120,220,255,.25); }
 		#overlay .list td { text-align: left; color: #bfefff; font-weight: 400; padding: 7px 14px; }
 		#games tbody tr { cursor: pointer; }
@@ -90,6 +97,10 @@
 		#help { display: flex; gap: 40px; align-items: flex-start; }
 		#settings { display: flex; gap: 28px; margin-top: 22px; letter-spacing: .1em; }
 		#settings input { accent-color: #19c; vertical-align: -2px; margin: 0 6px 0 0; }
+		/* Online, the game's host's actions on the ready screen. */
+		#admin { margin-top: 26px; letter-spacing: .1em; }
+		#admin .label { margin-bottom: 8px; }
+		#admin small { margin-left: 14px; opacity: .75; }
 		/* Pushed to the bottom: the mission and level just above PLAY (and ABORT, bottom left). */
 		#bottom { margin-top: auto; padding-top: 24px; align-self: stretch; position: relative; }
 		#pick { display: flex; justify-content: center; gap: 28px; letter-spacing: .15em; margin-bottom: 20px; }
@@ -104,12 +115,12 @@
 		#confirm small { display: block; margin-top: 8px; font-size: 14px; letter-spacing: .1em; opacity: .8; }
 		#confirm button { margin: 0 8px; min-width: 6em; }
 		body:not(.debug) tr.dbg { display: none; }
-		body.menu #top, body.menu .panel, body.menu #powers, body.menu #countdown, body.menu #message, body.menu #crosshair, body.menu #lock { display: none; }
+		body.menu #top, body.menu #corner, body.menu .panel, body.menu #powers, body.menu #countdown, body.menu #message, body.menu #crosshair, body.menu #lock { display: none; }
 		#automapLabel { display: none; position: fixed; top: 14px; left: 0; right: 0; text-align: center; font-size: 14px; letter-spacing: .3em; color: #cfe6ff; pointer-events: none; }
 		#automapLabel small { display: block; margin-top: 6px; font-size: 11px; letter-spacing: .15em; opacity: .7; }
 		body.automap #automapLabel { display: block; }
 		body.dead #crosshair, body.dead #lock { display: none; }
-		body.automap #crosshair, body.automap #lock, body.automap #top, body.automap .panel, body.automap #powers,
+		body.automap #crosshair, body.automap #lock, body.automap #top, body.automap #corner, body.automap .panel, body.automap #powers,
 		body.automap #countdown, body.automap #message, body.automap #pickupFlash, body.automap #fusionTint, body.automap #hurt { display: none; }
 	</style>
 	<script type="importmap">
@@ -128,13 +139,14 @@
 		<span>SECTOR <b id="sector">1</b></span>
 		<span><span id="scoreName">SCORE</span> <b id="score">0</b></span>
 	</div>
+	<div id="corner"><span>K / D <b id="kd">0 / 0</b></span><b id="clock">00:00</b></div>
 	<div id="fps"></div>
-	<div id="debugTag">DEBUG</div>
 	<div id="countdown"></div>
 	<div id="powers"></div>
 	<div id="message"></div>
 
 	<div class="panel" id="left-panel">
+		<div id="debugTag">DEBUG</div>
 		<div id="keys"><img id="key-blue" src="assets/textures/sbkb_on.png" alt="BLUE KEY"><img id="key-gold" src="assets/textures/sbky_on.png" alt="GOLD KEY"><img id="key-red" src="assets/textures/sbkr_on.png" alt="RED KEY"></div>
 		<div class="label" id="shieldLabel">SHIELDS</div>
 		<div class="value" id="shield">100</div>
@@ -157,6 +169,7 @@
 		<h1>UNDERMINE</h1>
 		<div class="sub">SIX DEGREES OF TROUBLE</div>
 		<div id="foyer" data-on="intro" hidden>
+			<div id="who">PLAYER: <span id="name"></span><input id="nameBox" type="text" spellcheck="false" autocomplete="off" hidden><button id="nameEdit" title="Change your name">&#x270E;</button></div>
 			<div class="row"><button class="big" data-do="setup">PLAY OFFLINE</button><button class="big" data-do="create">CREATE ONLINE GAME</button></div>
 			<table id="games" class="list">
 				<thead><tr><th>HOST</th><th>MODE</th><th>STATUS</th><th>MISSION</th><th>LEVEL</th><th>PLAYERS</th><th>JOIN</th></tr></thead>
@@ -178,7 +191,7 @@
 				<label>KILL LIMIT<input type="text" data-set="killLimit" maxlength="4" inputmode="numeric" placeholder="UNLIMITED" spellcheck="false"></label>
 			</div>
 			<table id="players" class="list">
-				<thead><tr><th>PLAYER</th><th></th><th>STATUS</th><th></th></tr></thead>
+				<thead><tr><th>PLAYER</th><th></th><th>STATUS</th><th>LAST LEVEL K / D</th><th>OVERALL K / D</th><th></th></tr></thead>
 				<tbody></tbody>
 			</table>
 			<div id="mine"></div>
@@ -204,7 +217,7 @@
 				<tr><td>6 &ndash; 0</td><td>Concussion, homing, proximity, smart, mega</td></tr>
 				<tr><td>Num Lock</td><td>Drop a proximity bomb</td></tr>
 				<tr><td>Tab</td><td>Automap</td></tr>
-				<tr><td>Esc</td><td>Pause; on a menu, abort</td></tr>
+				<tr><td>Esc</td><td>Pause; again, resume</td></tr>
 				<tr><td>Pause</td><td>Pause; again, resume</td></tr>
 				<tr class="dbg"><td>H</td><td>Show hitboxes</td></tr>
 				<tr class="dbg"><td>N</td><td>Fly through walls</td></tr>
@@ -214,6 +227,10 @@
 		<div id="settings" data-on="setup paused room" hidden>
 			<label><input type="checkbox" data-setting="invertY">INVERT MOUSE Y</label>
 			<label><input type="checkbox" data-setting="debug">DEBUG</label>
+		</div>
+		<div id="admin" data-on="paused" hidden>
+			<div class="label">HOST</div>
+			<button data-do="endLevel">NEXT LEVEL</button><small>Destroys the reactor now: the countdown starts, for everyone</small>
 		</div>
 		<div id="bottom" data-on="setup paused room" hidden>
 			<div id="debugNote" data-on="room" hidden>DEBUG ROOM &middot; H, N AND L FOR EVERYONE</div>

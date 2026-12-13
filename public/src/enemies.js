@@ -477,6 +477,16 @@ export class Enemies {
 		e.lastKnownSeg = seg;
 	}
 
+	// A shot hitting the reactor while it's safe (anarchy: room.js): as at a
+	// locked door, its pilot is told (and for how long yet) and it clangs, every SAFE_TELL_EVERY seconds at most.
+	_safeHit(e, at, by) {
+		if (!by || this.time - (by.safeToldAt ?? -Infinity) < SAFE_TELL_EVERY) return;
+		by.safeToldAt = this.time;
+		const left = Math.ceil(e.safeLeft), two = n => String(n).padStart(2, '0'); // (Infinity: for good)
+		by.hud?.message(`REACTOR INVULNERABLE${left < Infinity ? `<small>FOR ${two(Math.floor(left / 60))}:${two(left % 60)}</small>` : ''}`, 1.5);
+		this.sfx.play('doorHit', at ?? e.position);
+	}
+
 	// A shot hitting a robot: its explosion_vclip at the hit point, 3/8 of
 	// its size, as in the original.
 	_hitExplosion(e, at) {
@@ -522,6 +532,7 @@ export class Enemies {
 		e.id = id;
 		e.reactor = true;
 		e.segment = r.segment;
+		e.onHit = (at, by) => { if (e.safe) this._safeHit(e, at, by); };
 		faceAlong(mesh.quaternion, _v.fromArray(r.forward), _w.fromArray(r.up));
 		mesh.updateMatrixWorld(true);
 		this.scene.add(mesh);
@@ -1245,6 +1256,7 @@ const FORGET_TIME = 10, PATH_REFRESH = 0.35, STATION_LEASH = 3, RUN_CALM = 4;
 // if it had lost sight of it this many seconds before (or as long ago as it
 // last saw it, if that's sooner).
 const HIT_ALERT = 3, HEARD_ALERT = 4;
+const SAFE_TELL_EVERY = 1.5; // seconds (doors.js's MSG_EVERY)
 // A robot that barely moves for STUCK_TIME seconds while heading through an
 // opening keeps off that opening for AVOID_TIME seconds.
 const STUCK_TIME = 1, AVOID_TIME = 4;

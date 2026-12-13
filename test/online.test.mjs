@@ -138,12 +138,13 @@ await test('a game forms in its waiting room; its host starts it; it runs once b
 	assert.deepEqual(pages.map(p => p.go), [3, 3]);
 });
 
-await test('once a game starts, its mode, debug and most players are fixed; who may join is not', async () => {
+await test('once a game starts, its mode and most players are fixed; who may join is not, nor debug (from the next level)', async () => {
 	first.net.send({ set: { rules: 'anarchy', max: 2, debug: false, policy: 'closed' } });
 	await until(() => first.lobby.policy === 'closed');
-	assert.deepEqual([first.lobby.rules, first.lobby.max, first.lobby.debug], ['coop', 4, true]);
-	first.net.send({ set: { policy: 'open' } });
-	await until(() => first.lobby.policy === 'open');
+	assert.deepEqual([first.lobby.rules, first.lobby.max, first.lobby.debug, first.lobby.debugNow], ['coop', 4, false, true]);
+	assert.equal((await rooms.get(first.net.game)).debug, true, 'the level playing is still a debug one');
+	first.net.send({ set: { policy: 'open', debug: true } });
+	await until(() => first.lobby.policy === 'open' && first.lobby.debug);
 });
 
 await test('the second joins by the game number; a new game is another; the first to join hosts', async () => {
@@ -260,7 +261,7 @@ await test('not a debug game: a full loadout is ignored', async () => {
 	assert.doesNotMatch(p.messages.join(), /FULL LOADOUT/);
 });
 
-await test('debug: no-clip flies a ship through a wall, and L gives it everything', async () => {
+await test('debug: no-clip flies a ship through a wall, and L gives it everything, homing selected', async () => {
 	const p = pages[0], s = ships[0], back = s.position.clone();
 	const fwd = new Vector3(0, 0, -1).applyQuaternion(s.quaternion);
 	const hit = server.world.raycast(s.position.x, s.position.y, s.position.z, fwd.x, fwd.y, fwd.z, 1000);
@@ -272,8 +273,8 @@ await test('debug: no-clip flies a ship through a wall, and L gives it everythin
 	assert.ok(new Vector3().subVectors(s.position, wall).dot(fwd) > 5, 'the ship didn\'t go through the wall');
 	await fly(0.5, (i, q) => q === p && i === 0 ? { loadout: true } : {});
 	await settle();
-	assert.deepEqual([p.ship.primaries.every(Boolean), p.ship.laserLevel, p.ship.quad, p.ship.vulcanAmmo, p.ship.secondary, p.ship.shields >= 200],
-		[true, LASER_LEVELS, true, VULCAN_MAX, SECONDARIES.map(w => w.max), true]);
+	assert.deepEqual([p.ship.primaries.every(Boolean), p.ship.laserLevel, p.ship.quad, p.ship.vulcanAmmo, p.ship.secondary, p.ship.shields >= 200, SECONDARIES[p.net.arsenal.secondary].name],
+		[true, LASER_LEVELS, true, VULCAN_MAX, SECONDARIES.map(w => w.max), true, 'HOMING']);
 	assert.match(p.messages.join(), /FULL LOADOUT/);
 	put(s, back);
 });
@@ -312,12 +313,16 @@ await test('one ship\'s key opens a door for the other; every page is told of it
 	for (const p of pages) assert.ok(['opening', 'open'].includes(p.room.doors.list[1].state), p.room.doors.list[1].state);
 });
 
-await test('a destroyed ship comes back, at its start', async () => {
+await test('a destroyed ship counts a death and its killer a kill, and comes back, at its start', async () => {
 	const p = pages[1], life = p.net.life, start = server.level.starts[server.pilots.get(p.net.id).start];
 	Object.assign(ships[1], { invuln: 0 });
-	ships[1].damage(1e6);
+	const was = [pages[0].ship.kills, p.ship.deaths];
+	ships[1].damage(1e6, true, ships[0]); // (by the other: friendly fire)
 	await fly(1);
 	assert.equal(p.ship.alive, false);
+	assert.deepEqual([pages[0].ship.kills, p.ship.deaths], [was[0] + 1, was[1] + 1], 'a kill and a death, on the pages');
+	await until(() => p.lobby.players.find(q => q.id === p.net.id).stats?.[3] === ships[1].totalDeaths);
+	assert.equal(Math.abs(pages[0].room.levelTime - Math.floor(server.levelTime)) <= 1, true, 'the level time, on the page');
 	await fly(4, () => ({}));
 	assert.equal(p.ship.alive, false, 'back unasked');
 	await fly(2, (i, q) => q === p ? { respawn: true } : {}, () => p.ship.alive);
@@ -329,6 +334,16 @@ await test('a destroyed ship comes back, at its start', async () => {
 	}
 	assert.notEqual(p.net.life, life);
 	assert.ok(p.ship.position.distanceTo(new Vector3().fromArray(start.position)) < 2);
+});
+
+await test('the host ends the level (NEXT LEVEL): the reactor goes, and both pages say the host did it', async () => {
+	const host = pages.find(p => p.lobby.host === p.net.id), other = pages.find(p => p !== host);
+	other.net.send({ endLevel: true }); // (not the host: nothing)
+	await fly(0.5);
+	assert.equal(server.counting, false);
+	host.net.send({ endLevel: true });
+	await fly(0.5);
+	assert.ok(server.counting && pages.every(p => p.room.counting && p.room.byHost));
 });
 
 await test('both out of the mine: 7 s on, the host starts the next level, and both go on to it', async () => {

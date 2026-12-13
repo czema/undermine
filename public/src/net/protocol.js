@@ -43,6 +43,14 @@ import { PRIMARIES, SECONDARIES } from '../weapons.js';
 // for debugging (main.js: N and L with ?debug); waiting: the page hasn't
 // launched its ship (room.js: until it does, its ship is safe); respawn:
 // its ship destroyed, its pilot wants another (room.js RESPAWN).
+// A player's name, as the page keeps it and the server takes it: any
+// letters (Unicode), but no control or invisible formatting characters and
+// at most two accents stacked on one, NAME_MAX of them at most (each emoji
+// one), starting and ending with something seen. '' if none is left.
+export const NAME_MAX = 24;
+export const cleanName = v => typeof v !== 'string' ? '' : Array.from(v.replace(/\p{C}/gu, '').replace(/(\p{M}{2})\p{M}+/gu, '$1').trim())
+	.slice(0, NAME_MAX).join('').trimEnd();
+
 export const BUTTONS = ['boost', 'fire', 'firePress', 'missile', 'missilePress', 'bomb', 'noclip', 'loadout', 'waiting', 'respawn'];
 const WEAPONS = PRIMARIES.length + SECONDARIES.length;
 export const packCommand = c => [c.seq, c.view, ...c.q, ...c.thrust,
@@ -174,6 +182,7 @@ const YOU = [
 	'f32', 'f32', 'f32', 'f32', 'f32', 'f32',                    // shields, invuln, invulnerable, cloak, hurtTimer, charge
 	'u8', 'u8', 'u8', 'u16', ...SECONDARIES.map(() => 'u8'),     // flags, primaries, laserLevel, vulcanAmmo, secondary counts
 	'u8', 'u32', 'u8', 'u8', 'u8', 'u32',                        // hostages, score, keys, primary, secondary, lockTarget
+	'u16', 'u16',                                                // kills, deaths (this level's)
 ];
 const YOU_GROUPS = [[0, 6], [6, 8], [8, 9], [9, 14, 13], [14, 20], [20, YOU.length]]; // ([from, to, the one that says it changed])
 const SHIP_FLAGS = ['alive', 'charging', 'exited', 'quad'], KEY_NAMES = ['blue', 'red', 'gold'];
@@ -187,7 +196,7 @@ export function packYou(s, a, life) {
 	return [...s.position.toArray(), ...s.velocity.toArray(), s.flown, s.energy, s.segment, ...s.quaternion.toArray(), life,
 		s.shields, s.invuln, s.invulnerable, s.cloak, s.hurtTimer, a.charge,
 		bits(SHIP_FLAGS, k => s[k]), s.primaries.reduce((b, on, i) => b | (on ? 1 << i : 0), 0), s.laserLevel, s.vulcanAmmo, ...s.secondary,
-		s.hostages, s.score, bits(KEY_NAMES, k => s.keys.has(k)), a.primary, a.secondary, lockId(a.lockTarget)];
+		s.hostages, s.score, bits(KEY_NAMES, k => s.keys.has(k)), a.primary, a.secondary, lockId(a.lockTarget), s.kills, s.deaths];
 }
 
 // Ship `s` (and `a`, its guns' state: { primary, secondary, charge,
@@ -208,6 +217,7 @@ export function placeYou(s, a, you, robot, ship) {
 	s.keys = new Set(KEY_NAMES.filter((_, j) => keys & 1 << j));
 	[a.primary, a.secondary] = you.slice(i, i += 2);
 	a.lockTarget = !you[i] ? null : you[i] >= SHIP_LOCK ? ship(you[i] - SHIP_LOCK) : robot(you[i]);
+	[s.kills, s.deaths] = you.slice(i + 1, i + 3);
 	return you[13];
 }
 export function placeOwn(s, you) {
@@ -236,7 +246,9 @@ export function placeOwn(s, you) {
 //   walls    the walls shot out (their index in level.walls)
 //   matcens  1 if on
 //   room     the countdown, flags (1 counting, 2 the mine blown, 4 the
-//            sector over: out through the exit; 8 the sector over: blown)
+//            sector over: out through the exit; 8 the sector over: blown;
+//            16 the reactor destroyed by the host: Room.endLevel),
+//            the level's time (whole seconds)
 export const KINDS = [
 	['ships', [], ['px', 'py', 'pz', 'q', 'q', 'q', 'q', 'u8']],
 	['robots', ['u16', 'u8'], ['px', 'py', 'pz', 'q', 'q', 'q', 'q', 'u8', 'u8']],
@@ -245,7 +257,7 @@ export const KINDS = [
 	['doors', [], ['u8', 'u8', 'u8']],
 	['walls', [], []],
 	['matcens', [], ['u8']],
-	['room', [], ['f32', 'u8']],
+	['room', [], ['f32', 'u8', 'u16']],
 ];
 export const HOSTAGE = 65535;
 // A snapshot every SNAPSHOT_EVERY ticks (30 a second); robots further than
@@ -277,10 +289,10 @@ export function packRoom(room) {
 	room.doors.list.forEach((d, i) => add('doors', i, [], room.doors.netState(d)));
 	room.level.walls.forEach((w, i) => { if (w.destroyed) add('walls', i, [], []); });
 	room.matcens.list.forEach((m, i) => add('matcens', i, [], [m.on ? 1 : 0]));
-	add('room', 0, [], [room.countdown, (room.counting ? 1 : 0) | (room.mineBlown ? 2 : 0) | (ENDED[room.ended] ?? 0)]);
+	add('room', 0, [], [room.countdown, (room.counting ? 1 : 0) | (room.mineBlown ? 2 : 0) | (ENDED[room.ended] ?? 0) | (room.byHost ? 16 : 0), Math.min(65535, Math.floor(room.levelTime))]);
 	return out;
 }
-export const roomFlags = f => ({ counting: !!(f & 1), mineBlown: !!(f & 2), ended: f & 4 ? 'exit' : f & 8 ? 'blown' : null });
+export const roomFlags = f => ({ counting: !!(f & 1), mineBlown: !!(f & 2), ended: f & 4 ? 'exit' : f & 8 ? 'blown' : null, byHost: !!(f & 16) });
 
 // A snapshot for one page: of `you` (packYou) and `packed` (packRoom) what
 // differs from `sent` (what this page has been sent: { you, kind: Map(id ->

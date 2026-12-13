@@ -132,7 +132,7 @@ export class Mirror {
 		for (const { id, d } of k.doors.put) if (doors.list[id]) doors.setNetState(doors.list[id], d);
 		for (const { id } of k.walls.put) if (room.level.walls[id]) room.wallEffects.destroy(room.level.walls[id]);
 		for (const { id, d } of k.matcens.put) if (room.matcens.list[id]) room.matcens.list[id].on = !!d[0];
-		for (const { d } of k.room.put) Object.assign(room, { countdown: d[0] }, roomFlags(d[1]));
+		for (const { d } of k.room.put) Object.assign(room, { countdown: d[0], levelTime: d[2] }, roomFlags(d[1]));
 		for (const [target, method, ...args] of snap.events) this.play[target]?.[method]?.(...args.map(playArg));
 		this.snaps.push({ tick: snap.tick, ships: new Map(this.now.ships) });
 		if (this.snaps.length > KEEP) this.snaps.shift();

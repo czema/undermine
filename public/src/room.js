@@ -211,12 +211,14 @@ export class Room {
 		this.counting = false;
 		this.reactorDown = false;
 		this.startedAt = this.time; // (anarchy's limits: from here)
+		this.levelTime = 0; // seconds since (the HUD's clock)
 		this.kills = 0;
+		this.byHost = false; // the reactor destroyed by the host's NEXT LEVEL (endLevel)
 		this.mineBlown = false;
 		this.bombsDropped = 0; // (anarchy: _usedUp)
 		this.ended = null; // 'exit' or 'blown', once the sector is over
 		if (!this.mirror) this._populate();
-		for (const p of this.pilots.values()) { this._place(p, true); p.waiting = true; }
+		for (const p of this.pilots.values()) { this._place(p, true); p.waiting = true; Object.assign(p.ship, { kills: 0, deaths: 0 }); }
 	}
 
 	// The level's robots, reactor, powerups and hostages, where it places them
@@ -325,6 +327,7 @@ export class Room {
 		if (!this.level) return;
 		this.tick++;
 		this.time += TICK;
+		this.levelTime = this.time - this.startedAt;
 		for (const p of this.pilots.values()) {
 			p.credit = Math.min(p.credit + 1, 1 + BURST);
 			for (; p.credit >= 1 && p.commands.length; p.credit--) {
@@ -355,7 +358,7 @@ export class Room {
 		const s = p.ship;
 		p.back = !!cmd.respawn; // (its pilot wants another ship: _deaths)
 		if (s.exited || this.mineBlown) return;
-		if (cmd.loadout) this._loadout(s);
+		if (cmd.loadout) this._loadout(s, p.arsenal);
 		// Until its pilot launches (its page on the title screen, as a sector
 		// starts or it joins), the ship keeps the grace a new ship starts with.
 		if (!cmd.waiting) p.waiting = false;
@@ -432,13 +435,14 @@ export class Room {
 	}
 
 	// Debug (L, with main.js's ?debug): every weapon, and all the ammo, energy
-	// and shields the ship can carry.
-	_loadout(s) {
+	// and shields the ship can carry, with homing missiles selected.
+	_loadout(s, arsenal) {
 		if (!s.alive) return;
 		Object.assign(s, {
 			primaries: PRIMARIES.map(() => true), laserLevel: LASER_LEVELS, quad: true, vulcanAmmo: VULCAN_MAX,
 			secondary: SECONDARIES.map(w => w.max), energy: Math.max(s.energy, 200), shields: Math.max(s.shields, 200),
 		});
+		arsenal.secondary = 1; // homing
 		s.hud?.message('FULL LOADOUT', 1.5);
 		s.sfx?.play('switch'); // the weapon-switch sound
 	}
@@ -477,10 +481,27 @@ export class Room {
 	_limits() {
 		if (this.reactorDown) return;
 		const r = this.enemies.reactor, minutes = (this.time - this.startedAt) / 60;
-		if (r) r.safe = this.reactorSafe < 0 || minutes < this.reactorSafe;
+		if (r) {
+			r.safe = this.reactorSafe < 0 || minutes < this.reactorSafe;
+			r.safeLeft = this.reactorSafe < 0 ? Infinity : (this.reactorSafe - minutes) * 60; // (seconds: Enemies._safeHit)
+		}
 		if (!(this.timeLimit > 0 && minutes >= this.timeLimit || this.killLimit > 0 && this.kills >= this.killLimit)) return;
+		this._blowReactor();
+	}
+
+	// The reactor destroyed now (its countdown started at once, if the level has none).
+	_blowReactor() {
+		const r = this.enemies.reactor;
 		if (r) Object.assign(r, { safe: false, hp: 0, dead: true });
 		else this._reactorDestroyed();
+	}
+
+	// Online, the game's host's NEXT LEVEL: the reactor destroyed, whatever
+	// the limits, and the countdown on as ever; the pages say the host did it.
+	endLevel() {
+		if (this.reactorDown || this.ended || !this.level) return;
+		this.byHost = true;
+		this._blowReactor();
 	}
 
 	// The countdown runs while ships are in the mine (offline, it waits while
@@ -499,7 +520,8 @@ export class Room {
 
 	// Ships destroyed: each tumbles a while, small explosions going off on it,
 	// then blows up and spews what it carried (SHIP_DYING; its hostages are
-	// lost with it; in anarchy, the ship that destroyed it scores 1). From
+	// lost with it; it counts a death, and a kill for the ship that destroyed
+	// it, which in anarchy also scores 1). From
 	// RESPAWN seconds after, once its pilot asks, it's a new ship at its start.
 	_deaths() {
 		const dying = Math.round(SHIP_DYING / TICK), every = Math.round(SHIP_FIREBALL_EVERY / TICK);
@@ -510,7 +532,12 @@ export class Room {
 				p.deadAt = this.tick;
 				p.lost = this.counting;
 				s.hostages = 0;
-				if (this.rules === 'anarchy' && s.killedBy && s.killedBy !== s) { s.killedBy.score++; this.kills++; }
+				s.deaths++; s.totalDeaths++;
+				const k = s.killedBy;
+				if (k && k !== s) {
+					k.kills++; k.totalKills++;
+					if (this.rules === 'anarchy') { k.score++; this.kills++; }
+				}
 				s.killedBy = null;
 			}
 			const age = this.tick - p.deadAt;

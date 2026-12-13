@@ -65,12 +65,14 @@ const levelFor = (room, p) => ({ level: room.name, depth: room.depth, rules: roo
 // How the room is doing, for main.js: its level and sector, the level after
 // (next: null, the mission's last), between levels (from the reactor's
 // destruction), the sector over (ended), the game over, the countdown, and
-// what each ship is doing (status).
+// what each ship is doing (status), and its kills and deaths (stats: this
+// level's, then the room's).
 const status = (room, p) => !p.ready ? room.ended ? 'WAITING' : 'LOADING' : p.ship.exited ? 'OUT' : p.lost || room.mineBlown ? 'LOST'
 	: !p.ship.alive ? 'DEAD' : room.counting ? 'ESCAPING' : 'IN MINE';
 const info = room => post({ info: { id: room.key, level: room.name, depth: room.depth, next: room.next, between: room.counting || !!room.ended,
 	ended: !!room.ended, over: !!room.over, countdown: room.counting && !room.ended ? Math.max(0, Math.ceil(room.countdown)) : null,
-	status: Object.fromEntries([...room.pilots].map(([id, p]) => [id, status(room, p)])) } });
+	status: Object.fromEntries([...room.pilots].map(([id, p]) => [id, status(room, p)])),
+	stats: Object.fromEntries([...room.pilots].map(([id, { ship: s }]) => [id, [s.kills, s.deaths, s.totalKills, s.totalDeaths]])) } });
 
 // Level `name` into `room`: held (hold) until every page has it (and none
 // has yet: the last one's commands are dropped).
@@ -84,7 +86,7 @@ async function start(room, name) {
 }
 
 // What main.js asks: { open: { id, rules, debug, level, opts } } (the game's started),
-// { load: { id, rules, level, opts } } (the next level, once a sector's over;
+// { load: { id, rules, debug, level, opts } } (the next level, once a sector's over;
 // opts: the room's difficulty and anarchy's rules, room.js),
 // { join: { id, ship, player } }, { leave: { id, ship } }, { from: ship, m } (a
 // page's message) or { from: ship, commands } (its commands, packed),
@@ -103,10 +105,10 @@ export function host(send) {
 			}));
 			rooms.get(id).catch(err => { log(`game ${id}: ${err.message}`); post({ info: { id, error: err.message } }); });
 		} else if (msg.load) {
-			const { id, rules, level, opts } = msg.load;
+			const { id, rules, debug, level, opts } = msg.load;
 			rooms.get(id).then(async room => {
 				if (!room.ended || room.held || room.over) return;
-				Object.assign(room, { rules, ...opts });
+				Object.assign(room, { rules, debug, ...opts });
 				await start(room, level);
 				for (const p of room.pilots.values()) tell(p, levelFor(room, p));
 				log(`game ${id}: on to ${room.name}`);
@@ -137,6 +139,8 @@ export function host(send) {
 				live.delete(room);
 				log(`game ${id}: closed`);
 			}, () => rooms.delete(id));
+		} else if (msg.endLevel) {
+			rooms.get(msg.endLevel).then(room => { room.endLevel(); log(`game ${msg.endLevel}: the host ended ${room.name}`); }, () => {});
 		} else if (msg.from !== undefined) {
 			const pilot = ships.get(msg.from), m = msg.m;
 			if (!pilot) return;
