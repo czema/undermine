@@ -6,9 +6,9 @@
 // how its rooms are doing (info).
 import './env.js';
 import { parentPort, isMainThread } from 'node:worker_threads';
-const { Room, TICK } = await import('../src/room.js');
-const { readCommands, packYou, packRoom, writeSnapshot, sendArg, SNAPSHOT_EVERY, FAR, FAR_EVERY } = await import('../src/net/protocol.js');
-const { missionData, nextLevel, sectorOf } = await import('../src/data.js');
+const { Room, TICK } = await import('../public/src/room.js');
+const { readCommands, packYou, packRoom, writeSnapshot, sendArg, SNAPSHOT_EVERY, FAR, FAR_EVERY } = await import('../public/src/net/protocol.js');
+const { missionData, nextLevel, sectorOf } = await import('../public/src/data.js');
 
 const END_HOLD = 7;       // seconds from the mission's last sector's end to the game's (the pages' ride out, or the blast)
 const LOAD_WAIT = 10;     // seconds a level waits for every page to have it, at most

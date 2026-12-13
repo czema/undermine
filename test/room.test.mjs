@@ -5,7 +5,7 @@
 // ships keep, ships safe until their pilots launch), and anarchy's.
 import assert from 'node:assert/strict';
 import '../server/env.js';
-const { Room, TICK, MINE_GRACE, shipDrops } = await import('../src/room.js');
+const { Room, TICK, MINE_GRACE, shipDrops } = await import('../public/src/room.js');
 const { Vector3, Quaternion } = await import('three');
 
 let failures = 0;

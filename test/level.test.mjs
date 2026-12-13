@@ -1,10 +1,10 @@
 // Run with: node test/level.test.mjs  (checks every assets/missions/descent/*.rdl)
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import { parseRdl, rdlToLevel } from '../src/rdl.js';
-import { importLevel } from '../src/levelimport.js';
-import { bfs, powerupKind } from '../src/levelutil.js';
-import { CollisionWorld } from '../src/collision.js';
+import { parseRdl, rdlToLevel } from '../public/src/rdl.js';
+import { importLevel } from '../public/src/levelimport.js';
+import { bfs, powerupKind } from '../public/src/levelutil.js';
+import { CollisionWorld } from '../public/src/collision.js';
 
 let failures = 0;
 function test(name, fn) {
@@ -13,7 +13,7 @@ function test(name, fn) {
 }
 
 const url = f => new URL(f, import.meta.url);
-const gd = JSON.parse(fs.readFileSync(url('../assets/gamedata.json'), 'utf8'));
+const gd = JSON.parse(fs.readFileSync(url('../public/assets/gamedata.json'), 'utf8'));
 const nameFor = id => {
 	const v = gd.textures?.[id];
 	const f = v?.frames?.[0] ?? v?.file;
@@ -42,9 +42,9 @@ test('collision triangles can be switched off and back on', () => {
 	assert.equal(w.resolveSphere({ x: 0, y: 0, z: 29 }, 2, null), 1);
 });
 
-const files = fs.readdirSync(url('../assets/missions/descent/')).filter(f => f.endsWith('.rdl')).sort();
+const files = fs.readdirSync(url('../public/assets/missions/descent/')).filter(f => f.endsWith('.rdl')).sort();
 for (const file of files) {
-	const rdl = parseRdl(fs.readFileSync(url(`../assets/missions/descent/${file}`)));
+	const rdl = parseRdl(fs.readFileSync(url(`../public/assets/missions/descent/${file}`)));
 	const data = rdlToLevel(rdl, file, nameFor);
 	const level = importLevel(data);
 	const world = new CollisionWorld(10);
@@ -106,7 +106,7 @@ for (const file of files) {
 		assert.equal(outside.length, 0, `${outside.length} outside`);
 		const bad = level.powerups.filter(p => {
 			const pu = gd.powerups[p.id];
-			return !powerupKind(p.id) || !(pu?.size > 0) || !gd.vclips[pu.vclip]?.frames.every(f => fs.existsSync(url(`../assets/${f}`)));
+			return !powerupKind(p.id) || !(pu?.size > 0) || !gd.vclips[pu.vclip]?.frames.every(f => fs.existsSync(url(`../public/assets/${f}`)));
 		}).map(p => p.id);
 		assert.deepEqual([...new Set(bad)], []);
 	});
@@ -118,7 +118,7 @@ for (const file of files) {
 			if (d.type !== 'door' && d.type !== 'blastable') continue;
 			const anim = gd.wall_anims[d.clip];
 			if (!anim?.frames?.length) bad.push(`door ${d.id}: no wall_anims ${d.clip}`);
-			else for (const f of anim.frames) if (!fs.existsSync(url(`../assets/${f}`))) bad.push(`door ${d.id}: missing ${f}`);
+			else for (const f of anim.frames) if (!fs.existsSync(url(`../public/assets/${f}`))) bad.push(`door ${d.id}: missing ${f}`);
 		}
 		assert.deepEqual(bad, []);
 	});

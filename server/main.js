@@ -19,25 +19,25 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { WebSocketServer } from 'ws';
 import { host, log, FIRST } from './rooms.js'; // (here too: --watch watches what's imported here)
-const { RULES } = await import('../src/room.js');
-const { DIFFICULTIES } = await import('../src/robots.js');
+const { RULES } = await import('../public/src/room.js');
+const { DIFFICULTIES } = await import('../public/src/robots.js');
 
 const PORT = Number(process.env.PORT) || 8080, HOST = process.env.HOST || '127.0.0.1';
 const WORKERS = Math.max(0, Number(process.env.WORKERS ?? os.availableParallelism() - 1) || 0);
 const BACKED_UP = 1 << 16; // bytes waiting to go to a page: no snapshots until they've gone
-const ROOT = fileURLToPath(new URL('../', import.meta.url));
+const ROOT = fileURLToPath(new URL('../public/', import.meta.url));
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
 	'.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon', '.gltf': 'model/gltf+json', '.wav': 'audio/wav' };
 
-// The game's files (on the web server IIS serves them and forwards only
-// /play here; not server/ or .git), and /status: the games, as JSON.
+// The game's files (public/: on the web server IIS serves them and forwards
+// only /play here), and /status: the games, as JSON.
 const server = http.createServer((req, res) => {
 	const reply = (code, type = 'text/plain', body = '') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-cache' }); res.end(body); };
 	const url = new URL(req.url, 'http://localhost');
 	if (url.pathname === '/status') return reply(200, 'application/json', JSON.stringify(lobby()));
 	let file;
 	try { file = path.join(ROOT, decodeURIComponent(url.pathname)); } catch { return reply(400); }
-	if (!file.startsWith(ROOT) || /[\\/](server|\.git)([\\/]|$)/i.test(file.slice(ROOT.length - 1))) return reply(404);
+	if (!file.startsWith(ROOT)) return reply(404);
 	if (file.endsWith(path.sep)) file += 'index.html';
 	fs.readFile(file, (err, body) => err ? reply(404) : reply(200, TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream', body));
 });

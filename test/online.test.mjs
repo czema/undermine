@@ -15,11 +15,11 @@ process.env.PORT = '8091';
 process.env.WORKERS = '0';
 await import('../server/main.js');
 const { rooms } = await import('../server/rooms.js');
-const { Online } = await import('../src/net/online.js');
-const { readCommand, packCommands, readCommands, BUTTONS } = await import('../src/net/protocol.js');
-const { Room, TICK } = await import('../src/room.js');
-const { Player } = await import('../src/player.js');
-const { LASER_LEVELS, VULCAN_MAX, SECONDARIES } = await import('../src/weapons.js');
+const { Online } = await import('../public/src/net/online.js');
+const { readCommand, packCommands, readCommands, BUTTONS } = await import('../public/src/net/protocol.js');
+const { Room, TICK } = await import('../public/src/room.js');
+const { Player } = await import('../public/src/player.js');
+const { LASER_LEVELS, VULCAN_MAX, SECONDARIES } = await import('../public/src/weapons.js');
 const { Vector3 } = await import('three');
 
 let failures = 0;

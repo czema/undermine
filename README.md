@@ -4,16 +4,21 @@ A six-degrees-of-freedom tunnel shooter that runs in the browser. It uses
 Three.js r187, which is vendored in `lib/`, so there's no build step and no
 install.
 
+The site is `public/`: `index.html`, `web.config`, `src/`, `lib/` and
+`assets/` (paths below starting with those are in it). The game server
+(`server/`), the tests (`test/`) and this file sit beside it, and aren't
+served.
+
 ## Run it
 
-ES modules don't load from `file://`, so serve this folder over HTTP:
+ES modules don't load from `file://`, so serve `public/` over HTTP:
 
 ```
-python -m http.server 8000
+python -m http.server 8000 -d public
 ```
 
-Then open <http://localhost:8000>. Any static server works, including the IIS
-setup in the parent folder.
+Then open <http://localhost:8000>. Any static server works, as does the game
+server (below), which serves `public/` too.
 
 The intro screen's PLAY OFFLINE leads to the setup screen: pick a difficulty
 (Trainee to Insane: which of the data's per-difficulty values are used), a mission
@@ -164,8 +169,8 @@ reload once it's back.
   the server made to the ship.
 
 On the web server, the game server runs as a service (`node --watch
-server/main.js`, in the site's folder), and IIS forwards `/play` to it: the
-rule is in `web.config`. That takes three IIS features: WebSocket Protocol,
+server/main.js`, in the project's folder), IIS serves `public/`, and IIS
+forwards `/play` to the game server: the rule is in `public/web.config`. That takes three IIS features: WebSocket Protocol,
 URL Rewrite, and Application Request Routing with its proxy turned on.
 
 ## Assets

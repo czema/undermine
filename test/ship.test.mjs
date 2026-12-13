@@ -3,9 +3,9 @@
 // its top speeds, its turning, and the same commands flying the same path.
 import assert from 'node:assert/strict';
 import '../server/env.js'; // ('three', and assets from disk)
-import { gameData, levelData, playableLevel } from '../src/data.js';
-import { levelCollision } from '../src/collision.js';
-const { Player } = await import('../src/player.js');
+import { gameData, levelData, playableLevel } from '../public/src/data.js';
+import { levelCollision } from '../public/src/collision.js';
+const { Player } = await import('../public/src/player.js');
 
 let failures = 0;
 function test(name, fn) {
