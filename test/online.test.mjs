@@ -132,6 +132,7 @@ await until(() => !server.held);
 
 await test('a game forms in its waiting room; its host starts it; it runs once both pages have the level, after a countdown', () => {
 	assert.deepEqual([formed.forming, formed.ready, formed.host, formed.players.map(p => p.name)], [true, true, first.net.id, ['Ann', 'Bo']]);
+	assert.deepEqual([formed.players.map(p => p.player), pages.map(p => p.net.player)], [[0, 1], [0, 1]]); // (their colours, as they fly)
 	assert.equal(startedByGuest, false, 'not the host, and it started');
 	assert.ok(heldTillReady);
 	assert.deepEqual(pages.map(p => p.go), [3, 3]);

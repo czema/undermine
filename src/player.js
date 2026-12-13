@@ -13,6 +13,8 @@ const _up = new THREE.Vector3();
 // at this many units per second, while the ship is inside.
 const ENERGY_CENTER_MAX = 100;
 const ENERGY_CENTER_RATE = 25;
+// The afterburner (boost) takes this much energy a second, and needs some.
+const BOOST_ENERGY = 2;
 // Hitting a wall faster than this (units per second, into the wall) makes a
 // noise robots can hear (see bumped), cloaked or not.
 const BUMP_SPEED = 5;
@@ -206,7 +208,7 @@ export class Player {
 	update(dt, cmd, world, sfx) {
 		this.noclip = !!cmd.noclip;
 		this.thrusting = this.alive && cmd.thrust.some(t => t !== 0);
-		this.boosting = this.thrusting && !!cmd.boost;
+		const boost = this.boosting = this.thrusting && !!cmd.boost && this.energy > 0;
 		this.hurtTimer = Math.max(0, this.hurtTimer - dt);
 		this._hazardSfx = Math.max(0, this._hazardSfx - dt);
 		this.invuln = Math.max(0, this.invuln - dt);
@@ -229,7 +231,8 @@ export class Player {
 		if (cmd.q) this.quaternion.fromArray(cmd.q);
 		// Thrust in ship space.
 		this.flown += dt;
-		_v.fromArray(cmd.thrust).applyQuaternion(this.quaternion).multiplyScalar(this.thrust * (cmd.boost ? 1.6 : 1) * dt);
+		_v.fromArray(cmd.thrust).applyQuaternion(this.quaternion).multiplyScalar(this.thrust * (boost ? 1.6 : 1) * dt);
+		if (boost) this.energy = Math.max(0, this.energy - BOOST_ENERGY * dt);
 		this.velocity.add(_v);
 		// With no thrust asked for, the ship bobs up and down (BOB_PERIOD).
 		if (_v.lengthSq() === 0) this.velocity.addScaledVector(_up.set(0, 1, 0).applyQuaternion(this.quaternion),
@@ -239,8 +242,9 @@ export class Player {
 		this._move(dt, world, sfx, dt);
 		this._energyCenter(dt, sfx);
 
-		// Slow passive energy trickle so you are never completely stuck.
-		if (this.energy < 25 && !this.charging) this.energy = Math.min(25, this.energy + 1.5 * dt);
+		// Slow passive energy trickle so you are never completely stuck (not
+		// while the afterburner's asked for: it would run on the trickle).
+		if (this.energy < 25 && !this.charging && !(this.thrusting && cmd.boost)) this.energy = Math.min(25, this.energy + 1.5 * dt);
 	}
 
 	// Inside an energy center: top energy up to ENERGY_CENTER_MAX.

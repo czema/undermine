@@ -36,6 +36,18 @@ test('top speed, and boosted', () => {
 	}
 });
 
+test('the afterburner takes 2 energy a second, and none is no afterburner', () => {
+	const ship = newShip(), cmd = { thrust: [0, 0, -1], boost: true, noclip: true };
+	ship.energy = 10;
+	for (let i = 0; i < 120; i++) ship.update(TICK, cmd, world, null);
+	assert.ok(Math.abs(ship.energy - 6) < 1e-6, `${ship.energy} left of 10 after 2 s`);
+	ship.energy = 0;
+	for (let i = 0; i < 120; i++) ship.update(TICK, cmd, world, null);
+	assert.deepEqual([ship.energy, ship.boosting], [0, false]); // (nor the trickle while it's asked for)
+	ship.update(TICK, { ...cmd, boost: false }, world, null);
+	assert.ok(ship.energy > 0, 'no trickle without it');
+});
+
 test('a held turning key closes on the top turning rate', () => {
 	const ship = newShip(), held = { mouseDX: 0, mouseDY: 0, axis: (neg, pos) => +(pos === 'Numpad4') };
 	for (let i = 0; i < 120; i++) ship.turn(TICK, held);

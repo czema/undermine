@@ -66,7 +66,7 @@ function worker() {
 // player it has had (guid -> name: they may come back even once it's
 // closed), kicked: players its host removed (guids: never back), host: the
 // thread running it }; the pages in them: ship id -> { id, ws, game, busy,
-// name, guid }. A game with no ships left is gone.
+// name, guid, player (its number) }. A game with no ships left is gone.
 // A game forms in its waiting room (main.js showRoom), where its host picks
 // its mode, mission and level, who may join and how many (the mode and how
 // many are fixed once it starts), and starts it;
@@ -93,7 +93,7 @@ const startable = g => !g.over && (!g.started || g.endedAt > 0 && Date.now() - g
 function tellRoom(g) {
 	const text = JSON.stringify({ room: { host: hostOf(g)?.id, rules: g.rules, next: g.next, policy: g.policy, password: g.password, max: g.max,
 		debug: !!g.debug, forming: !g.started, ready: startable(g), countdown: g.countdown ?? null,
-		players: [...g.ships].map(id => ({ id, name: pages.get(id).name, status: g.status?.[id] ?? '' })) } });
+		players: [...g.ships].map(id => ({ id, name: pages.get(id).name, player: pages.get(id).player, status: g.status?.[id] ?? '' })) } });
 	if (text === g.told) return;
 	g.told = text;
 	for (const id of g.ships) pages.get(id).ws.send(text);
@@ -124,7 +124,7 @@ function hosting(g, m) {
 		else {
 			g.started = true;
 			g.host.send({ open: { id: g.id, rules: g.rules, debug: !!g.debug, level: g.next } });
-			for (const id of g.ships) g.host.send({ join: { id: g.id, ship: id } });
+			for (const id of g.ships) g.host.send({ join: { id: g.id, ship: id, player: pages.get(id).player } });
 		}
 	}
 	tellRoom(g);
@@ -195,12 +195,15 @@ wss.on('connection', ws => {
 			games.set(g.id, g);
 			h.games++;
 		}
-		page = { id: nextShip++, ws, game: g, busy: false, name, guid };
+		// Its player number (its colour, and its start): the first free in the game.
+		let player = 0;
+		while ([...g.ships].some(id => pages.get(id).player === player)) player++;
+		page = { id: nextShip++, ws, game: g, busy: false, name, guid, player };
 		pages.set(page.id, page);
 		g.ships.add(page.id);
 		if (guid) g.members.set(guid, name);
 		ws.send(JSON.stringify({ joined: { id: page.id, game: g.id } }));
-		if (g.started) g.host.send({ join: { id: g.id, ship: page.id } });
+		if (g.started) g.host.send({ join: { id: g.id, ship: page.id, player } });
 		tellRoom(g);
 	});
 	ws.on('close', () => {

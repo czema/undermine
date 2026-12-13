@@ -301,6 +301,7 @@ function setState(s) {
 	for (const el of overlay.querySelectorAll('[data-on]')) el.hidden = !el.dataset.on.split(' ').includes(s);
 	confirmEl.hidden = true;
 	document.body.classList.toggle('menu', MENUS.includes(s)); // (no HUD)
+	document.body.classList.toggle('launching', s === 'title'); // (the view dimmed, as the pause screen dims it)
 }
 
 // Where the page is, in its address (to copy, and come back to): nothing
@@ -412,6 +413,8 @@ function abort() {
 	else if (game.state === 'paused' || game.state === 'room') confirmEl.hidden = false;
 }
 addEventListener('keydown', e => {
+	// The end (all sectors clear): Enter leaves (online), or plays again.
+	if (game.state === 'complete' && e.code === 'Enter') { if (net) toFoyer(); else { setState('loading'); newRun(); } return; }
 	// Pause: in a game, as Esc (the ready screen); there, again, as PLAY.
 	if (e.code === 'Pause') {
 		if ((game.state === 'paused' || game.state === 'title') && confirmEl.hidden) play();
@@ -523,6 +526,7 @@ function showRoom(r) {
 	for (const p of r.players) {
 		const tr = playersEl.insertRow();
 		for (const text of [p.id === net.id ? `${p.name} (YOU)` : p.name, p.id === r.host ? 'HOST' : '', p.status]) tr.insertCell().textContent = text;
+		tr.cells[0].insertAdjacentHTML('afterbegin', `<i class="paint" style="background-image: url(assets/textures/ship${p.player + 1}-4.png)"></i>`); // (its ship's paint)
 		if (hosting && p.id !== net.id) tr.insertCell().innerHTML = `<button data-do="kick" data-ship="${p.id}">KICK</button>`;
 	}
 	mineEl.textContent = r.countdown === null ? '' : `MINE DESTROYED IN ${r.countdown}`;
@@ -550,9 +554,21 @@ let time = 0;     // game time
 let tickTime = 0; // play not stepped yet, seconds (under TICK)
 const shipWas = new THREE.Vector3(); // the ship's position a step ago
 
+// Nothing is run or drawn on a screen with no game to see (STILL: the foyer,
+// the setup screen, the waiting room, the end): the view is cleared once.
+const STILL = ['intro', 'setup', 'room', 'complete'];
+let still = false;
 function frame(now) {
 	requestAnimationFrame(frame);
 	timer.update(now); // (the frame's own time: steadier than the time now)
+	if (STILL.includes(game.state)) {
+		if (!still) renderer.clear();
+		still = true;
+		input.endTick(); // (no presses kept for later)
+		input.endFrame();
+		return;
+	}
+	still = false;
 	let dt = THREE.MathUtils.clamp(timer.getDelta(), 0, 1 / 30);
 	// A frame within a millisecond of a step counts as exactly one, so a 60 Hz
 	// display runs one step every frame: robots and shots, drawn where their
@@ -647,6 +663,8 @@ function watch(dt) {
 		shipWas.copy(player.position);
 		hud.message('');
 	}
+	// Online, lost: from LOST_FADE seconds, to black, then (at RESPAWN) the waiting room.
+	if (net && dead.lost && game.state === 'dead') fadeEl.style.opacity = THREE.MathUtils.clamp((time - dead.at - LOST_FADE) / (RESPAWN - LOST_FADE), 0, 1);
 	if (game.state === 'dead' && !dead.said && time - dead.at >= RESPAWN) {
 		dead.said = true;
 		if (net && dead.lost) toRoom();
@@ -665,8 +683,9 @@ function watch(dt) {
 // DEATH_VIEW plus its radius as it tumbles (SHIP_DYING), then holding there.
 // Once the room lets it (RESPAWN), the pilot's click or key asks for another
 // ship; destroyed in the countdown, it's out of the sector (lost): offline
-// the click or key goes on to the next, online it's the waiting room.
-const DEATH_VIEW = 20, DEATH_VIEW_NEAR = 10, DEATH_VIEW_MARGIN = 1;
+// the click or key goes on to the next; online, from LOST_FADE seconds the
+// view fades to black, then it's the waiting room.
+const DEATH_VIEW = 20, DEATH_VIEW_NEAR = 10, DEATH_VIEW_MARGIN = 1, LOST_FADE = 3;
 const VIEW_DIRS = [[0, 0, 1], [0, 1, 1], [1, 0, 1], [-1, 0, 1], [0, -1, 1], [0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, -1, 0], [0, 0, -1]];
 const TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI); // (the model's front is its +z)
 const dead = { active: false, at: 0, said: false, back: false, lost: false, from: new THREE.Vector3(), dir: new THREE.Vector3(), far: 0 }, _dir = new THREE.Vector3();
@@ -730,7 +749,7 @@ let shakeClock = 0;
 // The mine's lights failing while the countdown runs: the level's light
 // (world.js mapLight) fades to DIM_HIGH over DIM_FADE seconds, then sinks
 // to DIM_LOW and back, once every DIM_PERIOD seconds.
-const DIM_HIGH = 0.4, DIM_LOW = 0.0, DIM_FADE = 1, DIM_PERIOD = 2;
+const DIM_HIGH = 0.4, DIM_LOW = 0.05, DIM_FADE = 1, DIM_PERIOD = 2;
 function dimLights() {
 	const t = COUNTDOWN - game.countdown;
 	mapLight.value = t < DIM_FADE ? 1 + (DIM_HIGH - 1) * (t / DIM_FADE)
@@ -1057,7 +1076,6 @@ function controls(dt) {
 	if (net && game.state === 'dead' && time - dead.at >= RESPAWN && (input.clicked || [...input.pressed].some(k => k !== 'Escape' && k !== 'Tab' && k !== 'Pause'))) dead.back = true;
 	// Enter, all clear: the whole run again, with a fresh ship.
 	// (Online: back to the foyer.)
-	if (game.state === 'complete' && input.hit('Enter')) { if (net) toFoyer(); else { setState('loading'); newRun(); } }
 }
 
 // A step's controls, from the keys and mouse (what each does: Player.update,

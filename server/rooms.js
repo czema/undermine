@@ -85,7 +85,7 @@ async function start(room, name) {
 
 // What main.js asks: { open: { id, rules, debug, level } } (the game's started),
 // { load: { id, rules, level } } (the next level, once a sector's over),
-// { join: { id, ship } }, { leave: { id, ship } }, { from: ship, m } (a
+// { join: { id, ship, player } }, { leave: { id, ship } }, { from: ship, m } (a
 // page's message) or { from: ship, commands } (its commands, packed),
 // { busy: ship, v }.
 const ships = new Map(); // ship id -> its pilot, in a room here
@@ -114,9 +114,9 @@ export function host(send) {
 				post({ info: { id, error: err.message } });
 			});
 		} else if (msg.join) {
-			const { id, ship } = msg.join;
+			const { id, ship, player } = msg.join;
 			rooms.get(id).then(room => {
-				const pilot = room.join(ship);
+				const pilot = room.join(ship, undefined, player);
 				if (!pilot) { post({ to: ship, data: JSON.stringify({ full: true }), close: true }); return; }
 				Object.assign(pilot, { ready: false, sent: {}, events: [], busy: false, room });
 				ships.set(ship, pilot);

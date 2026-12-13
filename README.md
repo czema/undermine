@@ -107,7 +107,8 @@ the sector's over. After a mission's last level the game is over.
 - **Co-op:** up to 4 ships play the sectors together against the robots.
 - **Anarchy:** up to 8 ships, against each other: no robots, matcens or
   hostages, and the score is ships destroyed (the HUD says KILLS). Every
-  door's key is had from the start; the level's keys are shields instead.
+  door's key is had from the start; the level's keys and hostages are
+  shields instead.
   The reactor, the countdown and the exit work as in co-op.
 
 Both:
@@ -326,7 +327,7 @@ and hurt each other, and a shot hits a ship where its pilot saw it 10 ticks
 before, not where it has gone since (lag compensation). Offline, a new ship
 switches the robot generators off and mends the robots; a ship destroyed in
 the countdown is out of the sector. Last, anarchy: no robots or hostages,
-every key from the start (the level's keys shields), 8 ships, and a ship
+every key from the start (the level's keys and hostages shields), 8 ships, and a ship
 destroyed scores 1 for the ship that destroyed it.
 
 The online test runs the server (its rooms in the same thread) and two pages'

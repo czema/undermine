@@ -250,13 +250,15 @@ await test('anarchy: no robots or hostages, 8 ships, and a ship destroyed scores
 	assert.deepEqual([a.score, b.score], [1, 0]);
 });
 
-await test('anarchy: every key from the start, the level\'s keys shields instead', async () => {
+await test('anarchy: every key from the start, the level\'s keys and hostages shields instead', async () => {
 	const ar = await Room.open('descent/level01', env(), { seed: 3, rules: 'anarchy' });
 	assert.deepEqual([...ar.keys].sort(), ['blue', 'gold', 'red']);
 	assert.ok(!ar.pickups.list.some(p => p.kind === 'key'));
 	const co = await Room.open('descent/level01', env(), { seed: 3 }), keys = co.pickups.list.filter(p => p.kind === 'key').length;
 	assert.ok(keys > 0 && co.keys.size === 0);
-	assert.equal(ar.pickups.list.filter(p => p.powerup === 2).length, co.pickups.list.filter(p => p.powerup === 2).length + keys);
+	const hostages = co.pickups.list.filter(p => p.kind === 'hostage').length;
+	assert.ok(hostages > 0 && !ar.pickups.list.some(p => p.kind === 'hostage'));
+	assert.equal(ar.pickups.list.filter(p => p.powerup === 2).length, co.pickups.list.filter(p => p.powerup === 2).length + keys + hostages);
 });
 
 await test('offline, a new ship switches the matcens off and mends the robots left', async () => {

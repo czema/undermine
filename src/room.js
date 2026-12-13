@@ -12,7 +12,7 @@
 //
 // The rules (RULES): co-op, against the robots, or anarchy, ship against
 // ship, with no robots, matcens or hostages, and every door's key from the
-// start (the level's keys are shields instead; a ship destroyed by another
+// start (the level's keys and hostages are shields instead; a ship destroyed by another
 // scores it 1). Offline (solo), a new ship after one is destroyed switches
 // off the matcens and mends the robots left. Doors, keys, triggers and the countdown are shared; shields,
 // energy, weapons, score and hostages are each ship's. Ships collide, and
@@ -202,7 +202,7 @@ export class Room {
 	}
 
 	// The level's robots, reactor, powerups and hostages, where it places them
-	// (in anarchy, the reactor and powerups only).
+	// (in anarchy, the reactor and powerups only, its keys and hostages shields).
 	_populate() {
 		const { level, enemies, pickups } = this, v = new THREE.Vector3(), anarchy = this.rules === 'anarchy';
 		if (!anarchy) for (const s of level.spawns) enemies.spawn(v.fromArray(s.position), s.id, s);
@@ -217,8 +217,10 @@ export class Room {
 			pickups.spawn(k.kind, v.fromArray(p.position), { ...k, powerup: id });
 		}
 		if (skipped) console.warn(`${level.name}: ${skipped} powerup(s) with no known id or no sprite; skipped`);
-		if (!anarchy && pickups.clips.has('hostage')) for (const h of level.hostages) {
-			pickups.spawn('hostage', v.fromArray(h.position), { powerup: 'hostage', size: h.size > 0 ? h.size : undefined, up: h.up, label: 'HOSTAGE RESCUED' });
+		const shield = powerupKind(SHIELD_POWERUP);
+		for (const h of level.hostages) {
+			if (!anarchy && pickups.clips.has('hostage')) pickups.spawn('hostage', v.fromArray(h.position), { powerup: 'hostage', size: h.size > 0 ? h.size : undefined, up: h.up, label: 'HOSTAGE RESCUED' });
+			else if (anarchy && pickups.clips.has(SHIELD_POWERUP)) pickups.spawn(shield.kind, v.fromArray(h.position), { ...shield, powerup: SHIELD_POWERUP });
 		}
 	}
 
@@ -230,11 +232,11 @@ export class Room {
 		this.env.effects.clear?.();
 	}
 
-	// A new pilot, `id`, flying `ship` (a new one if not given) from a free
-	// player start; null if the room is full.
-	join(id, ship = new Player()) {
+	// A new pilot, `id`, flying `ship` (a new one if not given) from player
+	// start `start` (its player number: its colour), or the next free one;
+	// null if the room is full.
+	join(id, ship = new Player(), start = 0) {
 		const taken = new Set([...this.pilots.values()].map(p => p.start));
-		let start = 0;
 		while (taken.has(start)) start++;
 		if (this.pilots.size >= RULES[this.rules].ships) return null;
 		const own = this.env.forShip?.(id) ?? { sfx: this.env.sfx, hud: this.env.hud };

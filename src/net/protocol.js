@@ -17,7 +17,7 @@
 //              policy, host }] }  the lobby
 //   { joined: { id, game } }  the ship's id, and its game
 //   { room: { host, rules, next, policy, password, max, forming, ready,
-//             countdown, players: [{ id, name, status }] } }  the game's
+//             countdown, players: [{ id, name, player, status }] } }  the game's
 //                          waiting room (server/main.js tellRoom)
 //   { level, depth, rules, player }  a level to load, and the ship's player
 //                          number (null: there are no more); snapshots stop
