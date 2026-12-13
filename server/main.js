@@ -67,7 +67,8 @@ function worker() {
 // thread running it }; the pages in them: ship id -> { id, ws, game, busy,
 // name, guid }. A game with no ships left is gone.
 // A game forms in its waiting room (main.js showRoom), where its host picks
-// its mode, mission and level, who may join and how many, and starts it;
+// its mode, mission and level, who may join and how many (the mode and how
+// many are fixed once it starts), and starts it;
 // between levels it's back there, and its host starts the next once the
 // sector has been over NEXT_AFTER seconds (it may pick another level).
 // JOIN: who may join a game: anyone (open), only its members once it's
@@ -76,7 +77,10 @@ function worker() {
 // A player's guid (kept in its browser) says it's the same player again;
 // it's made by the page, so a player can always come back as a new one.
 const games = new Map(), pages = new Map();
-let nextGame = 1, nextShip = 1;
+let nextShip = 1;
+// A game's id: at random, so an invite (its address) from before the server
+// restarted names no game, not another one.
+const newId = () => { let id; do id = randomInt(100000, 1000000); while (games.has(id)); return id; };
 const JOIN = ['open', 'closed', 'restricted'], LEVEL = /^[\w-]{1,40}\/[\w-]{1,40}$/, NEXT_AFTER = 7;
 const PASSWORD = () => Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[randomInt(32)]).join('');
 const hostOf = g => pages.get(g.ships.values().next().value);
@@ -94,16 +98,17 @@ function tellRoom(g) {
 	for (const id of g.ships) pages.get(id).ws.send(text);
 }
 
-// What a game's host asks: { set: { rules, level, policy, password, max } },
+// What a game's host asks: { set: { rules, level, policy, password, max } }
+// (its mode and most players only while it forms: they're the game's),
 // { kick: ship id }, { start: true } (the next level).
 function hosting(g, m) {
 	if (m.set) {
 		const s = m.set;
-		if (Object.hasOwn(RULES, s.rules) && g.ships.size <= RULES[s.rules].ships) g.rules = s.rules;
+		if (!g.started && Object.hasOwn(RULES, s.rules) && g.ships.size <= RULES[s.rules].ships) Object.assign(g, { rules: s.rules, max: RULES[s.rules].ships }); // (as many as it takes)
 		if (LEVEL.test(s.level)) g.next = s.level;
 		if (JOIN.includes(s.policy)) g.policy = s.policy;
 		if (typeof s.password === 'string') g.password = s.password.trim().slice(0, 40);
-		g.max = Math.max(1, Math.min(Math.floor(Number(s.max ?? g.max)) || g.max, RULES[g.rules].ships));
+		if (!g.started) g.max = Math.max(1, Math.min(Math.floor(Number(s.max ?? g.max)) || g.max, RULES[g.rules].ships));
 	} else if (m.kick !== undefined) {
 		const p = pages.get(m.kick);
 		if (!p || p.game !== g || p.id === hostOf(g).id) return;
@@ -181,7 +186,7 @@ wss.on('connection', ws => {
 			if (g.policy === 'restricted' && !member && password !== g.password) return refuse({ error: 'wrong password' });
 		} else {
 			const h = hosts.reduce((a, b) => b.games < a.games ? b : a), rules = Object.hasOwn(RULES, j.rules) ? j.rules : 'coop';
-			g = { id: nextGame++, rules, next: LEVEL.test(j.level) ? j.level : FIRST, policy: JOIN.includes(j.policy) ? j.policy : 'restricted',
+			g = { id: newId(), rules, next: LEVEL.test(j.level) ? j.level : FIRST, policy: JOIN.includes(j.policy) ? j.policy : 'restricted',
 				password: password || PASSWORD(), max: RULES[rules].ships, started: false, endedAt: 0, over: false,
 				ships: new Set(), members: new Map(), kicked: new Set(), host: h };
 			games.set(g.id, g);

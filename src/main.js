@@ -306,7 +306,7 @@ function setState(s) {
 // for the foyer, #offline for the setup screen, #offline&level=
 // descent/level05 for a game on that level (kept up to date as the game goes
 // on; opened, the game starts there, with the settings kept), and
-// #online&game=12 for online game 12 (opened, the page joins it;
+// #online&game=482915 for online game 482915 (opened, the page joins it;
 // #online&new makes a new one: see join). One changed by hand (or Back,
 // Forward) reloads the page, which goes there.
 function setRoute(hash, replace = false) {
@@ -431,7 +431,7 @@ renderer.domElement.addEventListener('click', () => { if (!loading && !input.loc
 // The foyer: the games on the game server, listed every 2 s while it shows
 // (a list-only connection), each by its host, mode, status, mission, level,
 // ships and join policy (server/main.js JOIN). One picked: the page reloads
-// into it (#online&game=12; a restricted one asks for its password first).
+// into it (#online&game=482915; a restricted one asks for its password first).
 // A note left by toFoyer shows once.
 const RULE_NAMES = { coop: 'CO-OP', anarchy: 'ANARCHY' };
 const gamesEl = document.querySelector('#games tbody'), noteEl = document.getElementById('note');
@@ -474,7 +474,7 @@ function toFoyer(text = '') {
 	location.href = location.pathname + location.search;
 }
 
-// Online: into the game the address names (#online&game=12), or a new one
+// Online: into the game the address names (#online&game=482915), or a new one
 // (#online&new: forming, on the mission and level picked offline; for
 // testing, &mode=anarchy, &level=descent/level05, &join=open or closed,
 // &password=), as this player; then the address names the game. The game
@@ -492,21 +492,24 @@ async function join() {
 		loadSector();
 	};
 	net.join({ ...options, password: route.get('password') ?? '', name: settings.name, guid: settings.guid })
-		.then(w => setRoute(`#online&game=${w.game}`, true), err => toFoyer(`CAN'T JOIN: ${err.message.toUpperCase()}`));
+		.catch(err => toFoyer(`CAN'T JOIN: ${err.message.toUpperCase()}`));
 }
 
 // The waiting room: the game's players, each with what it's doing (server/
 // rooms.js status), and the next level's mode, mission and level, who may
 // join (and the password) and how many; its host picks them (the others
-// see them), may remove a player, and starts it (PLAY: START, or NEXT LEVEL
+// see them; the mode and how many only before the game starts), may remove a player, and starts it (PLAY: START, or NEXT LEVEL
 // once the room says it's ready). The countdown shows while ships are still
-// in the mine.
+// in the mine. The page's address is the game's, with its password: copied,
+// an invite.
 const playersEl = document.querySelector('#players tbody'), mineEl = document.getElementById('mine');
 const setEls = [...overlay.querySelectorAll('[data-set]')], maxEl = overlay.querySelector('[data-set="max"]');
 for (const el of setEls) el.onchange = () => net.send({ set: { [el.dataset.set]: el.value } });
 let roomNow = null;
 function showRoom(r) {
 	roomNow = r;
+	// The address: an invite (#online&game=482915&password=ABC123).
+	setRoute(`#online&game=${net.game}${r.policy === 'restricted' ? `&password=${encodeURIComponent(r.password)}` : ''}`, true);
 	if (game.state !== 'room') return;
 	const hosting = r.host === net.id;
 	playersEl.replaceChildren();
@@ -518,7 +521,7 @@ function showRoom(r) {
 	mineEl.textContent = r.countdown === null ? '' : `MINE DESTROYED IN ${r.countdown}`;
 	if (maxEl.length !== RULES[r.rules].ships) maxEl.replaceChildren(...Array.from({ length: RULES[r.rules].ships }, (_, i) => new Option(i + 1)));
 	for (const el of setEls) if (document.activeElement !== el) el.value = r[el.dataset.set];
-	for (const el of [...setEls, missionEl, levelEl]) el.disabled = !hosting;
+	for (const el of [...setEls, missionEl, levelEl]) el.disabled = !hosting || !r.forming && (el.dataset.set === 'rules' || el === maxEl);
 	setEls.find(el => el.dataset.set === 'password').parentElement.hidden = r.policy !== 'restricted';
 	if (![missionEl, levelEl].includes(document.activeElement)) pick(r.next.split('/')[0], r.next);
 	Object.assign(playEl, { textContent: !hosting ? 'WAITING FOR THE HOST' : r.forming ? 'START' : 'NEXT LEVEL', disabled: !hosting || !r.ready });

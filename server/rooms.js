@@ -11,7 +11,7 @@ const { readCommands, packYou, packRoom, writeSnapshot, sendArg, SNAPSHOT_EVERY,
 const { missionData, nextLevel, sectorOf } = await import('../src/data.js');
 
 const END_HOLD = 7;       // seconds from the mission's last sector's end to the game's (the pages' ride out, or the blast)
-const LOAD_WAIT = 15;     // seconds a level waits for every page to have it, at most
+const LOAD_WAIT = 10;     // seconds a level waits for every page to have it, at most
 const GO = 3;             // then seconds to count down, before it runs
 const INFO_EVERY = 30;    // ticks between reports of how a room is doing
 const MAX_EVENTS = 500;   // a page's events waiting, at most

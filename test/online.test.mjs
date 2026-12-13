@@ -136,6 +136,14 @@ await test('a game forms in its waiting room; its host starts it; it runs once b
 	assert.deepEqual(pages.map(p => p.go), [3, 3]);
 });
 
+await test('once a game starts, its mode and most players are fixed; who may join is not', async () => {
+	first.net.send({ set: { rules: 'anarchy', max: 2, policy: 'closed' } });
+	await until(() => first.lobby.policy === 'closed');
+	assert.deepEqual([first.lobby.rules, first.lobby.max], ['coop', 4]);
+	first.net.send({ set: { policy: 'open' } });
+	await until(() => first.lobby.policy === 'open');
+});
+
 await test('the second joins by the game number; a new game is another; the first to join hosts', async () => {
 	assert.equal(pages[1].net.game, pages[0].net.game);
 	const other = new Online(SERVER), w = await other.join({ new: true, rules: 'coop' });
@@ -180,9 +188,12 @@ await test('a new game is restricted, with a made-up password; only its host set
 	gu.send({ set: { max: 1 } });
 	await sleep(200);
 	assert.equal(fy.lobby.max, 4);
-	fy.send({ set: { rules: 'anarchy', level: 'descent/level03', policy: 'open', max: '2' } });
+	fy.send({ set: { rules: 'anarchy' } });
 	await until(() => gu.lobby?.rules === 'anarchy');
-	assert.deepEqual([gu.lobby.next, gu.lobby.policy, gu.lobby.max], ['descent/level03', 'open', 2]);
+	assert.equal(gu.lobby.max, 8); // (a new mode: as many as it takes)
+	fy.send({ set: { level: 'descent/level03', policy: 'open', max: '2' } });
+	await until(() => gu.lobby.max === 2);
+	assert.deepEqual([gu.lobby.next, gu.lobby.policy], ['descent/level03', 'open']);
 	await assert.rejects(at({ game: fy.game, guid: 'third' }), /full/);
 	gu.closing = true; // (not reloaded: there's no page)
 	fy.send({ kick: gu.id });

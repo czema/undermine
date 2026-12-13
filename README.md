@@ -72,16 +72,17 @@ seconds: host, mode, status (forming, in game, between levels, ending),
 mission, level, players and the most it takes, and who may join. Pick one to
 join it (a restricted one asks for its password), or CREATE ONLINE GAME for
 a new one. Either way the page reloads into online play, its address
-`#online&game=12`: copy it to come back. ABORT leaves the game, back to the
-foyer.
+`#online&game=482915`, with `&password=` when it's restricted: copy it to come
+back, or send it as an invite. ABORT leaves the game, back to the foyer.
 
 The waiting room lists the game's players and what each is doing (in the
 mine, escaping, out, dead, lost, loading), and the next level's mode,
-mission and level, who may join and the most players. The host sets them;
-the others see them. A new game forms there: restricted, with a made-up
+mission and level, who may join and the most players. The host sets them
+(the mode and the most players only before the game starts); the others see
+them. A new game forms there: restricted, with a made-up
 password (shown to everyone in it), on the mission and level last picked
 offline; the host's START starts it. Each level loads on every page, then
-counts down 3 seconds once they all have it (or after 15 seconds), the
+counts down 3 seconds once they all have it (or after 10 seconds), the
 ships waiting at their starts; then each launches with a click. A ship out
 of the mine, lost in the countdown, or blown up with the mine goes back to
 the waiting room; the countdown shows there while ships are still in the
