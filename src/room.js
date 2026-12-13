@@ -19,6 +19,11 @@
 // their shots and blasts hurt each other. A ship that flies out through the
 // exit waits outside; the sector ends once a ship is out and none is still
 // flying in the mine (ended), or when the mine blows.
+//
+// Co-op has a difficulty (robots.js DIFFICULTIES). Anarchy's own rules, the
+// host's (minutes): the reactor can't be hurt for reactorSafe from the start
+// (-1: ever); it's destroyed once the level has run for timeLimit (0: no
+// limit), or once killLimit ships have been destroyed by others (0: none).
 import * as THREE from 'three';
 import { Player } from './player.js';
 import { gameData, levelData, playableLevel, sectorOf } from './data.js';
@@ -30,7 +35,7 @@ import { Enemies, Pickups, robotShots, dropPowerups, explosionClips, loadRobotMo
 import { Doors } from './doors.js';
 import { WallEffects } from './walleffects.js';
 import { Matcens, MORPH_CLIP, PLAYER_HIT_CLIP } from './matcens.js';
-import { DIFFICULTY } from './robots.js';
+import { DEFAULT_DIFFICULTY } from './robots.js';
 
 export const TICK = 1 / 60;
 export const RULES = { coop: { ships: 4 }, anarchy: { ships: 8 } }; // (ships: at most, in a room)
@@ -39,11 +44,12 @@ export const RULES = { coop: { ships: 4 }, anarchy: { ships: 8 } }; // (ships: a
 // a pilot can't speed a ship up. At most MAX_QUEUE wait; past that the
 // oldest are dropped (a page whose clock runs fast).
 const BURST = 6, MAX_QUEUE = 8;
-// Seconds from the reactor's destruction until the mine blows, as the
-// original: 30 + 15 per difficulty step below Insane (Rookie: 75). At zero
+// Seconds from the reactor's destruction until the mine blows (Room's
+// countdownTime): as the original, 30 + 15 per difficulty step below Insane
+// (Rookie: 75); in anarchy, ANARCHY_COUNTDOWN. At zero
 // the ships have MINE_GRACE seconds more to make the exit. Robots and the
 // reactor stop shooting HOLD_FIRE_AT seconds before zero.
-export const COUNTDOWN = 30 + 30 * (5 - 1 - DIFFICULTY) / 2, MINE_GRACE = 1;
+export const MINE_GRACE = 1, ANARCHY_COUNTDOWN = 60;
 const HOLD_FIRE_AT = 3;
 // Points for each hostage on board when a ship exits the mine.
 export const HOSTAGE_SCORE = 20000;
@@ -121,10 +127,12 @@ export class Room {
 	// server, for the other pages only: its own page fires them first, as
 	// net/online.js does). headless: nothing is drawn (a server).
 	// opts: seed; rules: RULES' name; mirror: a page online (nothing placed
-	// or stepped here); solo: offline, the page's own.
-	constructor(env, { seed = 1, rules = 'coop', mirror = false, solo = false } = {}) {
+	// or stepped here); solo: offline, the page's own; difficulty,
+	// reactorSafe, timeLimit, killLimit (see above: each level is played
+	// with the room's as it loads).
+	constructor(env, { seed = 1, rules = 'coop', mirror = false, solo = false, difficulty = DEFAULT_DIFFICULTY, reactorSafe = 5, timeLimit = 0, killLimit = 0 } = {}) {
 		this.env = { scene: new THREE.Scene(), glow: null, ...env };
-		Object.assign(this, { seed, rules, mirror, solo });
+		Object.assign(this, { seed, rules, mirror, solo, difficulty, reactorSafe, timeLimit, killLimit });
 		this.tick = 0;
 		this.time = 0;
 		this.level = null; // (null while one loads: no steps)
@@ -189,6 +197,7 @@ export class Room {
 		pickups.sounds.set('hostage', gd.sounds?.[SOUND_HOSTAGE]);
 		this.powerSounds = { cloakOff: gd.sounds?.[SOUND_CLOAK_OFF], invulnerableOff: gd.sounds?.[SOUND_INVULNERABLE_OFF] };
 		const enemies = new Enemies(env.scene, world, level, projectiles, env.effects, env.sfx, pickups, rand);
+		enemies.difficulty = this.difficulty;
 		enemies.headless = !!env.headless;
 		enemies.passable = (seg, side) => !doors.blocksPassage(seg, side);
 		enemies.onReactorDestroyed = () => this._reactorDestroyed();
@@ -200,6 +209,9 @@ export class Room {
 		this.keys = new Set(this.rules === 'anarchy' ? KEYS : []); // (keys are per sector, and shared)
 		this.countdown = 0;
 		this.counting = false;
+		this.reactorDown = false;
+		this.startedAt = this.time; // (anarchy's limits: from here)
+		this.kills = 0;
 		this.mineBlown = false;
 		this.bombsDropped = 0; // (anarchy: _usedUp)
 		this.ended = null; // 'exit' or 'blown', once the sector is over
@@ -323,6 +335,7 @@ export class Room {
 		}
 		if (this.mineBlown) return; // (it's over: nothing moves)
 		const ships = this.ships, dt = TICK;
+		if (this.rules === 'anarchy') this._limits();
 		this._bump(ships);
 		this.enemies.update(dt, ships, this.time);
 		this.matcens.update(dt, ships);
@@ -437,17 +450,37 @@ export class Room {
 		if (kind !== 'energy' && flash === 'energy') { hud?.message(`${label}<small>+ENERGY</small>`, 1); return; }
 		// A key is everyone's (this.keys): every pilot is told.
 		(kind === 'key' ? this.env.hud ?? hud : hud)?.message(label ?? { shield: '+SHIELD', energy: '+ENERGY' }[kind], 1);
-		// A better primary is switched to as it's picked up.
+		// A better primary is switched to as it's picked up; homing missiles
+		// too, from concussion, if the ship had none (its count is just what it picked up).
 		const a = this.pilots.get(ship.id)?.arsenal;
 		if (kind === 'primary' && a && item.slot > a.primary) a.select('primary', item.slot, ship);
+		if (kind === 'secondary' && a && item.slot === 1 && a.secondary === 0 && ship.secondary[1] <= (item.count || 1)) a.select('secondary', 1, ship);
+	}
+
+	// Seconds from the reactor's destruction until the mine blows.
+	get countdownTime() {
+		return this.rules === 'anarchy' ? ANARCHY_COUNTDOWN : 30 + 15 * (4 - this.difficulty);
 	}
 
 	// The reactor (or the last boss) destroyed: the reactor doors open and the
 	// countdown starts (the pages show and play it: main.js).
 	_reactorDestroyed() {
 		this.doors.openReactorDoors();
-		this.countdown = COUNTDOWN;
+		this.countdown = this.countdownTime;
 		this.counting = true;
+		this.reactorDown = true;
+	}
+
+	// Anarchy's rules (see the top): the reactor safe for a while, and
+	// destroyed at the time or kill limit (its countdown started at once, if
+	// the level has none).
+	_limits() {
+		if (this.reactorDown) return;
+		const r = this.enemies.reactor, minutes = (this.time - this.startedAt) / 60;
+		if (r) r.safe = this.reactorSafe < 0 || minutes < this.reactorSafe;
+		if (!(this.timeLimit > 0 && minutes >= this.timeLimit || this.killLimit > 0 && this.kills >= this.killLimit)) return;
+		if (r) Object.assign(r, { safe: false, hp: 0, dead: true });
+		else this._reactorDestroyed();
 	}
 
 	// The countdown runs while ships are in the mine (offline, it waits while
@@ -477,7 +510,7 @@ export class Room {
 				p.deadAt = this.tick;
 				p.lost = this.counting;
 				s.hostages = 0;
-				if (this.rules === 'anarchy' && s.killedBy && s.killedBy !== s) s.killedBy.score++;
+				if (this.rules === 'anarchy' && s.killedBy && s.killedBy !== s) { s.killedBy.score++; this.kills++; }
 				s.killedBy = null;
 			}
 			const age = this.tick - p.deadAt;

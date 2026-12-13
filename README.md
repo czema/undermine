@@ -15,7 +15,8 @@ python -m http.server 8000
 Then open <http://localhost:8000>. Any static server works, including the IIS
 setup in the parent folder.
 
-The intro screen's PLAY OFFLINE leads to the setup screen: pick a mission
+The intro screen's PLAY OFFLINE leads to the setup screen: pick a difficulty
+(Trainee to Insane: which of the data's per-difficulty values are used), a mission
 (each one listed in `assets/missions/list.txt`, by the name in its `.msn`) and
 the level to start on (by the title in its `.rdl`, read with an HTTP range
 request), then PLAY (or Enter): the level loads and the game starts, and the
@@ -104,12 +105,20 @@ the sector's over. After a mission's last level the game is over.
   it; between levels, into the waiting room. A player coming back gets a new
   ship, score 0.
 
-- **Co-op:** up to 4 ships play the sectors together against the robots.
+- **Co-op:** up to 4 ships play the sectors together against the robots,
+  at the host's difficulty (as offline: the data's per-difficulty robot and
+  weapon values, matcens, and the countdown, 30 s + 15 s a step below
+  Insane).
 - **Anarchy:** up to 8 ships, against each other: no robots, matcens or
   hostages, and the score is ships destroyed (the HUD says KILLS). Every
   door's key is had from the start; the level's keys and hostages are
   shields instead.
-  The reactor, the countdown and the exit work as in co-op.
+  The reactor and the exit work as in co-op; the countdown is 60 s. The
+  host's rules (in the waiting room for everyone to see, changeable between
+  levels): REACTOR SAFE (it can't be hurt for none, 1, 5 (default) or 10
+  minutes, or ever), TIME LIMIT (5-30 minutes or unlimited: then the
+  reactor blows) and KILL LIMIT (ships destroyed by others, all told: then
+  the reactor blows; empty or 0 for none).
 
 Both:
 

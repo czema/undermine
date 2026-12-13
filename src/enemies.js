@@ -26,7 +26,7 @@ import { loadGltf } from './gltf.js';
 import { trackAnimated } from './textures.js';
 import { gameData, ASSETS } from './data.js';
 import { PRIMARIES, SECONDARIES, LASER_LEVELS, VULCAN_MAX, VULCAN_PICKUP, ROBOT_CHILDREN, weaponStats } from './weapons.js';
-import { MODEL_DEFAULTS, DIFFICULTY, atDifficulty } from './robots.js';
+import { MODEL_DEFAULTS, DIFFICULTIES, DEFAULT_DIFFICULTY, atDifficulty } from './robots.js';
 import { LAVA_SOUND_EVERY, faceAlong } from './player.js';
 import { slide } from './collision.js';
 
@@ -44,9 +44,10 @@ const FWD = new THREE.Vector3(0, 0, 1);
 const ROBOT_BASE = { hp: 30, radius: 3, speed: 34, turn: 4, sight: 150, score: 100, keepDist: 45 };
 
 // The robots' and the reactor's shots (weaponStats, after
-// loadRobotModels); main.js loads their sprites for Projectiles.
-export function robotShots() {
-	const shots = [...shotsById.values(), reactorData.shot].filter(Boolean);
+// loadRobotModels), at difficulty `d` (or all); main.js loads their sprites
+// for Projectiles.
+export function robotShots(d) {
+	const shots = [...shotsById.values(), reactorData.shots].flatMap(s => d === undefined ? s : [s?.[d]]).filter(Boolean);
 	return [...shots, ...shots.map(s => s.children?.stats).filter(Boolean)];
 }
 
@@ -56,15 +57,16 @@ const DEFAULT_DEATH_CLIP = 0, DEFAULT_DEATH_SOUND = 'sounds/explode1.wav';
 // Fire timing for a robot with a weapon but no firing_wait.
 const DEFAULT_FIRING = { fireDelay: [1.5, 2.5], burst: 1 };
 
-// A robot's stats: gamedata.json's (hp, score, radius, fire timing, shot)
-// over ROBOT_BASE.
-function robotDef(robotId) {
+// A robot's stats at difficulty `d`: gamedata.json's (hp, score, radius,
+// fire timing, shot) over ROBOT_BASE.
+function robotDef(robotId, d) {
 	const id = Number(robotId);
 	// size: the model's radius as shown, which explosions are scaled to.
 	const size = dataModels[modelOf(id)]?.radius * MODEL_DEFAULTS.scale;
 	const fromModel = size > 0 ? { radius: Math.round(size * 10) / 10, size } : {};
-	const def = { ...ROBOT_BASE, ...fromModel, ...dataById.get(id)?.stats, ...firingById.get(id) };
-	def.shot = shotsById.get(id) || undefined; // none: melee
+	const data = dataById.get(id);
+	const def = { ...ROBOT_BASE, ...fromModel, ...data?.stats, ...data?.levels[d], ...firingById.get(id)?.[d] };
+	def.shot = shotsById.get(id)?.[d] || undefined; // none: melee
 	if (def.shot && !def.fireDelay) Object.assign(def, DEFAULT_FIRING);
 	return def;
 }
@@ -116,6 +118,7 @@ export function paintShip(mesh, n, gd) {
 	});
 }
 const gunsById = new Map(); // robot id -> gamedata.json gun points [{point, submodel}]
+// (These two, and dataById's levels, by difficulty: an array of DIFFICULTIES.)
 const shotsById = new Map(); // robot id -> shot settings from its weapon (null: melee, no shots)
 const firingById = new Map(); // robot id -> fire timing from gamedata.json (firing_wait, rapidfire_count)
 const weaponModels = new Map(); // weapon id -> template Group for its 3D model (outer + inner)
@@ -124,21 +127,26 @@ export const shotModel = s => s.render === 'polymodel' ? weaponModels.get(s.id) 
 
 // A robot's shot: its weapon in gamedata.json (weaponStats), shown in
 // ROBOT_SHOT_COLOR where a colour is wanted (its muzzle light), with what it
-// bursts into (ROBOT_CHILDREN), if anything. Null for a melee robot.
+// bursts into (ROBOT_CHILDREN), if anything, at difficulty `d` (its damage
+// times the robot's fire_power). Null for a melee robot.
 const ROBOT_SHOT_COLOR = 0xff8844;
-function robotShot(robot, wid, w, gd) {
+function robotShot(robot, wid, w, gd, d) {
 	if (robot.attack_type === 1) return null; // claws: melee only
-	const shot = { ...weaponStats(wid, w, gd.models), color: ROBOT_SHOT_COLOR };
+	const power = atDifficulty(robot.fire_power, d) || 1;
+	const stats = (id, w) => { const s = weaponStats(id, w, gd.models, d); return { ...s, damage: s.damage * power, color: ROBOT_SHOT_COLOR }; };
+	const shot = stats(wid, w);
 	const c = ROBOT_CHILDREN[wid], cw = c && gd.weapons?.[c.weapon];
-	if (cw) shot.children = { stats: { ...weaponStats(c.weapon, cw, gd.models), color: ROBOT_SHOT_COLOR }, count: c.count };
+	if (cw) shot.children = { stats: stats(c.weapon, cw), count: c.count };
 	return shot;
 }
+// That at every difficulty (DIFFICULTIES' order).
+const robotShotsAt = (...a) => DIFFICULTIES.map((_, d) => robotShot(...a, d));
 
-// A robot's fire timing from gamedata.json at DIFFICULTY: a volley every
+// A robot's fire timing from gamedata.json at difficulty `d`: a volley every
 // firing_wait seconds (a little jitter so robots don't fire in step) of
 // rapidfire_count shots, 1/8 s apart (or half the wait, if that's shorter).
-function robotFiring(robot) {
-	const at = atDifficulty;
+function robotFiring(robot, d) {
+	const at = a => atDifficulty(a, d);
 	const wait = at(robot.firing_wait), count = at(robot.rapidfire_count);
 	if (!(wait > 0)) return null;
 	return { fireDelay: [wait * 0.9, wait * 1.1], burst: Math.max(1, count | 0), burstGap: Math.min(0.125, wait / 2) };
@@ -161,10 +169,10 @@ function prepModel(g, glow) {
 // The reactor, from gamedata.json: model (object_types' reactor, and the
 // next model as its wreck), strength, guns (reactor.guns) and weapon 6, the
 // original's reactor weapon. It doesn't move; it fires from whichever gun
-// faces the player best, every (5 - DIFFICULTY) / 4 seconds while it can
+// faces the player best, every (5 - difficulty) / 4 seconds while it can
 // see the player.
 const REACTOR_WEAPON = 6;
-const reactorData = { template: null, wreck: null, guns: [], hp: 200, size: 10, shot: null };
+const reactorData = { template: null, wreck: null, guns: [], hp: 200, size: 10, shots: null }; // (shots: by difficulty)
 
 async function loadReactor(gd) {
 	const t = (gd.object_types || []).find(o => o.type === 'reactor');
@@ -173,7 +181,7 @@ async function loadReactor(gd) {
 	reactorData.size = (gd.models?.[t.id]?.radius || 10) * MODEL_DEFAULTS.scale;
 	reactorData.guns = (gd.reactor?.guns || []).map(g => ({ ...g, submodel: 0 }));
 	const w = gd.weapons?.[REACTOR_WEAPON];
-	if (w) reactorData.shot = robotShot({}, REACTOR_WEAPON, w, gd);
+	if (w) reactorData.shots = robotShotsAt({}, REACTOR_WEAPON, w, gd);
 	[reactorData.template, reactorData.wreck] = await Promise.all([loadModel(t.id), loadModel(t.id + 1)]);
 }
 
@@ -181,7 +189,7 @@ async function loadReactor(gd) {
 // after loadRobotModels; main.js loads them into Effects.
 export function explosionClips() {
 	return [...new Set([...[...dataById.values()].flatMap(d => [d.stats.hitClip, d.stats.deathClip]),
-		...[...shotsById.values(), reactorData.shot].flatMap(s => [s?.impact?.wallClip, s?.impact?.robotClip]),
+		...robotShots().flatMap(s => [s.impact?.wallClip, s.impact?.robotClip]),
 		FIREBALL_CLIP] // (bosses dying, and ships: room.js)
 		.filter(c => c !== null && c !== undefined && c >= 0))];
 }
@@ -206,21 +214,31 @@ function robotData(gd, ids) {
 	for (const id of new Set(ids)) {
 		const robot = gd.robots?.[id];
 		if (!robot) continue;
-		const at = atDifficulty;
-		const speed = at(robot.max_speed), turnTime = at(robot.turn_time), circle = at(robot.circle_distance);
-		const melee = robot.attack_type === 1, evade = at(robot.evade_speed);
+		const melee = robot.attack_type === 1;
 		dataById.set(Number(id), {
 			model: robot.model ?? null,
+			// Its stats at each difficulty (DIFFICULTIES' order).
+			levels: DIFFICULTIES.map((_, d) => {
+				const at = a => atDifficulty(a, d);
+				const speed = at(robot.max_speed), turnTime = at(robot.turn_time), circle = at(robot.circle_distance), evade = at(robot.evade_speed);
+				return {
+					// shield: its strength's multiple.
+					...(robot.strength > 0 && { hp: robot.strength * (at(robot.shield) || 1) }),
+					...(speed >= 0 && { speed }),
+					...(circle >= 0 && { keepDist: circle }), // circle_distance: how far off it hangs
+					// Melee robots hit by touching, for their weapon's damage (see _dataMove), times fire_power.
+					...(melee && { meleeDamage: (at(gd.weapons?.[robot.weapon]?.strength) || 3) * (at(robot.fire_power) || 1) }),
+					evade: evade > 0 ? evade : 0, // evade_speed: dodging shots coming at it
+					// turn_time: the original's turn rate; facing closes on its goal at 1/turn_time per second.
+					...(turnTime > 0 && { turn: 1 / turnTime }),
+					// field_of_view: a robot not yet after the ship notices it only
+					// within this cone (the cosine of its half-angle).
+					...(typeof at(robot.field_of_view) === 'number' && { fov: at(robot.field_of_view) }),
+				};
+			}),
 			stats: {
-				...(robot.strength > 0 && { hp: robot.strength }), ...(robot.score > 0 && { score: robot.score }),
-				...(speed >= 0 && { speed }),
-				...(circle >= 0 && { keepDist: circle }), // circle_distance: how far off it hangs
-				// Melee robots hit by touching, for their weapon's damage (see _dataMove).
+				...(robot.score > 0 && { score: robot.score }),
 				melee,
-				...(melee && { meleeDamage: at(gd.weapons?.[robot.weapon]?.strength) || 3 }),
-				evade: evade > 0 ? evade : 0, // evade_speed: dodging shots coming at it
-				// turn_time: the original's turn rate; facing closes on its goal at 1/turn_time per second.
-				...(turnTime > 0 && { turn: 1 / turnTime }),
 				// contains: what it leaves when destroyed (or nothing).
 				contains: robot.contains?.count > 0 ? robot.contains : null,
 				// Explosions: explosion_vclip where a shot hits it, death_vclip
@@ -230,9 +248,6 @@ function robotData(gd, ids) {
 				// see_sound when it spots the ship; a melee robot's attack_sound
 				// as it closes to strike, claw_sound when it does.
 				seeSound: robot.see_sound || null, attackSound: robot.attack_sound || null, clawSound: robot.claw_sound || null,
-				// field_of_view: a robot not yet after the ship notices it only
-				// within this cone (the cosine of its half-angle).
-				...(typeof at(robot.field_of_view) === 'number' && { fov: at(robot.field_of_view) }),
 				cloaked: robot.cloak_type > 0, // cloak_type: always cloaked
 				boss: robot.boss > 0, // boss: cloaks and teleports (_boss), dies slowly (_bossDying)
 				// Dying (a boss): its model's dying_model, if any, and BOSS_DYING_SOUNDS' sound.
@@ -249,11 +264,10 @@ function robotData(gd, ids) {
 		// Robots it can leave behind need their data and models too.
 		if (robot.contains?.type === 'robot') for (const more of robotData(gd, [robot.contains.id].filter(c => !dataById.has(c)))) jobs.push(more);
 		if (robot.guns?.length) gunsById.set(Number(id), robot.guns);
-		const firing = robotFiring(robot);
-		if (firing) firingById.set(Number(id), firing);
+		firingById.set(Number(id), DIFFICULTIES.map((_, d) => robotFiring(robot, d)));
 		const w = gd.weapons?.[robot.weapon];
 		if (!w) continue;
-		shotsById.set(Number(id), robotShot(robot, robot.weapon, w, gd));
+		shotsById.set(Number(id), robotShotsAt(robot, robot.weapon, w, gd));
 		if (w.render_type === 'polymodel' && !weaponModels.has(robot.weapon)) {
 			weaponModels.set(robot.weapon, null);
 			jobs.push(loadWeaponModel(robot.weapon, [w.model, w.model_inner]));
@@ -367,6 +381,7 @@ class Enemy {
 		if (this.dead) return;
 		if (by) this.hitBy = by;
 		this.onHit?.(at, by); // (Enemies.spawn: the explosion, and it's after the ship)
+		if (this.safe) return; // (the reactor, while anarchy's rules keep it safe: room.js)
 		this.hp -= amount;
 		this.flash = 0.12;
 		// A shot's momentum (its velocity x the weapon's mass) knocks it by
@@ -387,6 +402,7 @@ export class Enemies {
 		this.reactor = null; // the live reactor, if any
 		this.ships = []; // the room's ships in play (update)
 		this.shipTargets = false; // anarchy: ships are targets too (bestTarget), set by the room
+		this.difficulty = DEFAULT_DIFFICULTY; // (DIFFICULTIES' index: the room's)
 		this.flow = null;
 		this.flowTimer = 0;
 		this._paths = new Map(); // segment -> path distances to it (_distTo)
@@ -410,7 +426,7 @@ export class Enemies {
 		if (!t) { console.warn(`robot ${robotId} has no model; not spawned`); return null; }
 		const mesh = fromTemplate(t);
 		addGuns(mesh, gunsById.get(robotId));
-		const e = new Enemy(mesh, pos, this.rand, robotDef(robotId));
+		const e = new Enemy(mesh, pos, this.rand, robotDef(robotId, this.difficulty));
 		e.id = id;
 		e.robotId = robotId;
 		e.contains = contains;
@@ -500,7 +516,7 @@ export class Enemies {
 		addGuns(mesh, reactorData.guns);
 		const def = {
 			hp: reactorData.hp, radius: reactorData.size, size: reactorData.size, score: 0, sight: Infinity,
-			shot: reactorData.shot, burst: 1, deathClip: DEFAULT_DEATH_CLIP, deathSound: DEFAULT_DEATH_SOUND,
+			shot: reactorData.shots?.[this.difficulty], burst: 1, deathClip: DEFAULT_DEATH_CLIP, deathSound: DEFAULT_DEATH_SOUND,
 		};
 		const e = new Enemy(mesh, _v.fromArray(r.position), this.rand, def);
 		e.id = id;
@@ -533,7 +549,7 @@ export class Enemies {
 		e.fireTimer = 0.2; // look again soon if no gun can fire
 		if (best < 0) return;
 		e.gun = best - 1; // _shoot tries the next gun first: this one
-		if (this._shoot(e, player, e.position.distanceTo(player.position))) e.fireTimer = (5 - DIFFICULTY) / 4;
+		if (this._shoot(e, player, e.position.distanceTo(player.position))) e.fireTimer = (5 - this.difficulty) / 4;
 	}
 
 	// Enemy most aligned with `dir` from `from`, within range and visible

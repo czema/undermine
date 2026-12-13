@@ -5,7 +5,7 @@
 // ships keep, ships safe until their pilots launch), and anarchy's.
 import assert from 'node:assert/strict';
 import '../server/env.js';
-const { Room, TICK, COUNTDOWN, MINE_GRACE, shipDrops } = await import('../src/room.js');
+const { Room, TICK, MINE_GRACE, shipDrops } = await import('../src/room.js');
 const { Vector3, Quaternion } = await import('three');
 
 let failures = 0;
@@ -133,7 +133,7 @@ await test('the mine blows with a ship in it: that one starts over, the one out 
 	ship.A.shields = 150;
 	ship.A.secondary[0] = 1;
 	room._reactorDestroyed();
-	run(room, COUNTDOWN + MINE_GRACE + 0.1);
+	run(room, room.countdownTime + MINE_GRACE + 0.1);
 	assert.equal(room.ended, 'blown');
 	assert.equal(ship.B.alive, false);
 	await room.load('descent/level02', 2);
@@ -315,6 +315,84 @@ await test('a pilot who leaves: its ship spews what it carried, once launched; n
 	co.leave(3);
 	assert.equal(count(), before + drops);
 	assert.deepEqual([...co.pilots.keys()], [1]);
+});
+
+await test('difficulty: the data\'s column for robots, and the countdown 30 + 15 a step below Insane; anarchy\'s 60', async () => {
+	const [easy, hard] = await Promise.all([0, 4].map(difficulty => Room.open('descent/level01', env(), { seed: 3, difficulty })));
+	const gd = easy.gd, e = easy.enemies.list.find(e => !e.reactor), h = hard.enemies.list.find(o => o.robotId === e.robotId);
+	assert.deepEqual([e.def.speed, h.def.speed], [gd.robots[e.robotId].max_speed[0], gd.robots[e.robotId].max_speed[4]]);
+	assert.deepEqual([easy.countdownTime, hard.countdownTime], [90, 30]);
+	const ar = await Room.open('descent/level01', env(), { seed: 3, rules: 'anarchy', difficulty: 4 });
+	assert.equal(ar.countdownTime, 60);
+});
+
+await test('anarchy: the reactor can\'t be hurt until reactorSafe minutes are up (-1: ever)', async () => {
+	const ar = await Room.open('descent/level01', env(), { seed: 3, rules: 'anarchy', reactorSafe: 5 });
+	ar.join(1);
+	run(ar, 0.1);
+	ar.enemies.reactor.damage(1e6);
+	run(ar, TICK);
+	assert.ok(ar.enemies.reactor && !ar.counting);
+	ar.startedAt -= 5 * 60;
+	run(ar, TICK);
+	ar.enemies.reactor.damage(1e6);
+	run(ar, TICK);
+	assert.ok(!ar.enemies.reactor && ar.counting);
+	ar.reactorSafe = -1;
+	await ar.load('descent/level01', 1);
+	ar.startedAt -= 1e6;
+	run(ar, TICK);
+	ar.enemies.reactor.damage(1e6);
+	run(ar, TICK);
+	assert.ok(ar.enemies.reactor && !ar.counting);
+});
+
+await test('anarchy: the reactor is destroyed at the time limit, and at the kill limit', async () => {
+	const ar = await Room.open('descent/level01', env(), { seed: 3, rules: 'anarchy', reactorSafe: -1, timeLimit: 5 });
+	ar.join(1);
+	run(ar, 1);
+	assert.ok(!ar.counting);
+	ar.startedAt -= 5 * 60;
+	run(ar, TICK);
+	assert.ok(!ar.enemies.reactor && ar.counting && ar.countdown > 59);
+	Object.assign(ar, { timeLimit: 0, killLimit: 2 });
+	await ar.load('descent/level01', 1);
+	const [a, b] = [ar.pilots.get(1).ship, ar.join(2).ship];
+	run(ar, 0.1);
+	for (const s of [a, b]) s.invuln = 0;
+	b.damage(1e6, true, a);
+	run(ar, TICK * 2);
+	assert.ok(ar.kills === 1 && !ar.counting);
+	run(ar, 5, () => ({ respawn: true }));
+	b.invuln = 0;
+	b.damage(1e6, true, a);
+	run(ar, TICK * 2);
+	assert.ok(ar.kills === 2 && ar.counting);
+});
+
+await test('homing missiles picked up with none on board switch from concussion; out of a kind, the next lower one (never bombs)', async () => {
+	const co = await Room.open('descent/level01', env(), { seed: 3 }), p = co.join(1), s = p.ship, a = p.arsenal;
+	run(co, 0.1);
+	s.secondary = [3, 0, 0, 0, 0];
+	s.secondary[1] = 4;
+	co._picked(s, 'secondary', 'HOMING', { slot: 1, count: 4 });
+	assert.equal(a.secondary, 1);
+	a.secondary = 0;
+	s.secondary[1] = 5;
+	co._picked(s, 'secondary', 'HOMING', { slot: 1, count: 1 }); // (had some: no switch)
+	assert.equal(a.secondary, 0);
+	s.secondary = [0, 2, 4, 1, 0];
+	a.secondary = 4; // (mega, run out)
+	a._nextSecondary(s);
+	assert.equal(a.secondary, 3);
+	s.secondary = [1, 0, 4, 0, 0];
+	a.secondary = 3;
+	a._nextSecondary(s);
+	assert.equal(a.secondary, 0, 'past the bombs');
+	s.secondary = [0, 0, 4, 2, 0];
+	a.secondary = 1;
+	a._nextSecondary(s);
+	assert.equal(a.secondary, 3, 'none lower: the next higher, past the bombs');
 });
 
 console.log(failures ? `\n${failures} FAILED` : '\nall passed');

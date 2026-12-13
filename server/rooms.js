@@ -61,7 +61,7 @@ const live = new Set();
 let post = null;
 const tell = (p, m) => post({ to: p.id, data: JSON.stringify(m) });
 // The level, to a page (to load), with what its ship is: its player number (its start).
-const levelFor = (room, p) => ({ level: room.name, depth: room.depth, rules: room.rules, player: p.start });
+const levelFor = (room, p) => ({ level: room.name, depth: room.depth, rules: room.rules, difficulty: room.difficulty, player: p.start });
 // How the room is doing, for main.js: its level and sector, the level after
 // (next: null, the mission's last), between levels (from the reactor's
 // destruction), the sector over (ended), the game over, the countdown, and
@@ -83,8 +83,9 @@ async function start(room, name) {
 	info(room);
 }
 
-// What main.js asks: { open: { id, rules, debug, level } } (the game's started),
-// { load: { id, rules, level } } (the next level, once a sector's over),
+// What main.js asks: { open: { id, rules, debug, level, opts } } (the game's started),
+// { load: { id, rules, level, opts } } (the next level, once a sector's over;
+// opts: the room's difficulty and anarchy's rules, room.js),
 // { join: { id, ship, player } }, { leave: { id, ship } }, { from: ship, m } (a
 // page's message) or { from: ship, commands } (its commands, packed),
 // { busy: ship, v }.
@@ -93,8 +94,8 @@ export function host(send) {
 	post = send;
 	return msg => {
 		if (msg.open) {
-			const { id, rules, debug, level } = msg.open, pilots = new Map();
-			const room = Object.assign(new Room(headless(pilots), { seed: (Math.random() * 1e9) | 0, rules }), { pilots, key: id, debug });
+			const { id, rules, debug, level, opts } = msg.open, pilots = new Map();
+			const room = Object.assign(new Room(headless(pilots), { seed: (Math.random() * 1e9) | 0, rules, ...opts }), { pilots, key: id, debug });
 			rooms.set(id, start(room, level).then(() => {
 				live.add(room);
 				log(`game ${id}: ${rules}, ${room.name}`);
@@ -102,10 +103,10 @@ export function host(send) {
 			}));
 			rooms.get(id).catch(err => { log(`game ${id}: ${err.message}`); post({ info: { id, error: err.message } }); });
 		} else if (msg.load) {
-			const { id, rules, level } = msg.load;
+			const { id, rules, level, opts } = msg.load;
 			rooms.get(id).then(async room => {
 				if (!room.ended || room.held || room.over) return;
-				room.rules = rules;
+				Object.assign(room, { rules, ...opts });
 				await start(room, level);
 				for (const p of room.pilots.values()) tell(p, levelFor(room, p));
 				log(`game ${id}: on to ${room.name}`);

@@ -20,6 +20,7 @@ import { Worker } from 'node:worker_threads';
 import { WebSocketServer } from 'ws';
 import { host, log, FIRST } from './rooms.js'; // (here too: --watch watches what's imported here)
 const { RULES } = await import('../src/room.js');
+const { DIFFICULTIES } = await import('../src/robots.js');
 
 const PORT = Number(process.env.PORT) || 8080, HOST = process.env.HOST || '127.0.0.1';
 const WORKERS = Math.max(0, Number(process.env.WORKERS ?? os.availableParallelism() - 1) || 0);
@@ -58,7 +59,8 @@ function worker() {
 
 // The games: id -> { id, rules, debug (no-clip and full loadout for all),
 // next (the level its host starts next),
-// policy (JOIN), password, max (ships), started (its room open), and as its
+// policy (JOIN), password, max (ships), difficulty (co-op's), reactorSafe,
+// timeLimit, killLimit (anarchy's: room.js), started (its room open), and as its
 // room has them: level, depth, between (levels: from the reactor's
 // destruction), endedAt (when the sector was over), over, countdown, status
 // (ship id -> what it's doing); ships: their ids, in the order they joined
@@ -83,6 +85,9 @@ let nextShip = 1;
 // restarted names no game, not another one.
 const newId = () => { let id; do id = randomInt(100000, 1000000); while (games.has(id)); return id; };
 const JOIN = ['open', 'closed', 'restricted'], LEVEL = /^[\w-]{1,40}\/[\w-]{1,40}$/, NEXT_AFTER = 7;
+// The rules a game's host may change between levels (room.js): their choices (killLimit: any count up to 9999).
+const CHOICES = { difficulty: DIFFICULTIES.map((_, i) => i), reactorSafe: [0, 1, 5, 10, -1], timeLimit: [0, 5, 10, 15, 20, 30] };
+const optsOf = g => ({ difficulty: g.difficulty, reactorSafe: g.reactorSafe, timeLimit: g.timeLimit, killLimit: g.killLimit });
 const PASSWORD = () => Array.from({ length: 6 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[randomInt(32)]).join('');
 const hostOf = g => pages.get(g.ships.values().next().value);
 const lobby = () => [...games.values()].map(g => ({ id: g.id, rules: g.rules, level: g.level ?? g.next, forming: !g.started, between: !!g.between, over: g.over,
@@ -92,7 +97,7 @@ const lobby = () => [...games.values()].map(g => ({ id: g.id, rules: g.rules, le
 const startable = g => !g.over && (!g.started || g.endedAt > 0 && Date.now() - g.endedAt >= NEXT_AFTER * 1000);
 function tellRoom(g) {
 	const text = JSON.stringify({ room: { host: hostOf(g)?.id, rules: g.rules, next: g.next, policy: g.policy, password: g.password, max: g.max,
-		debug: !!g.debug, forming: !g.started, ready: startable(g), countdown: g.countdown ?? null,
+		debug: !!g.debug, ...optsOf(g), killLimit: g.killLimit || '', forming: !g.started, ready: startable(g), countdown: g.countdown ?? null,
 		players: [...g.ships].map(id => ({ id, name: pages.get(id).name, player: pages.get(id).player, status: g.status?.[id] ?? '' })) } });
 	if (text === g.told) return;
 	g.told = text;
@@ -100,8 +105,9 @@ function tellRoom(g) {
 }
 
 // What a game's host asks: { set: { rules, debug, level, policy, password,
-// max } } (its mode, debug and most players only while it forms: they're
-// the game's),
+// max, difficulty, reactorSafe, timeLimit, killLimit } } (its mode, debug
+// and most players only while it forms: they're the game's; the rest go
+// with each level it starts),
 // { kick: ship id }, { start: true } (the next level).
 function hosting(g, m) {
 	if (m.set) {
@@ -111,6 +117,8 @@ function hosting(g, m) {
 		if (!g.started && typeof s.debug === 'boolean') g.debug = s.debug;
 		if (JOIN.includes(s.policy)) g.policy = s.policy;
 		if (typeof s.password === 'string') g.password = s.password.trim().slice(0, 40);
+		for (const [k, list] of Object.entries(CHOICES)) if (s[k] !== undefined && list.includes(Number(s[k]))) g[k] = Number(s[k]);
+		if (s.killLimit !== undefined) g.killLimit = Math.max(0, Math.min(9999, Math.floor(Number(s.killLimit)) || 0));
 		if (!g.started) g.max = Math.max(1, Math.min(Math.floor(Number(s.max ?? g.max)) || g.max, RULES[g.rules].ships));
 	} else if (m.kick !== undefined) {
 		const p = pages.get(m.kick);
@@ -120,10 +128,10 @@ function hosting(g, m) {
 		p.ws.close();
 	} else if (m.start && startable(g)) {
 		g.endedAt = 0;
-		if (g.started) g.host.send({ load: { id: g.id, rules: g.rules, level: g.next } });
+		if (g.started) g.host.send({ load: { id: g.id, rules: g.rules, level: g.next, opts: optsOf(g) } });
 		else {
 			g.started = true;
-			g.host.send({ open: { id: g.id, rules: g.rules, debug: !!g.debug, level: g.next } });
+			g.host.send({ open: { id: g.id, rules: g.rules, debug: !!g.debug, level: g.next, opts: optsOf(g) } });
 			for (const id of g.ships) g.host.send({ join: { id: g.id, ship: id, player: pages.get(id).player } });
 		}
 	}
@@ -190,7 +198,7 @@ wss.on('connection', ws => {
 		} else {
 			const h = hosts.reduce((a, b) => b.games < a.games ? b : a), rules = Object.hasOwn(RULES, j.rules) ? j.rules : 'anarchy';
 			g = { id: newId(), rules, next: LEVEL.test(j.level) ? j.level : FIRST, policy: JOIN.includes(j.policy) ? j.policy : 'restricted',
-				password: password || PASSWORD(), max: RULES[rules].ships, started: false, endedAt: 0, over: false,
+				password: password || PASSWORD(), max: RULES[rules].ships, difficulty: 1, reactorSafe: 5, timeLimit: 0, killLimit: 0, started: false, endedAt: 0, over: false,
 				ships: new Set(), members: new Map(), kicked: new Set(), host: h };
 			games.set(g.id, g);
 			h.games++;

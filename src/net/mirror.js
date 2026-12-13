@@ -139,9 +139,11 @@ export class Mirror {
 	}
 
 	// The weapon a shot is (weapon id `id`, a robot's if `enemy`): the
-	// player's weapons, the robots' and what they burst into.
+	// player's weapons, the robots' (at the room's difficulty) and what they
+	// burst into; worked out again for each level.
 	_stats(id, enemy) {
-		if (!this.stats) {
+		if (this.statsOf !== this.room.level) {
+			this.statsOf = this.room.level;
 			this.stats = new Map();
 			const add = (s, owner) => {
 				if (!s || this.stats.has(`${owner}:${s.id}`)) return;
@@ -149,7 +151,7 @@ export class Mirror {
 				add(s.children?.stats, owner);
 			};
 			for (const s of this.room.weapons.weapons.values()) add(s, 0);
-			for (const s of robotShots()) add({ ...s, model: shotModel(s) }, 1);
+			for (const s of robotShots(this.room.difficulty)) add({ ...s, model: shotModel(s) }, 1);
 		}
 		return this.stats.get(`${enemy}:${id}`) ?? this.stats.get(`${1 - enemy}:${id}`);
 	}

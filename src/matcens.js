@@ -1,7 +1,8 @@
 // Materialization centres (robotmaker segments; level.matcens), as the
 // original's. None makes anything until a matcen trigger switches it on
-// (Doors.onMatcen). It then runs for ACTIVE_TIME seconds, or until it has
-// made CAPACITY robots, and can be switched on LIVES times in all.
+// (Doors.onMatcen). It then runs for 30 - 2 x difficulty seconds, or until
+// it has made difficulty + 3 robots (its capacity), and can be switched on
+// LIVES times in all.
 //
 // While on, it makes a robot every few seconds, sooner the closer the
 // nearest ship is (_waitTime). Each starts with the materialize clip
@@ -9,15 +10,12 @@
 // there, facing that ship, and goes after it.
 //
 // It waits while the level has its placed robots + EXTRA_ROBOTS alive, or
-// while more than CAPACITY of its own are. Anything in the segment when a
+// while more than its capacity of its own are. Anything in the segment when a
 // robot is due is hurt and pushed toward an opening, and the robot waits.
 import * as THREE from 'three';
-import { DIFFICULTY } from './robots.js';
 import { centroid } from './levelutil.js';
 
 const LIVES = 3;
-const CAPACITY = DIFFICULTY + 3;
-const ACTIVE_TIME = 30 - 2 * DIFFICULTY;
 const EXTRA_ROBOTS = 15;
 const GEN_TIME = 5;
 // gamedata.json vclips: the materialize clip (shown radius 10) and the
@@ -52,8 +50,8 @@ export class Matcens {
 		if (!m || m.on || m.lives <= 0) return;
 		m.lives--;
 		m.on = true;
-		m.left = ACTIVE_TIME;
-		m.capacity = CAPACITY;
+		m.left = 30 - 2 * this.enemies.difficulty;
+		m.capacity = this.enemies.difficulty + 3;
 		m.materializing = false;
 		m.timer = 0;
 		m.wait = 0; // the first robot comes at once
@@ -87,7 +85,7 @@ export class Matcens {
 			}
 			if (m.timer < m.wait) continue;
 			// Too many of its own about: try again in half the time.
-			if (robots.filter(e => e.madeBy === m).length > CAPACITY) { m.timer /= 2; continue; }
+			if (robots.filter(e => e.madeBy === m).length > m.capacity) { m.timer /= 2; continue; }
 			// Anything in the way is hurt and pushed out.
 			const inside = robots.find(e => e.segment === m.segment);
 			const ship = ships.find(s => s.alive && s.segment === m.segment);

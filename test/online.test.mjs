@@ -196,6 +196,15 @@ await test('a new game is anarchy, restricted, with a made-up password; only its
 	fy.send({ set: { level: 'descent/level03', policy: 'open', max: '2' } });
 	await until(() => gu.lobby.max === 2);
 	assert.deepEqual([gu.lobby.next, gu.lobby.policy], ['descent/level03', 'open']);
+	// The mode's own rules: a new game's, then the host's picks (nonsense ignored); everyone sees them.
+	assert.deepEqual([gu.lobby.difficulty, gu.lobby.reactorSafe, gu.lobby.timeLimit, gu.lobby.killLimit], [1, 5, 0, '']);
+	fy.send({ set: { difficulty: '3', reactorSafe: '-1', timeLimit: '7', killLimit: '25' } });
+	await until(() => gu.lobby.killLimit === 25);
+	assert.deepEqual([gu.lobby.difficulty, gu.lobby.reactorSafe, gu.lobby.timeLimit], [3, -1, 0]);
+	gu.send({ set: { killLimit: '3' } }); // (not the host)
+	fy.send({ set: { difficulty: 9, killLimit: '' } });
+	await until(() => gu.lobby.killLimit === '');
+	assert.equal(gu.lobby.difficulty, 3);
 	await assert.rejects(at({ game: fy.game, guid: 'third' }), /full/);
 	gu.closing = true; // (not reloaded: there's no page)
 	fy.send({ kick: gu.id });

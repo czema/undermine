@@ -10,7 +10,8 @@ import { DynamicLighting } from './dynlight.js';
 import { Player, thrustInput, boosting } from './player.js';
 import { PRIMARIES, SECONDARIES } from './weapons.js';
 import { robotShots, shotModel, modelCopy, paintShip } from './enemies.js';
-import { Room, RULES, TICK, COUNTDOWN, MINE_GRACE, HOSTAGE_SCORE, RESPAWN, SHIP_DYING } from './room.js';
+import { DIFFICULTIES, DEFAULT_DIFFICULTY } from './robots.js';
+import { Room, RULES, TICK, MINE_GRACE, HOSTAGE_SCORE, RESPAWN, SHIP_DYING } from './room.js';
 import { Online } from './net/online.js';
 import { Hud } from './hud.js';
 import { Hitboxes } from './hitboxes.js';
@@ -23,7 +24,7 @@ const params = new URLSearchParams(location.search);
 // ?debug, which checks it): the H, N and L keys and the console logs.
 // The player's name and guid (made once: the same player, next time; online
 // it lets a player back into a game it was in) are kept with them.
-const settings = { mission: 'descent', level: 0, invertY: false, debug: false, name: 'Anonymous', ...JSON.parse(localStorage.getItem('undermine') || '{}') };
+const settings = { mission: 'descent', level: 0, difficulty: DEFAULT_DIFFICULTY, invertY: false, debug: false, name: 'Anonymous', ...JSON.parse(localStorage.getItem('undermine') || '{}') };
 if (params.has('debug')) settings.debug = true;
 settings.guid ||= crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 // Where the page is: its address after the # (setRoute). #online: in a game
@@ -359,6 +360,14 @@ async function picked(at) {
 }
 missionEl.onchange = () => picked(0);
 levelEl.onchange = () => picked(levelEl.selectedIndex);
+// The difficulty (robots.js): offline the player's, kept; online a co-op game's (its host's pick).
+const difficultyEl = document.getElementById('difficulty');
+difficultyEl.replaceChildren(...DIFFICULTIES.map((name, i) => new Option(name, i)));
+difficultyEl.value = settings.difficulty;
+difficultyEl.onchange = () => {
+	if (net) net.send({ set: { difficulty: Number(difficultyEl.value) } });
+	else { settings.difficulty = Number(difficultyEl.value); saveSettings(); }
+};
 
 // A new run, with a fresh ship: from the level picked, or level `name`
 // (descent/level05: its mission's then, from there on).
@@ -367,6 +376,7 @@ async function newRun(name) {
 	const start = name ? mission?.levels.indexOf(name) ?? -1 : settings.level;
 	if (start >= 0 && mission) { Object.assign(settings, { mission: mission.id, level: start }); saveSettings(); }
 	game.depth = Math.max(1, start + 1); // (its place in the mission)
+	room.difficulty = settings.difficulty;
 	player.alive = false; // (no carry-over)
 	player.score = 0;
 	loadSector();
@@ -495,6 +505,7 @@ async function join() {
 	net.onLevel = (name, depth) => {
 		if (name === null) { allClear(player.score); return; }
 		document.getElementById('scoreName').textContent = net.rules === 'anarchy' ? 'KILLS' : 'SCORE';
+		Object.assign(room, { rules: net.rules, difficulty: net.difficulty }); // (its countdown's length, its robots' shots)
 		game.depth = depth;
 		loadSector();
 	};
@@ -504,7 +515,8 @@ async function join() {
 
 // The waiting room: the game's players, each with what it's doing (server/
 // rooms.js status), and the next level's mode, mission and level, who may
-// join (and the password) and how many, and whether it's a debug game; its
+// join (and the password) and how many, and whether it's a debug game, and
+// the mode's own: co-op's difficulty, anarchy's rules (room.js); its
 // host picks them (the others see them; the mode, debug and how many only
 // before the game starts; only the host sees DEBUG, everyone DEBUG ROOM), may remove a player, and starts it (PLAY: START, or NEXT LEVEL
 // once the room says it's ready). The countdown shows while ships are still
@@ -535,6 +547,10 @@ function showRoom(r) {
 	for (const el of [...setEls, missionEl, levelEl]) el.disabled = !hosting || !r.forming && ['rules', 'max', 'debug'].includes(el.dataset.set);
 	setEls.find(el => el.dataset.set === 'debug').parentElement.hidden = !hosting;
 	setEls.find(el => el.dataset.set === 'password').parentElement.hidden = r.policy !== 'restricted';
+	document.getElementById('anarchy').hidden = r.rules !== 'anarchy';
+	difficultyEl.parentElement.hidden = r.rules !== 'coop';
+	difficultyEl.disabled = !hosting;
+	if (document.activeElement !== difficultyEl) difficultyEl.value = r.difficulty;
 	if (![missionEl, levelEl].includes(document.activeElement)) pick(r.next.split('/')[0], r.next);
 	Object.assign(playEl, { textContent: !hosting ? 'WAITING FOR THE HOST' : r.forming ? 'START' : 'NEXT LEVEL', disabled: !hosting || !r.ready });
 }
@@ -718,7 +734,7 @@ function reactorDestroyed() {
 	effects.flash(player.position, 0xffaa66, 3000, 1);
 	sfx.play('bigExplode');
 	sfx.playId(SOUND_SELF_DESTRUCT);
-	hud.message(`REACTOR DESTROYED<small>Self-destruct in ${COUNTDOWN} seconds · Get to the exit</small>`, 4);
+	hud.message(`REACTOR DESTROYED<small>Self-destruct in ${room.countdownTime} seconds · Get to the exit</small>`, 4);
 }
 
 // The countdown (room.js) shown and played. From RED_FROM seconds before zero
@@ -751,7 +767,7 @@ let shakeClock = 0;
 // to DIM_LOW and back, once every DIM_PERIOD seconds.
 const DIM_HIGH = 0.4, DIM_LOW = 0.05, DIM_FADE = 1, DIM_PERIOD = 2;
 function dimLights() {
-	const t = COUNTDOWN - game.countdown;
+	const t = room.countdownTime - game.countdown;
 	mapLight.value = t < DIM_FADE ? 1 + (DIM_HIGH - 1) * (t / DIM_FADE)
 		: DIM_HIGH - (DIM_HIGH - DIM_LOW) * (1 - Math.cos(2 * Math.PI * (t - DIM_FADE) / DIM_PERIOD)) / 2;
 }
@@ -773,8 +789,8 @@ function tickCountdown(dt) {
 	shakeShip(dt);
 	if (game.countdown < RED_FROM) redEl.style.opacity = RED_MAX * Math.min(1, (RED_FROM - game.countdown) / RED_FROM);
 	if (game.countdown < 0) fadeEl.style.opacity = Math.min(1, -game.countdown / MINE_FADE);
-	const sirens = left => Math.floor((COUNTDOWN - left) / SIREN_EVERY);
-	if (COUNTDOWN - game.countdown > SIREN_AFTER && sirens(game.countdown) !== sirens(before)) sfx.play('siren');
+	const sirens = left => Math.floor((room.countdownTime - left) / SIREN_EVERY);
+	if (room.countdownTime - game.countdown > SIREN_AFTER && sirens(game.countdown) !== sirens(before)) sfx.play('siren');
 	if (before > SAY_TEN_AT && game.countdown <= SAY_TEN_AT) sfx.playId(SOUND_SELF_DESTRUCT_IN_10);
 	if (before > MINE_BLOWN_AT && game.countdown <= MINE_BLOWN_AT) sfx.play('mineBlown');
 	// Each number as the display shows it ("zero" as the grace second starts).

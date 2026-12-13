@@ -1,6 +1,6 @@
 // Projectiles (shared by player and enemies) and the player's arsenal.
 import * as THREE from 'three';
-import { atDifficulty } from './robots.js';
+import { atDifficulty, DEFAULT_DIFFICULTY } from './robots.js';
 import { trackAnimated } from './textures.js';
 import { PLAYER_HIT_CLIP, PLAYER_HIT_SIZE } from './matcens.js';
 
@@ -35,6 +35,7 @@ export const SECONDARIES = [
 	{ name: 'SMART', key: 'Digit9', weapon: 17, guns: [4, 5], max: 5, children: { weapon: 19, count: 6 }, recoil: MISSILE_RECOIL },
 	{ name: 'MEGA', key: 'Digit0', weapon: 18, guns: [4, 5], max: 5, recoil: 32, recoilSpin: 0.8 },
 ];
+const PROXIMITY = SECONDARIES.findIndex(w => w.proximity); // (never switched to: _nextSecondary)
 // What robots' weapons burst into, by weapon id, as the original's: a
 // robot's smart missile into the robots' smart blobs (gamedata.json weapon
 // 29, weaker than the ship's), which home in on the ship.
@@ -103,12 +104,12 @@ export function playerWeaponIds() {
 		...SECONDARIES.filter(w => w.children).map(w => w.children.weapon)])];
 }
 
-// A gamedata.json weapon's settings for firing it, at DIFFICULTY: the
+// A gamedata.json weapon's settings for firing it, at difficulty `d`: the
 // player's guns' and robots'. `model` (its 3D model) is filled in by
 // whoever loads it. Its hit size is the original's: its model's radius
 // (`models`: gamedata.json's) if it's drawn as one, else its blob_size.
-export function weaponStats(id, w, models) {
-	const at = atDifficulty;
+export function weaponStats(id, w, models, d = DEFAULT_DIFFICULTY) {
+	const at = a => atDifficulty(a, d);
 	const clipOk = c => (c !== null && c !== undefined && c >= 0 ? c : null);
 	return {
 		id, render: w.render_type, speed: at(w.speed) || 0, damage: at(w.strength) || 0,
@@ -666,10 +667,14 @@ export class Arsenal {
 		}
 	}
 
-	// Out of the selected kind: on to the next kind the ship has.
+	// Out of the selected kind: on to the next lower kind the ship has (or,
+	// with none lower, the next higher); never to proximity bombs.
 	_nextSecondary(player) {
 		if (player.secondary[this.secondary] > 0) return;
-		const next = SECONDARIES.findIndex((_, j) => player.secondary[j] > 0);
+		const has = j => j !== PROXIMITY && player.secondary[j] > 0, at = this.secondary;
+		let next = -1;
+		for (let j = at - 1; j >= 0 && next < 0; j--) if (has(j)) next = j;
+		for (let j = at + 1; j < SECONDARIES.length && next < 0; j++) if (has(j)) next = j;
 		if (next >= 0) this.secondary = next;
 	}
 
