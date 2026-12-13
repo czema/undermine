@@ -68,6 +68,11 @@ const VULCAN_DROP = 200;
 // The powerups a ship may spew (their sprites are loaded with the level's).
 const SHIP_DROPS = [1, 2, 3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23];
 const SHIELD_POWERUP = 2, KEYS = ['blue', 'red', 'gold'];
+// Anarchy: powerups put back in the mine as ships use them up (_usedUp):
+// for each homing, smart or mega missile fired, its powerup; for every 4
+// proximity bombs dropped (by any ship), a pack of them; a cloak or
+// invulnerability once it runs out on a ship.
+const RETURNS = { HOMING: 18, SMART: 20, MEGA: 21, PROXIMITY: 17 }, CLOAK_POWERUP = 23, INVULNERABLE_POWERUP = 25;
 
 // What destroyed ship `s` spews, as [powerup id, vulcan rounds in it]: a
 // shield and an energy; a laser for each laser level above the first; its
@@ -196,6 +201,7 @@ export class Room {
 		this.countdown = 0;
 		this.counting = false;
 		this.mineBlown = false;
+		this.bombsDropped = 0; // (anarchy: _usedUp)
 		this.ended = null; // 'exit' or 'blown', once the sector is over
 		if (!this.mirror) this._populate();
 		for (const p of this.pilots.values()) { this._place(p, true); p.waiting = true; }
@@ -340,16 +346,49 @@ export class Room {
 		// Until its pilot launches (its page on the title screen, as a sector
 		// starts or it joins), the ship keeps the grace a new ship starts with.
 		if (!cmd.waiting) p.waiting = false;
-		const grace = s.invuln;
+		const grace = s.invuln, powers = [s.cloak, s.invulnerable], had = [...s.secondary];
 		// (Online the page plays its ship's own flight sounds: net/online.js.)
 		s.update(TICK, cmd, this.world, this.env.headless ? null : s.sfx);
 		if (p.waiting) s.invuln = grace;
 		this.projectiles.lag = cmd.view > 0 ? THREE.MathUtils.clamp(this.tick - cmd.view, 0, MAX_LAG) : 0;
 		p.arsenal.update(TICK, cmd, s, this.enemies);
 		this.projectiles.lag = 0;
+		if (this.rules === 'anarchy') this._usedUp(s, powers, had);
 		if (!s.alive) return;
 		if (p.arsenal.firedThisFrame) this.enemies.noise(s.position, FIRE_NOISE, s);
 		if (s.bumped) this.enemies.noise(s.position, BUMP_NOISE, s);
+	}
+
+	// Anarchy: what ship `s` used up this tick (it had cloak and
+	// invulnerability `powers`, secondaries `had`) put back in the mine
+	// (RETURNS). A cloak a destroyed ship spews isn't used up: only one that
+	// runs out before it blows up.
+	_usedUp(s, powers, had) {
+		[[s.cloak, CLOAK_POWERUP], [s.invulnerable, INVULNERABLE_POWERUP]].forEach(([left, id], i) => {
+			if (powers[i] > 0 && left === 0 && !s.blown) this._putBack(id);
+		});
+		s.secondary.forEach((n, i) => {
+			const back = RETURNS[SECONDARIES[i].name];
+			for (let k = n; k < had[i] && back; k++) {
+				if (!SECONDARIES[i].proximity || ++this.bombsDropped % 4 === 0) this._putBack(back);
+			}
+		});
+	}
+
+	// Powerup `id` put back for good, materializing (as one dematerializes)
+	// at the centre of a segment picked at random, one no ship is in if the
+	// first few picks find one.
+	_putBack(id) {
+		const k = powerupKind(id), segs = this.level.segments, ships = this.ships;
+		if (!k || !this.pickups.clips.has(id)) return;
+		let seg;
+		for (let n = 0; n < 8; n++) {
+			seg = Math.floor(this.rand() * segs.length);
+			if (!ships.some(s => s.segment === seg)) break;
+		}
+		const at = _n.fromArray(segs[seg].center);
+		this.pickups.spawn(k.kind, at, { ...k, powerup: id });
+		this.env.effects.playClip(POWERUP_GONE_CLIP, at, this.pickups.clips.get(id).size);
 	}
 
 	// Ships touching are pushed apart, and if they're closing, they bounce

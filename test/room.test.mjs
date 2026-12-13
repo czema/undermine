@@ -261,6 +261,26 @@ await test('anarchy: every key from the start, the level\'s keys and hostages sh
 	assert.equal(ar.pickups.list.filter(p => p.powerup === 2).length, co.pickups.list.filter(p => p.powerup === 2).length + keys + hostages);
 });
 
+await test('anarchy: missiles fired, every 4th bomb, and cloaks and invulnerability run out are put back in the mine, for good', async () => {
+	const ar = await Room.open('descent/level01', env(), { seed: 3, rules: 'anarchy' });
+	const [a, b] = [1, 2].map(id => ar.join(id).ship);
+	ar.pickups.clips.set(25, ar.pickups.clips.get(23)); // (level 1 has no invulnerability to load the sprite of)
+	const placed = () => ar.pickups.list.filter(p => !p.vel).map(p => p.powerup);
+	const before = placed();
+	run(ar, TICK);
+	Object.assign(a, { secondary: [0, 1, 5, 1, 1], cloak: 0.05, invulnerable: 0.05, shields: 1e5 });
+	b.cloak = 30;
+	b.invuln = 0;
+	b.damage(1e6, true, a); // (its cloak is spewed: not put back)
+	run(ar, 4, () => ({ bomb: true }));
+	for (const i of [1, 3, 4]) run(ar, 1, k => k === 0 ? { select: 5 + i } : { missile: true, missilePress: k === 1 });
+	const back = placed().slice(before.length);
+	assert.deepEqual(a.secondary, [0, 0, 0, 0, 0]);
+	assert.deepEqual(back.sort((x, y) => x - y), [17, 18, 20, 21, 23, 25]);
+	assert.ok(ar.pickups.list.filter(p => !p.vel).every(p => p.life === Infinity));
+	assert.equal(ar.pickups.list.filter(p => p.powerup === 23 && p.vel).length, 1);
+});
+
 await test('offline, a new ship switches the matcens off and mends the robots left', async () => {
 	const solo = await Room.open('descent/level03', env(), { seed: 3, solo: true }), p = solo.join(1), s = p.ship; // (level01 has no matcens)
 	const m = solo.matcens.list[0], e = solo.enemies.list.find(e => !e.reactor);
