@@ -6,8 +6,8 @@ install.
 
 The site is `public/`: `index.html`, `web.config`, `src/`, `lib/` and
 `assets/` (paths below starting with those are in it). The game server
-(`server/`), the tests (`test/`) and this file sit beside it, and aren't
-served.
+(`server/`), the tests (`test/`), the asset extractors (`utils/`, see
+Assets) and this file sit beside it, and aren't served.
 
 ## Run it
 
@@ -194,6 +194,15 @@ Positions in `gamedata.json` and the RDL files use the original left-handed
 coordinates. The glTF models have Z flipped to make them right-handed, while
 `src/rdl.js` mirrors X instead, so models need a 180° turn about Y (or the
 level a Z flip) to line up.
+
+The assets are made from the original data files (DESCENT.PIG, DESCENT.HOG,
+mission `.hog` files) by the Python scripts in `utils/`: `extract_pig.py`
+(textures, sounds, models, `gamedata.json`), `extract_hog.py` (levels and
+other raw files) and `extract_hog_media.py` (screens, music as MIDI, and
+`levels.json`: each level's music and briefing). They need only Python 3;
+[utils/README.md](utils/README.md) says how to run them, what they write and
+what they can't do yet. `gamedata.json` comes from them as it is: don't edit
+it by hand.
 
 ## Levels
 
