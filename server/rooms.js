@@ -83,7 +83,7 @@ async function start(room, name) {
 	info(room);
 }
 
-// What main.js asks: { open: { id, rules, level } } (the game's started),
+// What main.js asks: { open: { id, rules, debug, level } } (the game's started),
 // { load: { id, rules, level } } (the next level, once a sector's over),
 // { join: { id, ship } }, { leave: { id, ship } }, { from: ship, m } (a
 // page's message) or { from: ship, commands } (its commands, packed),
@@ -93,8 +93,8 @@ export function host(send) {
 	post = send;
 	return msg => {
 		if (msg.open) {
-			const { id, rules, level } = msg.open, pilots = new Map();
-			const room = Object.assign(new Room(headless(pilots), { seed: (Math.random() * 1e9) | 0, rules }), { pilots, key: id });
+			const { id, rules, debug, level } = msg.open, pilots = new Map();
+			const room = Object.assign(new Room(headless(pilots), { seed: (Math.random() * 1e9) | 0, rules }), { pilots, key: id, debug });
 			rooms.set(id, start(room, level).then(() => {
 				live.add(room);
 				log(`game ${id}: ${rules}, ${room.name}`);
@@ -142,7 +142,13 @@ export function host(send) {
 			const room = pilot.room;
 			// Commands only once the page has the room's level: until then they're
 			// for its last ship (the ride out), and would turn the new one.
-			if (msg.commands) { if (pilot.ready) for (const c of readCommands(msg.commands)) room.command(pilot, c); }
+			// (No-clip and full loadout only in a debug game.)
+			if (msg.commands) {
+				if (pilot.ready) for (const c of readCommands(msg.commands)) {
+					if (!room.debug) c.noclip = c.loadout = false;
+					room.command(pilot, c);
+				}
+			}
 			else if (m.ready !== undefined && m.ready === room.name && room.level) {
 				// The page has the room's level: from its next snapshot, all of the room;
 				// once the room's counting down to run, or running, it's told when it runs.

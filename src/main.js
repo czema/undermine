@@ -33,11 +33,12 @@ settings.guid ||= crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.ra
 const route = new URLSearchParams(location.hash.slice(1));
 const SERVER = new URL('play', location.href).href.replace(/^http/, 'ws');
 const net = route.has('online') ? new Online(SERVER, { lag: Number(params.get('lag')) || 0, jitter: Number(params.get('jitter')) || 0 }) : null;
+document.body.classList.toggle('online', !!net); // (no settings: offline's are kept)
 let otherShip = null; // player_ship's model: the other ships online, and the page's own destroyed (the death view)
 let wreck = null;     // (that, for the page's own)
 
 // ---------------------------------------------------------------- renderer
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: settings.debug });
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: !net && settings.debug });
 renderer.setPixelRatio(Number(params.get('px')) || Math.min(devicePixelRatio, 1.5)); // ?px=1: force a pixel ratio
 renderer.setSize(innerWidth, innerHeight);
 document.getElementById('container').appendChild(renderer.domElement);
@@ -158,7 +159,7 @@ async function warmShaders(shots) {
 		scene.remove(extras);
 		for (const o of hidden) o.visible = false;
 	}
-	if (settings.debug) console.log(`shaders: ${renderer.info.programs.length} compiled in ${(performance.now() - t0).toFixed(0)} ms`);
+	if (debugOn()) console.log(`shaders: ${renderer.info.programs.length} compiled in ${(performance.now() - t0).toFixed(0)} ms`);
 	warmTextures();
 }
 
@@ -181,7 +182,7 @@ function warmTextures() {
 	for (const c of pickups.clips.values()) take(c.tex);
 	for (const t of animationFrames()) take(t);
 	for (const t of texs) renderer.initTexture(t);
-	if (settings.debug) console.log(`textures: ${texs.size} sent in ${(performance.now() - t0).toFixed(0)} ms`);
+	if (debugOn()) console.log(`textures: ${texs.size} sent in ${(performance.now() - t0).toFixed(0)} ms`);
 }
 
 async function loadSector() {
@@ -214,7 +215,7 @@ async function loadSector() {
 				...lvl.walls.flatMap(w => [w.texture, w.overlay]),
 				...lvl.doors.flatMap(d => d.sides.flatMap(s => [s.texture, s.overlay])),
 			].filter(Boolean));
-			if (settings.debug && named.size) console.info('level texture files:', [...named.keys()].join(', '));
+			if (debugOn() && named.size) console.info('level texture files:', [...named.keys()].join(', '));
 			const built = buildWorld(lvl, named);
 			levelMeshes = built.meshes;
 			return { world: built.collision, named };
@@ -253,7 +254,7 @@ async function loadSector() {
 	trackAnimatedIn(scene); // (animated textures switch these materials between frames)
 	await warmShaders([...room.weapons.weapons.values(), ...robotShots().map(s => ({ model: shotModel(s) })), { model: otherShip }]);
 
-	if (settings.debug) console.log(`sector ${game.depth} (${level.name}): ${level.segments.length} segments, ${level.walls.length} walls, ` +
+	if (debugOn()) console.log(`sector ${game.depth} (${level.name}): ${level.segments.length} segments, ${level.walls.length} walls, ` +
 		`${level.spawns.length} robots, built in ${(performance.now() - t0).toFixed(0)} ms`);
 	const bossLevel = enemies.list.some(e => e.def.boss);
 	sectorText = `SECTOR ${game.depth}<small>${net ? `Online ${RULE_NAMES[net.rules]} · ` : ''}Destroy the ${bossLevel ? 'boss' : 'reactor'}</small>`;
@@ -320,8 +321,11 @@ addEventListener('hashchange', () => location.reload());
 function saveSettings() {
 	localStorage.setItem('undermine', JSON.stringify(settings));
 	player.invertY = settings.invertY;
-	document.body.classList.toggle('debug', settings.debug);
+	if (!net) document.body.classList.toggle('debug', settings.debug); // (online, the game's: showRoom)
 }
+// Debug, the keys (H, N, L) and the console's timings and whereabouts:
+// offline, with DEBUG checked; online, in a debug game (its host's pick).
+const debugOn = () => net ? !!roomNow?.debug : settings.debug;
 for (const box of overlay.querySelectorAll('[data-setting]')) {
 	box.checked = settings[box.dataset.setting];
 	box.onchange = () => { settings[box.dataset.setting] = box.checked; saveSettings(); };
@@ -497,17 +501,20 @@ async function join() {
 
 // The waiting room: the game's players, each with what it's doing (server/
 // rooms.js status), and the next level's mode, mission and level, who may
-// join (and the password) and how many; its host picks them (the others
-// see them; the mode and how many only before the game starts), may remove a player, and starts it (PLAY: START, or NEXT LEVEL
+// join (and the password) and how many, and whether it's a debug game; its
+// host picks them (the others see them; the mode, debug and how many only
+// before the game starts; only the host sees DEBUG, everyone DEBUG ROOM), may remove a player, and starts it (PLAY: START, or NEXT LEVEL
 // once the room says it's ready). The countdown shows while ships are still
 // in the mine. The page's address is the game's, with its password: copied,
 // an invite.
 const playersEl = document.querySelector('#players tbody'), mineEl = document.getElementById('mine');
 const setEls = [...overlay.querySelectorAll('[data-set]')], maxEl = overlay.querySelector('[data-set="max"]');
-for (const el of setEls) el.onchange = () => net.send({ set: { [el.dataset.set]: el.value } });
+const box = el => el.type === 'checkbox' ? 'checked' : 'value';
+for (const el of setEls) el.onchange = () => net.send({ set: { [el.dataset.set]: el[box(el)] } });
 let roomNow = null;
 function showRoom(r) {
 	roomNow = r;
+	document.body.classList.toggle('debug', r.debug); // (DEBUG ROOM, and the HUD's DEBUG)
 	// The address: an invite (#online&game=482915&password=ABC123).
 	setRoute(`#online&game=${net.game}${r.policy === 'restricted' ? `&password=${encodeURIComponent(r.password)}` : ''}`, true);
 	if (game.state !== 'room') return;
@@ -520,8 +527,9 @@ function showRoom(r) {
 	}
 	mineEl.textContent = r.countdown === null ? '' : `MINE DESTROYED IN ${r.countdown}`;
 	if (maxEl.length !== RULES[r.rules].ships) maxEl.replaceChildren(...Array.from({ length: RULES[r.rules].ships }, (_, i) => new Option(i + 1)));
-	for (const el of setEls) if (document.activeElement !== el) el.value = r[el.dataset.set];
-	for (const el of [...setEls, missionEl, levelEl]) el.disabled = !hosting || !r.forming && (el.dataset.set === 'rules' || el === maxEl);
+	for (const el of setEls) if (document.activeElement !== el) el[box(el)] = r[el.dataset.set];
+	for (const el of [...setEls, missionEl, levelEl]) el.disabled = !hosting || !r.forming && ['rules', 'max', 'debug'].includes(el.dataset.set);
+	setEls.find(el => el.dataset.set === 'debug').parentElement.hidden = !hosting;
 	setEls.find(el => el.dataset.set === 'password').parentElement.hidden = r.policy !== 'restricted';
 	if (![missionEl, levelEl].includes(document.activeElement)) pick(r.next.split('/')[0], r.next);
 	Object.assign(playEl, { textContent: !hosting ? 'WAITING FOR THE HOST' : r.forming ? 'START' : 'NEXT LEVEL', disabled: !hosting || !r.ready });
@@ -585,7 +593,7 @@ function frame(now) {
 	if (net && !loading) net.frame(dt, otherShip, time);
 	if (!loading) placeCamera();
 	if (running && !loading) view(dt);
-	if (settings.debug && input.hit('KeyH')) hitboxes.visible = !hitboxes.visible;
+	if (debugOn() && input.hit('KeyH')) hitboxes.visible = !hitboxes.visible;
 	if (!loading) hitboxes.update({ enemies, pickups, projectiles });
 	if (!loading) wallEffects?.updateSounds(player.position, running);
 	setCritical(game.counting); // the countdown's monitor frames
@@ -1041,7 +1049,7 @@ function segmentLabels() {
 // steps), and the keys that aren't the ship's controls.
 function controls(dt) {
 	if (game.state !== 'exiting' && game.state !== 'mineBlast' && player.alive) player.turn(dt, input);
-	if (settings.debug && input.hit('KeyN')) { noclip = !noclip; say(noclip ? 'NO-CLIP ON' : 'NO-CLIP OFF'); }
+	if (debugOn() && input.hit('KeyN')) { noclip = !noclip; say(noclip ? 'NO-CLIP ON' : 'NO-CLIP OFF'); }
 	if (noclip && level && !segLabels) segLabels = segmentLabels();
 	if (segLabels) segLabels.visible = noclip;
 	// Destroyed, online: any click or key (but Esc and Tab) asks for another
@@ -1073,7 +1081,7 @@ function readCommand() {
 		flare: clicked & 2 ? 2 : hit('KeyG') || hit('Numpad5') ? 1 : 0,
 		bomb: hit('NumLock'),
 		select: WEAPON_KEYS.findLastIndex(hit),
-		noclip, loadout: settings.debug && hit('KeyL'),
+		noclip, loadout: debugOn() && hit('KeyL'),
 		respawn: game.state === 'dead' && dead.back,
 	};
 	input.endTick();
@@ -1100,7 +1108,7 @@ function view(dt) {
 		p.segment ??= level.segmentAt(at.x, at.y, at.z);
 		glowing.push({ position: at, power: OBJECT_LIGHT * p.light, color: POWERUP_LIGHT_COLOR, visible: inView(p.segment) });
 	}
-	if (settings.debug) logWhere();
+	if (debugOn()) logWhere();
 	// One portal walk a frame: what the camera sees goes on the map, and
 	// only robots and door sides there are drawn.
 	const vis = game.state === 'playing' || game.state === 'exiting' || game.state === 'mineBlast' ? visibleSegments() : null;

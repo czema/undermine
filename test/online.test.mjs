@@ -122,6 +122,7 @@ const formed = first.lobby;
 pages[1].net.send({ start: true });
 await sleep(300);
 const startedByGuest = rooms.has(first.net.game);
+first.net.send({ set: { debug: true } }); // (a debug game: no-clip and loadout, tested below)
 first.net.send({ start: true });
 await until(() => pages.every(p => p.loading));
 const server = await rooms.get(first.net.game);
@@ -136,10 +137,10 @@ await test('a game forms in its waiting room; its host starts it; it runs once b
 	assert.deepEqual(pages.map(p => p.go), [3, 3]);
 });
 
-await test('once a game starts, its mode and most players are fixed; who may join is not', async () => {
-	first.net.send({ set: { rules: 'anarchy', max: 2, policy: 'closed' } });
+await test('once a game starts, its mode, debug and most players are fixed; who may join is not', async () => {
+	first.net.send({ set: { rules: 'anarchy', max: 2, debug: false, policy: 'closed' } });
 	await until(() => first.lobby.policy === 'closed');
-	assert.deepEqual([first.lobby.rules, first.lobby.max], ['coop', 4]);
+	assert.deepEqual([first.lobby.rules, first.lobby.max, first.lobby.debug], ['coop', 4, true]);
 	first.net.send({ set: { policy: 'open' } });
 	await until(() => first.lobby.policy === 'open');
 });
@@ -179,7 +180,7 @@ await test('join policies: closed refuses strangers once it starts; restricted t
 	assert.ok(!(await list()).some(g => g.id === r || g.id === closed.game), 'an empty game is still listed');
 });
 
-await test('a new game is restricted, with a made-up password; only its host sets its options; a player it removes can\'t come back', async () => {
+await test('a new game is anarchy, restricted, with a made-up password; only its host sets its options; a player it removes can\'t come back', async () => {
 	const fy = await at({ new: true, name: 'Fy', guid: 'fy' });
 	await until(() => fy.lobby);
 	assert.equal(fy.lobby.policy, 'restricted');
@@ -187,10 +188,10 @@ await test('a new game is restricted, with a made-up password; only its host set
 	const gu = await at({ game: fy.game, password: fy.lobby.password, name: 'Gu', guid: 'gu' });
 	gu.send({ set: { max: 1 } });
 	await sleep(200);
-	assert.equal(fy.lobby.max, 4);
-	fy.send({ set: { rules: 'anarchy' } });
-	await until(() => gu.lobby?.rules === 'anarchy');
-	assert.equal(gu.lobby.max, 8); // (a new mode: as many as it takes)
+	assert.deepEqual([fy.lobby.rules, fy.lobby.max, fy.lobby.debug], ['anarchy', 8, false]); // (a new game's)
+	fy.send({ set: { rules: 'coop' } });
+	await until(() => gu.lobby?.rules === 'coop');
+	assert.equal(gu.lobby.max, 4); // (a new mode: as many as it takes)
 	fy.send({ set: { level: 'descent/level03', policy: 'open', max: '2' } });
 	await until(() => gu.lobby.max === 2);
 	assert.deepEqual([gu.lobby.next, gu.lobby.policy], ['descent/level03', 'open']);
@@ -237,6 +238,16 @@ await test('each ship is flown where the server has it', async () => {
 	await fly(4, (i, p) => ({ thrust: i < 120 ? [0, 0, -1] : i < 180 ? [p === pages[0] ? 1 : -1, 0, 0] : [0, 0, 0], boost: i < 60 }));
 	await settle();
 	console.log(`      corrections: ${pages.map(p => p.net.stats.corrections).join(', ')} (robots and walls push the ships)`);
+});
+
+await test('not a debug game: a full loadout is ignored', async () => {
+	const p = pages[1], had = p.ship.laserLevel;
+	server.debug = false;
+	await fly(0.5, (i, q) => q === p && i === 0 ? { loadout: true } : {});
+	await settle();
+	server.debug = true;
+	assert.equal(ships[1].laserLevel, had);
+	assert.doesNotMatch(p.messages.join(), /FULL LOADOUT/);
 });
 
 await test('debug: no-clip flies a ship through a wall, and L gives it everything', async () => {

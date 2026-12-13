@@ -24,6 +24,7 @@ screen is the setup screen without the picks; PLAY (or Enter, or Pause)
 carries on. ABORT (or Esc, on a menu) goes back a screen: from the setup
 screen to the intro, and from a game (once confirmed) to the setup screen.
 The picks and the settings (invert mouse Y, debug) are kept in the browser's local storage.
+Online there are no settings: invert mouse Y is the one set offline.
 
 The address says where you are, so it can be copied to come back:
 - no `#`: the intro;
@@ -39,7 +40,8 @@ URL options:
 - `?seed=123` fixes the game's random numbers (robot aim, drops, timing).
 - `?px=1` sets the pixel ratio (default: the screen's, at most 1.5).
 - `?debug` checks the debug setting: the debug keys (H, N, L: see Controls)
-  and timings in the console, offline and online.
+  and timings in the console. Online, the game's debug (its host's) decides
+  both instead.
 
 ## A ship destroyed
 
@@ -77,9 +79,11 @@ back, or send it as an invite. ABORT leaves the game, back to the foyer.
 
 The waiting room lists the game's players and what each is doing (in the
 mine, escaping, out, dead, lost, loading), and the next level's mode,
-mission and level, who may join and the most players. The host sets them
-(the mode and the most players only before the game starts); the others see
-them. A new game forms there: restricted, with a made-up
+mission and level, who may join and the most players, and (the host's
+alone) DEBUG. The host sets them (the mode, debug and the most players only
+before the game starts); the others see them. In a debug game everyone's
+debug keys work (the server takes no-clip and full loadout from no other),
+and DEBUG ROOM shows in the waiting room. A new game forms there: anarchy, restricted, with a made-up
 password (shown to everyone in it), on the mission and level last picked
 offline; the host's START starts it. Each level loads on every page, then
 counts down 3 seconds once they all have it (or after 10 seconds), the
@@ -260,7 +264,7 @@ The importer (`src/levelimport.js`) handles the rest:
 | Esc | Pause (the ready screen) |
 | Pause | Pause; again, resume |
 | Enter | PLAY, on the setup and ready screens; play again after the last sector |
-| H / N / L | Debug, with the debug setting checked: hitboxes / no-clip / full loadout |
+| H / N / L | Debug, with the debug setting checked (online, in a debug game): hitboxes / no-clip / full loadout. DEBUG shows at the top left. |
 
 The exit autopilot rolls the ship level with the floor as it flies out.
 Each hostage on board when the ship exits the mine scores 20,000 points;
@@ -329,7 +333,7 @@ The online test runs the server (its rooms in the same thread) and two pages'
 online code in Node, through 150 ms of simulated lag. The second page
 must join the first's game by its number; only the first (the host) can
 start it, and it must run only once both pages have the level, after the
-countdown. A new game must be another, restricted with a made-up password,
+countdown. A new game must be another, anarchy and restricted with a made-up password,
 closed once empty; the join policies, the host's options, a removed player
 kept out, and the host's handover must hold. Each page must have the room as
 the server does, and each ship must end exactly where the server has it.

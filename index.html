@@ -38,6 +38,12 @@
 		#powers { position: fixed; top: 76px; left: 0; right: 0; text-align: center; font-size: 13px; letter-spacing: .2em; color: #cfe6ff; text-shadow: 0 0 8px #18f; pointer-events: none; }
 		#countdown { position: fixed; top: 40px; left: 0; right: 0; text-align: center; font-size: 26px; letter-spacing: .2em; color: #ff6a4a; text-shadow: 0 0 10px #f30; display: none; pointer-events: none; }
 		#fps { position: fixed; top: 12px; right: 14px; font-size: 11px; opacity: .5; }
+		/* The debug keys work (main.js debugOn): DEBUG in play; online, DEBUG ROOM in the waiting room. */
+		#debugTag { position: fixed; top: 12px; left: 14px; font-size: 11px; letter-spacing: .2em; color: #ffb040; display: none; pointer-events: none; }
+		body.debug:not(.menu) #debugTag { display: block; }
+		#debugNote { margin-bottom: 22px; letter-spacing: .2em; color: #ffb040; }
+		body:not(.debug) #debugNote { display: none; }
+		body.online #settings { display: none; } /* (offline's: used online too) */
 
 		#message { position: fixed; top: 30%; left: 0; right: 0; text-align: center; font-size: 30px; letter-spacing: .2em; color: #e9fbff; text-shadow: 0 0 12px #1ad; transition: opacity .3s; pointer-events: none; }
 		#message small { display: block; font-size: 14px; letter-spacing: .1em; margin-top: 8px; opacity: .8; }
@@ -47,7 +53,7 @@
 		#fusionTint { position: fixed; inset: 0; pointer-events: none; }
 		#hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 140px 30px rgba(255,40,20,.8); }
 
-		/* The menus (main.js setState): one overlay; each part shows on the screens its data-on names. */
+		/* The menus (main.js setState): one overlay; each part shows on the screens its data-on names (hidden till then: no flash as the page loads). */
 		#overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; overflow-y: auto; padding: 5vh 24px 24px; box-sizing: border-box; background: rgba(0,4,8,.5); text-align: center; text-shadow: 0 1px 3px #000, 0 0 8px #000; }
 		#overlay [hidden] { display: none !important; }
 		#overlay h1 { font-size: 54px; letter-spacing: .35em; margin: 0 0 6px; color: #dff8ff; text-shadow: 0 0 20px #19c; }
@@ -61,7 +67,8 @@
 		/* The foyer: its two buttons at either end of a row, the games below. */
 		#foyer { align-self: stretch; max-width: 1100px; width: 100%; margin: 0 auto; }
 		#foyer .row { display: flex; justify-content: space-between; margin-bottom: 26px; }
-		#games, #players { width: 100%; }
+		#games { width: 100%; }
+		#players { width: 640px; max-width: 100%; margin: 0 auto; }
 		#overlay .list th { padding: 6px 14px; text-align: left; font-size: 11px; letter-spacing: .15em; opacity: .7; border-bottom: 1px solid rgba(120,220,255,.25); }
 		#overlay .list td { text-align: left; color: #bfefff; font-weight: 400; padding: 7px 14px; }
 		#games tbody tr { cursor: pointer; }
@@ -69,11 +76,12 @@
 		#games tbody tr.off { cursor: default; opacity: .45; }
 		#games tbody tr.off:hover { background: none; }
 		#note, #mine { margin-top: 18px; letter-spacing: .15em; opacity: .8; }
-		/* The waiting room: the players, then the host's options in a row. */
-		#lobby { max-width: 640px; width: 100%; }
+		/* The waiting room: the host's options in a row, then the players. */
+		#lobby { width: 100%; }
 		#lobby td button { padding: 2px 10px; }
-		#options { display: flex; justify-content: center; gap: 28px; margin-top: 26px; letter-spacing: .15em; }
+		#options { display: flex; justify-content: center; gap: 28px; margin-bottom: 26px; letter-spacing: .15em; }
 		#options select, #options input { margin-left: 8px; }
+		#options input[type="checkbox"] { margin: 0 6px 0 0; accent-color: #19c; vertical-align: -2px; }
 		#overlay input[type="text"] { font: inherit; color: #fff; background: rgba(4,14,22,.7); border: 1px solid rgba(120,220,255,.4); padding: 6px 10px; letter-spacing: .1em; width: 8em; }
 		#overlay select:disabled, #overlay input:disabled, #overlay button:disabled { opacity: .55; cursor: default; background: rgba(4,14,22,.7); }
 		#help { display: flex; gap: 40px; align-items: flex-start; }
@@ -117,6 +125,7 @@
 		<span><span id="scoreName">SCORE</span> <b id="score">0</b></span>
 	</div>
 	<div id="fps"></div>
+	<div id="debugTag">DEBUG</div>
 	<div id="countdown"></div>
 	<div id="powers"></div>
 	<div id="message"></div>
@@ -143,7 +152,7 @@
 	<div id="overlay">
 		<h1>UNDERMINE</h1>
 		<div class="sub">SIX DEGREES OF TROUBLE</div>
-		<div id="foyer" data-on="intro">
+		<div id="foyer" data-on="intro" hidden>
 			<div class="row"><button class="big" data-do="setup">PLAY OFFLINE</button><button class="big" data-do="create">CREATE ONLINE GAME</button></div>
 			<table id="games" class="list">
 				<thead><tr><th>HOST</th><th>MODE</th><th>STATUS</th><th>MISSION</th><th>LEVEL</th><th>PLAYERS</th><th>JOIN</th></tr></thead>
@@ -151,20 +160,22 @@
 			</table>
 			<div id="note"></div>
 		</div>
-		<div id="lobby" data-on="room">
-			<table id="players" class="list">
-				<thead><tr><th>PLAYER</th><th></th><th>STATUS</th><th></th></tr></thead>
-				<tbody></tbody>
-			</table>
-			<div id="mine"></div>
+		<div id="lobby" data-on="room" hidden>
+			<div id="debugNote">DEBUG ROOM &middot; H, N AND L FOR EVERYONE</div>
 			<div id="options">
 				<label>MODE<select data-set="rules"><option value="coop">CO-OP</option><option value="anarchy">ANARCHY</option></select></label>
 				<label>JOIN<select data-set="policy"><option value="open">OPEN</option><option value="closed">CLOSED</option><option value="restricted">RESTRICTED</option></select></label>
 				<label>PASSWORD<input type="text" data-set="password" maxlength="40" spellcheck="false"></label>
 				<label>PLAYERS<select data-set="max"></select></label>
+				<label><input type="checkbox" data-set="debug">DEBUG</label>
 			</div>
+			<table id="players" class="list">
+				<thead><tr><th>PLAYER</th><th></th><th>STATUS</th><th></th></tr></thead>
+				<tbody></tbody>
+			</table>
+			<div id="mine"></div>
 		</div>
-		<div id="help" data-on="setup paused">
+		<div id="help" data-on="setup paused" hidden>
 			<table>
 				<tr><td>Mouse</td><td>Pitch / yaw</td></tr>
 				<tr><td>W A S D</td><td>Thrust / strafe</td></tr>
@@ -192,16 +203,16 @@
 				<tr class="dbg"><td>L</td><td>Full loadout: every weapon, full ammo</td></tr>
 			</table>
 		</div>
-		<div id="settings" data-on="setup paused room">
+		<div id="settings" data-on="setup paused room" hidden>
 			<label><input type="checkbox" data-setting="invertY">INVERT MOUSE Y</label>
 			<label><input type="checkbox" data-setting="debug">DEBUG</label>
 		</div>
-		<div id="bottom" data-on="setup paused room">
-			<div id="pick" data-on="setup room">
+		<div id="bottom" data-on="setup paused room" hidden>
+			<div id="pick" data-on="setup room" hidden>
 				<label>MISSION<select id="mission"></select></label>
 				<label>LEVEL<select id="level"></select></label>
 			</div>
-			<div id="error" data-on="setup"></div>
+			<div id="error" data-on="setup" hidden></div>
 			<button data-do="abort">ABORT</button>
 			<button class="big" data-do="play">PLAY</button>
 		</div>
