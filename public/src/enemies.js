@@ -127,13 +127,12 @@ export const shotModel = s => s.render === 'polymodel' ? weaponModels.get(s.id) 
 
 // A robot's shot: its weapon in gamedata.json (weaponStats), shown in
 // ROBOT_SHOT_COLOR where a colour is wanted (its muzzle light), with what it
-// bursts into (ROBOT_CHILDREN), if anything, at difficulty `d` (its damage
-// times the robot's fire_power). Null for a melee robot.
+// bursts into (ROBOT_CHILDREN), if anything, at difficulty `d`. Null for a
+// melee robot.
 const ROBOT_SHOT_COLOR = 0xff8844;
 function robotShot(robot, wid, w, gd, d) {
 	if (robot.attack_type === 1) return null; // claws: melee only
-	const power = atDifficulty(robot.fire_power, d) || 1;
-	const stats = (id, w) => { const s = weaponStats(id, w, gd.models, d); return { ...s, damage: s.damage * power, color: ROBOT_SHOT_COLOR }; };
+	const stats = (id, w) => ({ ...weaponStats(id, w, gd.models, d), color: ROBOT_SHOT_COLOR });
 	const shot = stats(wid, w);
 	const c = ROBOT_CHILDREN[wid], cw = c && gd.weapons?.[c.weapon];
 	if (cw) shot.children = { stats: stats(c.weapon, cw), count: c.count };
@@ -222,12 +221,11 @@ function robotData(gd, ids) {
 				const at = a => atDifficulty(a, d);
 				const speed = at(robot.max_speed), turnTime = at(robot.turn_time), circle = at(robot.circle_distance), evade = at(robot.evade_speed);
 				return {
-					// shield: its strength's multiple.
-					...(robot.strength > 0 && { hp: robot.strength * (at(robot.shield) || 1) }),
+					...(robot.strength > 0 && { hp: robot.strength }),
 					...(speed >= 0 && { speed }),
 					...(circle >= 0 && { keepDist: circle }), // circle_distance: how far off it hangs
-					// Melee robots hit by touching, for their weapon's damage (see _dataMove), times fire_power.
-					...(melee && { meleeDamage: (at(gd.weapons?.[robot.weapon]?.strength) || 3) * (at(robot.fire_power) || 1) }),
+					// Melee robots hit by touching, for their weapon's damage (see _dataMove).
+					...(melee && { meleeDamage: at(gd.weapons?.[robot.weapon]?.strength) || 3 }),
 					evade: evade > 0 ? evade : 0, // evade_speed: dodging shots coming at it
 					// turn_time: the original's turn rate; facing closes on its goal at 1/turn_time per second.
 					...(turnTime > 0 && { turn: 1 / turnTime }),
@@ -898,9 +896,10 @@ export class Enemies {
 		_u.divideScalar(d);
 		player.position.addScaledVector(_u, min - d);
 		const closing = e.velocity.dot(_u) - player.velocity.dot(_u);
-		// An elastic knock: the heavier the robot is than the ship, the harder.
+		// An elastic knock: the heavier the robot is than the ship, the harder;
+		// the ship takes SHIP_KNOCK of it (the robot its own in full).
 		const m = e.def.mass > 0 ? e.def.mass : DEFAULT_ROBOT_MASS;
-		if (closing > 0) player.velocity.addScaledVector(_u, closing * 2 * m / (m + player.mass));
+		if (closing > 0) player.velocity.addScaledVector(_u, closing * 2 * m / (m + player.mass) * SHIP_KNOCK);
 		return closing;
 	}
 
@@ -1268,6 +1267,8 @@ const MATCEN_HOLD = 0.5;
 const SEE_SOUND_AFTER = 4;
 // A melee robot's attack_sound plays as it comes within this distance of striking.
 const ATTACK_SOUND_RANGE = 10;
+// How much of a robot's knock a ship it bumps into takes.
+const SHIP_KNOCK = 0.25;
 // A robot with no mass in the data is knocked about as one of this mass (the usual robot's).
 const DEFAULT_ROBOT_MASS = 4;
 // A destroyed robot's pieces (_breakUp): speed DEBRIS_SPEED (units/s) plus

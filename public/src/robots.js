@@ -12,8 +12,8 @@
 export const MODEL_DEFAULTS = { scale: 1, turn: Math.PI, glow: 0.5 };
 
 // The difficulties: which column of the data's per-difficulty values
-// (robot speed, turning, fire timing, shields (a multiple of strength) and
-// fire power (a multiple of their shots' damage), weapon speed and damage)
+// (robot speed, turning, fire timing, weapon speed and damage; not shield or
+// fire_power, which aren't used)
 // a room uses (Room's difficulty: offline the player's pick, online a co-op
 // game's host's). Each robot's stats are worked out at every difficulty
 // once (enemies.js), so a server's rooms can each have their own.
