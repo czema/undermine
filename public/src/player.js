@@ -53,10 +53,10 @@ export function steer(q, input, turn, dt, sensitivity, invertY, rate, extra = ZE
 const rollInput = input => input.axis('KeyE', 'KeyQ') || input.axis('Numpad9', 'Numpad7');
 // The thrust asked for, in ship space (at most 1 long), into `out`. Keys:
 // W/S or numpad 0/. forward/back, A/D or numpad 1/3 left/right, Space/C,
-// R/F or numpad +/Enter up/down.
+// or numpad +/Enter up/down.
 export function thrustInput(input, out) {
 	out.set(input.axis('KeyA', 'KeyD') || input.axis('Numpad1', 'Numpad3'),
-		input.axis('KeyC', 'Space') || input.axis('KeyF', 'KeyR') || input.axis('NumpadEnter', 'NumpadAdd'),
+		input.axis('KeyC', 'Space') || input.axis('NumpadEnter', 'NumpadAdd'),
 		input.axis('KeyW', 'KeyS') || input.axis('Numpad0', 'NumpadDecimal'));
 	return out.lengthSq() > 1 ? out.normalize() : out;
 }

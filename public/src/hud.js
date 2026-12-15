@@ -8,6 +8,7 @@ const _p = new THREE.Vector3();
 const LOW_SHIELDS = 50; // under this, the shields are shown red
 const PICKUP_FLASH = { shield: 'rgba(60,130,255,.75)', energy: 'rgba(255,215,50,.75)', weapon: 'rgba(60,240,90,.75)' };
 const PICKUP_FLASH_TIME = 0.5;
+const POWER_ENDING = 3; // cloak's and invulnerability's glows pulse faster for their last seconds
 
 // The fusion charge's screen tint: its strength at FUSION_TINT_SAFE seconds
 // (the end of the safe charge), growing to FUSION_TINT_MAX after.
@@ -21,8 +22,8 @@ export class Hud {
 			energy: $('energy'), energyBar: $('energyBar'),
 			weapon: $('weapon'), missiles: $('missiles'), secondaryName: $('secondaryName'),
 			score: $('score'), sector: $('sector'),
-			message: $('message'), hurt: $('hurt'), pickup: $('pickupFlash'), fusion: $('fusionTint'), lock: $('lock'),
-			fps: $('fps'), countdown: $('countdown'), powers: $('powers'), kd: $('kd'), clock: $('clock'),
+			message: $('message'), hurt: $('hurt'), pickup: $('pickupFlash'), fusion: $('fusionTint'), cloakGlow: $('cloakGlow'), invulnGlow: $('invulnGlow'), lock: $('lock'),
+			fps: $('fps'), countdown: $('countdown'), powers: $('powers'), kills: $('kills'), deaths: $('deaths'), clock: $('clock'),
 			keys: ['blue', 'gold', 'red'].map(k => [k, $(`key-${k}`)]),
 		};
 		this.msgTimer = 0;
@@ -66,14 +67,25 @@ export class Hud {
 		e.secondaryName.textContent = SECONDARIES[a.secondary].name;
 		e.missiles.textContent = p.secondary[a.secondary];
 		for (const [k, img] of e.keys) img.style.display = p.keys?.has(k) ? 'block' : 'none';
+		// The score flashes bright when it goes up (#score.flash), fading back.
+		if (p.score > this.lastScore) this.scoreFlash = 0.15;
+		this.lastScore = p.score;
+		this.scoreFlash = Math.max(0, (this.scoreFlash || 0) - dt);
+		e.score.classList.toggle('flash', this.scoreFlash > 0);
 		e.score.textContent = p.score;
 		e.sector.textContent = g.depth;
 		// Top right: this level's kills and deaths, and its time (minutes go past 59).
-		e.kd.textContent = `${p.kills} / ${p.deaths}`;
+		e.kills.textContent = p.kills;
+		e.deaths.textContent = p.deaths;
 		const secs = Math.floor(g.room.levelTime ?? 0), two = n => String(n).padStart(2, '0');
 		e.clock.textContent = `${two(Math.floor(secs / 60))}:${two(secs % 60)}`;
 		e.hurt.style.opacity = Math.min(1, p.hurtTimer * 2.5);
-		// Cloak and invulnerability: seconds left.
+		// Cloak and invulnerability: seconds left, and a pulsing glow (faster
+		// for the last POWER_ENDING seconds).
+		for (const [el, t] of [[e.cloakGlow, p.cloak], [e.invulnGlow, p.invulnerable]]) {
+			el.classList.toggle('on', t > 0 && p.alive);
+			el.classList.toggle('ending', t > 0 && t < POWER_ENDING);
+		}
 		e.powers.textContent = [p.invulnerable > 0 && `INVULNERABLE ${Math.ceil(p.invulnerable)}`, p.cloak > 0 && `CLOAKED ${Math.ceil(p.cloak)}`].filter(Boolean).join('   ');
 		// Self-destruct countdown, once the reactor is destroyed.
 		const live = g.counting && g.state === 'playing';

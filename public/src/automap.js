@@ -11,7 +11,7 @@
 // distance.
 // Seen segments: those the camera sees into (main.js calls see() each frame
 // with visibleSegments()).
-// Shown on top: the ship (an arrow) and the keys lying in seen segments.
+// Shown on top: the ship (an arrow), and the keys and hostages wherever they are.
 import * as THREE from 'three';
 import { SEG_ENERGY, SEG_REACTOR, SEG_ROBOTMAKER, KEY_BLUE, KEY_RED, KEY_GOLD } from './rdl.js';
 import { faceNormal } from './levelutil.js';
@@ -34,6 +34,7 @@ const KEY_DOORS = [
 ];
 const GRATE = { color: WALL.color, rank: 0, defining: true };
 const KEY_COLORS = { blue: 0x2244ff, red: 0xff2222, gold: 0xffee00 };
+const HOSTAGE_COLOR = 0x22ff44; // hostages: green blobs, as keys are shown
 
 const FLAT_DOT = 0.9;          // faces flatter than this to each other don't define their edge
 const DIM = 0.25;              // defining edges with every face turned away
@@ -207,11 +208,10 @@ export class Automap {
 		for (const m of this.keys.children) m.material.dispose();
 		this.keys.clear();
 		for (const p of pickups?.list || []) {
-			if (p.kind !== 'key' || !KEY_COLORS[p.key]) continue;
+			const color = p.kind === 'hostage' ? HOSTAGE_COLOR : p.kind === 'key' && KEY_COLORS[p.key];
+			if (!color) continue;
 			const at = p.object.position;
-			const seg = this.level.segmentAt(at.x, at.y, at.z);
-			if (!this.seen.has(seg)) continue;
-			const m = new THREE.Mesh(this.keyGeo, new THREE.MeshBasicMaterial({ color: KEY_COLORS[p.key], depthTest: false, transparent: true }));
+			const m = new THREE.Mesh(this.keyGeo, new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true }));
 			m.position.copy(at);
 			m.renderOrder = 1;
 			this.keys.add(m);

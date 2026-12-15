@@ -1210,7 +1210,11 @@ function placeCamera() {
 		camera.lookAt(wreck.position);
 		return;
 	}
+	// Holding R looks back (and hides the HUD: body.rear) while flying.
+	const rear = game.state === 'playing' && player.alive && !automap?.active && input.down('KeyR');
 	camera.quaternion.copy(player.quaternion);
+	if (rear) camera.quaternion.multiply(TURN);
+	document.body.classList.toggle('rear', rear);
 }
 
 frame();

@@ -294,8 +294,9 @@ export class Projectiles {
 			// that dropped one touches it having been clear of it, or a shot
 			// hits one (detonate, below).
 			if (p.proximity) {
-				const near = enemies.list.find(e => !e.dead && e.position.distanceTo(p.pos) < e.radius + PROX_RANGE)
-					|| ships.find(s => s !== p.ship && s.alive && s.position.distanceTo(p.pos) < s.reach + PROX_RANGE);
+				// (Not through walls or closed doors.)
+				const near = enemies.list.find(e => !e.dead && e.position.distanceTo(p.pos) < e.radius + PROX_RANGE && this.world.lineClear(p.pos, e.position))
+					|| ships.find(s => s !== p.ship && s.alive && s.position.distanceTo(p.pos) < s.reach + PROX_RANGE && this.world.lineClear(p.pos, s.position));
 				const s = p.ship, touching = !!s?.alive && ships.includes(s) && p.pos.distanceTo(s.position) < s.reach + p.radius;
 				if (!touching) p.armed = true;
 				const touched = touching && p.armed;
@@ -331,15 +332,21 @@ export class Projectiles {
 				_a.copy(p.pos).addScaledVector(_d, hitT);
 				if (hitBomb) {
 					hitBomb.detonate = true; // (it goes off on its own turn)
+					// Fusion (persistent) flies on through bombs, as through robots.
+					if (p.passed) {
+						p.pos.copy(_a); // (up to the bomb: walls beyond it are still met)
+						p.object.position.copy(p.pos);
+						continue;
+					}
 					this._impact(p, _a, null, null, ships, enemies);
 					this._remove(i);
 					continue;
 				}
-				// Bouncing shots (bombs) glance off walls, losing half their
-				// speed; so do blobs in their first moments, losing none.
+				// Bouncing shots (bombs) glance off walls and doors (only drag
+				// slows them); so do blobs in their first moments.
 				if (!hitTarget && (p.bounce || (p.blob && p.straight > 0))) {
 					p.pos.copy(_a);
-					p.vel.reflect(hitNormal).multiplyScalar(p.bounce ? 0.5 : 1);
+					p.vel.reflect(hitNormal);
 					p.object.position.copy(p.pos);
 					continue;
 				}
@@ -464,7 +471,8 @@ export class Projectiles {
 
 	// Splash damage around `at`: `damage` at the blast, falling to nothing at
 	// `radius` (measured to each one's centre, as the original), for the
-	// `ships` and the robots in `enemies` (if given) that the blast can reach;
+	// `ships` and the robots in `enemies` (if given) that the blast can reach,
+	// and it sets off the bombs it reaches;
 	// `skip` is spared (it took the direct hit). `by`: the ship whose shot it was.
 	_splash(at, damage, radius, ships, enemies, skip, by = null) {
 		const hurts = o => {
@@ -481,6 +489,9 @@ export class Projectiles {
 			const n = hurts(e);
 			if (n > 0) e.damage(n, null, null, by);
 		}
+		// Bombs it reaches go off too, each on its own turn (so a pile of
+		// them chains). Bombs never set each other off just by touching.
+		for (const b of this.list) if (b.proximity && !b.detonate && b.pos.distanceTo(at) < radius && this.world.lineClear(at, b.pos)) b.detonate = true;
 	}
 
 	// A shot going off on a volatile wall (lava): a blast that hurts
@@ -747,8 +758,10 @@ export class Arsenal {
 		const pos = this._muzzle(player, g, new THREE.Vector3());
 		const fwd = player.forward(new THREE.Vector3());
 		if (w.proximity) {
-			// Left behind where it's dropped (the data gives it no speed).
-			this.projectiles.fireWeapon({ ...s, proximity: true }, pos, fwd, { ship: player });
+			// Dropped at the ship's speed (the data gives it none), forward or
+			// back as the ship's moving, as the original's; drag slows it.
+			const v = player.velocity, speed = v.length() * Math.sign(v.dot(fwd));
+			this.projectiles.fireWeapon({ ...s, speed, proximity: true }, pos, fwd, { ship: player });
 		} else {
 			const children = w.children ? { stats: this.weapons.get(w.children.weapon), count: w.children.count } : null;
 			this.projectiles.fireWeapon({ ...s, children }, pos, fwd, { target: this.lockTarget || false, ship: player });

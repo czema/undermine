@@ -40,6 +40,9 @@
 		#powers { position: fixed; top: 76px; left: 0; right: 0; text-align: center; font-size: 13px; letter-spacing: .2em; color: #cfe6ff; text-shadow: 0 0 8px #18f; pointer-events: none; }
 		#countdown { position: fixed; top: 40px; left: 0; right: 0; text-align: center; font-size: 26px; letter-spacing: .2em; color: #ff6a4a; text-shadow: 0 0 10px #f30; display: none; pointer-events: none; }
 		/* Top right: this level's kills / deaths, then its time. */
+		/* The score brightens when it goes up (hud.js), then fades back. */
+		#score { display: inline-block; transition: color .5s, text-shadow .5s, transform .5s; }
+		#score.flash { color: #fff; text-shadow: 0 0 8px #bff4ff, 0 0 14px #4cf; transform: scale(1.15); transition: none; }
 		#corner { position: fixed; top: 12px; right: 14px; display: flex; gap: 28px; font-size: 13px; letter-spacing: .1em; text-shadow: 0 0 6px #000; pointer-events: none; }
 		#fps { position: fixed; top: 32px; right: 14px; font-size: 11px; opacity: .5; }
 		/* The debug keys work (main.js debugOn): DEBUG in play (on the keys' row, at the panel's right); online, DEBUG ROOM in the waiting room (above the picks: below the room's free space, so nothing moves). */
@@ -55,6 +58,14 @@
 		#fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; }
 		#pickupFlash { position: fixed; inset: 0; pointer-events: none; opacity: 0; }
 		#fusionTint { position: fixed; inset: 0; pointer-events: none; }
+		/* Cloaked (purple) and invulnerable (green): a glow at the screen's edges, pulsing while
+		   it lasts, faster in its last seconds (hud.js). */
+		.powerGlow { position: fixed; inset: 0; pointer-events: none; display: none; animation: powerPulse 1.1s ease-in-out infinite alternate; }
+		.powerGlow.on { display: block; }
+		.powerGlow.ending { animation-duration: .3s; }
+		#cloakGlow { box-shadow: inset 0 0 35vmin 10vmin rgba(170,60,255,.6); }
+		#invulnGlow { box-shadow: inset 0 0 35vmin 10vmin rgba(60,255,150,.5); }
+		@keyframes powerPulse { from { opacity: .2; } to { opacity: 1; } }
 		#hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 140px 30px rgba(255,40,20,.8); }
 
 		/* The menus (main.js setState): one overlay; each part shows on the screens its data-on names (hidden till then: no flash as the page loads). */
@@ -120,8 +131,10 @@
 		#automapLabel small { display: block; margin-top: 6px; font-size: 11px; letter-spacing: .15em; opacity: .7; }
 		body.automap #automapLabel { display: block; }
 		body.dead #crosshair, body.dead #lock { display: none; }
+		/* Rear view (holding R: main.js): no HUD. */
+		body.rear #crosshair, body.rear #lock, body.rear #top, body.rear #corner, body.rear .panel, body.rear #powers, body.rear #countdown, body.rear #message { display: none; }
 		body.automap #crosshair, body.automap #lock, body.automap #top, body.automap #corner, body.automap .panel, body.automap #powers,
-		body.automap #countdown, body.automap #message, body.automap #pickupFlash, body.automap #fusionTint, body.automap #hurt { display: none; }
+		body.automap #countdown, body.automap #message, body.automap #pickupFlash, body.automap #fusionTint, body.automap .powerGlow, body.automap #hurt { display: none; }
 	</style>
 	<script type="importmap">
 		{ "imports": { "three": "./lib/three.module.js" } }
@@ -134,12 +147,14 @@
 	<div id="lock"></div>
 	<div id="pickupFlash"></div>
 	<div id="fusionTint"></div>
+	<div id="cloakGlow" class="powerGlow"></div>
+	<div id="invulnGlow" class="powerGlow"></div>
 	<div id="hurt"></div>
 	<div id="top">
 		<span>SECTOR <b id="sector">1</b></span>
 		<span><span id="scoreName">SCORE</span> <b id="score">0</b></span>
 	</div>
-	<div id="corner"><span>K / D <b id="kd">0 / 0</b></span><b id="clock">00:00</b></div>
+	<div id="corner"><span>K:<b id="kills">0</b> D:<b id="deaths">0</b></span><b id="clock">00:00</b></div>
 	<div id="fps"></div>
 	<div id="countdown"></div>
 	<div id="powers"></div>
@@ -217,6 +232,7 @@
 				<tr><td>6 &ndash; 0</td><td>Concussion, homing, proximity, smart, mega</td></tr>
 				<tr><td>Num Lock</td><td>Drop a proximity bomb</td></tr>
 				<tr><td>Tab</td><td>Automap</td></tr>
+				<tr><td>R (hold)</td><td>Rear view</td></tr>
 				<tr><td>Esc</td><td>Pause; again, resume</td></tr>
 				<tr><td>Pause</td><td>Pause; again, resume</td></tr>
 				<tr class="dbg"><td>H</td><td>Show hitboxes</td></tr>
