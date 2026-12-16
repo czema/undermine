@@ -10,6 +10,7 @@
 //   { set: { rules, level, policy, password, max } }, { kick: ship id },
 //   { start: true }        its game's host's: server/main.js hosting
 //   { ready: level }       it has the room's level loaded: send it the room
+//   { say: text }          a chat line, for every player in its game
 // and its commands in binary (packCommands), two at a time: 60 a second, in
 // 30 messages.
 // The server sends JSON text:
@@ -23,6 +24,9 @@
 //                          number (null: there are no more); snapshots stop
 //                          until the page is ready
 //   { go: seconds }        the level runs in that many: the ship waits till then
+//   { say: text }          a line for the feed: a chat line ("name: text"),
+//                          or what happened (joins, kills, keys: server/main.js announce)
+//   { killedBy: text }     its ship was destroyed by that (the death view's)
 //   { full: true } or { error }  no ship (then it closes)
 // and binary snapshots (writeSnapshot), 30 a second: the server tick, the
 // page's last command its ship has flown (ack), what has changed of the ship
@@ -47,9 +51,11 @@ import { PRIMARIES, SECONDARIES } from '../weapons.js';
 // letters (Unicode), but no control or invisible formatting characters and
 // at most two accents stacked on one, NAME_MAX of them at most (each emoji
 // one), starting and ending with something seen. '' if none is left.
-export const NAME_MAX = 24;
-export const cleanName = v => typeof v !== 'string' ? '' : Array.from(v.replace(/\p{C}/gu, '').replace(/(\p{M}{2})\p{M}+/gu, '$1').trim())
-	.slice(0, NAME_MAX).join('').trimEnd();
+// A chat line is cleaned the same way, CHAT_MAX at most.
+export const NAME_MAX = 24, CHAT_MAX = 120;
+export const cleanText = (v, max) => typeof v !== 'string' ? '' : Array.from(v.replace(/\p{C}/gu, '').replace(/(\p{M}{2})\p{M}+/gu, '$1').trim())
+	.slice(0, max).join('').trimEnd();
+export const cleanName = v => cleanText(v, NAME_MAX);
 
 export const BUTTONS = ['boost', 'fire', 'firePress', 'missile', 'missilePress', 'bomb', 'noclip', 'loadout', 'waiting', 'respawn'];
 const WEAPONS = PRIMARIES.length + SECONDARIES.length;

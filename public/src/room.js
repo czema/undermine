@@ -25,7 +25,7 @@
 // (-1: ever); it's destroyed once the level has run for timeLimit (0: no
 // limit), or once killLimit ships have been destroyed by others (0: none).
 import * as THREE from 'three';
-import { Player } from './player.js';
+import { Player, ROBOT } from './player.js';
 import { gameData, levelData, playableLevel, sectorOf } from './data.js';
 import { levelCollision } from './collision.js';
 import { mulberry32, powerupKind } from './levelutil.js';
@@ -42,8 +42,12 @@ export const RULES = { coop: { ships: 4 }, anarchy: { ships: 8 } }; // (ships: a
 // A ship flies one of its pilot's commands each tick, catching up with up to
 // BURST more after a late bunch, so never more than one a tick on average:
 // a pilot can't speed a ship up. At most MAX_QUEUE wait; past that the
-// oldest are dropped (a page whose clock runs fast).
-const BURST = 6, MAX_QUEUE = 8;
+// oldest are dropped (a page whose clock runs fast). Both cover half a
+// second: a lost packet stalls a WebSocket (TCP) 200 ms or more, then its
+// commands come all at once, and any dropped the page has already flown.
+// They're caught up on CATCH_UP a tick at most, so the others see the ship
+// hurry on rather than jump.
+const BURST = 30, MAX_QUEUE = 30, CATCH_UP = 3;
 // Seconds from the reactor's destruction until the mine blows (Room's
 // countdownTime): as the original, 30 + 15 per difficulty step below Insane
 // (Rookie: 75); in anarchy, ANARCHY_COUNTDOWN. At zero
@@ -315,6 +319,9 @@ export class Room {
 		if (pilot.commands.length > MAX_QUEUE) pilot.commands.shift();
 	}
 
+	// A ship's pilot's name (online: server/rooms.js gives it).
+	_name(ship) { return this.pilots.get(ship?.id)?.name ?? 'Someone'; }
+
 	// The ships still in the mine (destroyed ones too).
 	get ships() {
 		const out = [];
@@ -330,7 +337,7 @@ export class Room {
 		this.levelTime = this.time - this.startedAt;
 		for (const p of this.pilots.values()) {
 			p.credit = Math.min(p.credit + 1, 1 + BURST);
-			for (; p.credit >= 1 && p.commands.length; p.credit--) {
+			for (let n = 0; n < CATCH_UP && p.credit >= 1 && p.commands.length; n++, p.credit--) {
 				const cmd = p.commands.shift();
 				p.ack = cmd.seq;
 				this._fly(p, cmd);
@@ -454,11 +461,14 @@ export class Room {
 		if (kind !== 'energy' && flash === 'energy') { hud?.message(`${label}<small>+ENERGY</small>`, 1); return; }
 		// A key is everyone's (this.keys): every pilot is told.
 		(kind === 'key' ? this.env.hud ?? hud : hud)?.message(label ?? { shield: '+SHIELD', energy: '+ENERGY' }[kind], 1);
+		if (kind === 'key') this.env.notice?.(`${this._name(ship)} picked up the ${item?.key ?? label.toLowerCase()} key.`);
 		// A better primary is switched to as it's picked up; homing missiles
-		// too, from concussion, if the ship had none (its count is just what it picked up).
+		// too, from concussion, if the ship had none (its count is just what it picked up);
+		// and any secondary but proximity bombs, if the one selected is out.
 		const a = this.pilots.get(ship.id)?.arsenal;
 		if (kind === 'primary' && a && item.slot > a.primary) a.select('primary', item.slot, ship);
-		if (kind === 'secondary' && a && item.slot === 1 && a.secondary === 0 && ship.secondary[1] <= (item.count || 1)) a.select('secondary', 1, ship);
+		if (kind === 'secondary' && a && (item.slot === 1 && a.secondary === 0 && ship.secondary[1] <= (item.count || 1)
+			|| !(ship.secondary[a.secondary] > 0) && !SECONDARIES[item.slot].proximity)) a.select('secondary', item.slot, ship);
 	}
 
 	// Seconds from the reactor's destruction until the mine blows.
@@ -533,11 +543,16 @@ export class Room {
 				p.lost = this.counting;
 				s.hostages = 0;
 				s.deaths++; s.totalDeaths++;
-				const k = s.killedBy;
-				if (k && k !== s) {
+				const k = s.killedBy, name = this._name(s);
+				if (k?.isShip && k !== s) {
 					k.kills++; k.totalKills++;
 					if (this.rules === 'anarchy') { k.score++; this.kills++; }
 				}
+				// Said to everyone (online), and on its pilot's death view.
+				const by = this._name(k);
+				this.env.notice?.(k === s ? `${name} was killed by their own blast.` : k?.isShip ? `${by} killed ${name}${this.rules === 'coop' ? ' (friendly fire)' : ''}.`
+					: k === ROBOT ? `${name} was killed by a robot.` : `${name} died.`);
+				s.hud?.killedBy?.(k === s ? 'Killed by your own blast' : k?.isShip ? `Killed by ${by}` : k === ROBOT ? 'Killed by a robot' : '');
 				s.killedBy = null;
 			}
 			const age = this.tick - p.deadAt;
@@ -582,6 +597,7 @@ export class Room {
 		ship.othersFx?.playClip(POWERUP_GONE_CLIP, ship.position, ship.radius);
 		ship.exited = true;
 		ship.invuln = Infinity;
+		this.env.notice?.(`${this._name(ship)} made it out.`);
 		ship.score += ship.hostages * HOSTAGE_SCORE;
 	}
 }

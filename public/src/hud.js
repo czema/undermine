@@ -9,6 +9,7 @@ const LOW_SHIELDS = 50; // under this, the shields are shown red
 const PICKUP_FLASH = { shield: 'rgba(60,130,255,.75)', energy: 'rgba(255,215,50,.75)', weapon: 'rgba(60,240,90,.75)' };
 const PICKUP_FLASH_TIME = 0.5;
 const POWER_ENDING = 3; // cloak's and invulnerability's glows pulse faster for their last seconds
+const FEED_LINES = 8, FEED_SECONDS = 10;
 
 // The fusion charge's screen tint: its strength at FUSION_TINT_SAFE seconds
 // (the end of the safe charge), growing to FUSION_TINT_MAX after.
@@ -24,11 +25,26 @@ export class Hud {
 			score: $('score'), sector: $('sector'),
 			message: $('message'), hurt: $('hurt'), pickup: $('pickupFlash'), fusion: $('fusionTint'), cloakGlow: $('cloakGlow'), invulnGlow: $('invulnGlow'), lock: $('lock'),
 			fps: $('fps'), countdown: $('countdown'), powers: $('powers'), kills: $('kills'), deaths: $('deaths'), clock: $('clock'),
+			crosshair: $('crosshair'), mslL: $('mslL'), mslR: $('mslR'), mslC: $('mslC'),
 			keys: ['blue', 'gold', 'red'].map(k => [k, $(`key-${k}`)]),
 		};
 		this.msgTimer = 0;
 		this.frames = 0; this.fpsTime = 0;
 	}
+
+	// A line in the feed, top left (chat, and online what happened): as text,
+	// never HTML. FEED_LINES at most; each fades after FEED_SECONDS (they stay
+	// in the waiting room, and while a chat line's being typed: index.html).
+	say(text) {
+		const feed = document.getElementById('feedLines'), line = document.createElement('div');
+		line.textContent = text;
+		feed.append(line);
+		while (feed.children.length > FEED_LINES) feed.firstChild.remove();
+		setTimeout(() => line.classList.add('old'), FEED_SECONDS * 1000);
+	}
+
+	// What destroyed the ship, big on the death view ('' for nothing said).
+	killedBy(text) { document.getElementById('killedBy').textContent = text; }
 
 	message(html, seconds = 0) {
 		this.el.message.innerHTML = html;
@@ -66,6 +82,12 @@ export class Hud {
 			: Math.min(FUSION_TINT_MAX, FUSION_TINT + 0.05 * (c - FUSION_TINT_SAFE))).toFixed(3)})`;
 		e.secondaryName.textContent = SECONDARIES[a.secondary].name;
 		e.missiles.textContent = p.secondary[a.secondary];
+		// Under the cross, the secondary's guns: the side it fires from next (thicker), or the centre.
+		const sw = SECONDARIES[a.secondary], pair = sw.guns.length > 1, next = sw.guns[a.missileGun % sw.guns.length];
+		const right = a.guns[next]?.x > 0;
+		e.mslC.hidden = pair; e.mslL.hidden = e.mslR.hidden = !pair;
+		e.mslL.classList.toggle('next', !right); e.mslR.classList.toggle('next', right);
+		e.crosshair.classList.toggle('out', !(p.secondary[a.secondary] > 0));
 		for (const [k, img] of e.keys) img.style.display = p.keys?.has(k) ? 'block' : 'none';
 		// The score flashes bright when it goes up (#score.flash), fading back.
 		if (p.score > this.lastScore) this.scoreFlash = 0.15;

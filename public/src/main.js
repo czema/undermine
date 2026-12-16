@@ -277,7 +277,12 @@ let goAt = Infinity, sectorText = '', shownLeft = null;
 function launch() {
 	const left = Math.ceil((goAt - performance.now()) / 1000);
 	if (left <= 0 && input.locked) { setState('playing'); hud.message(sectorText, 3); shownLeft = null; }
-	else if (left !== shownLeft) hud.message((shownLeft = left) > 99 ? 'WAITING FOR THE OTHERS' : left > 0 ? `${left}` : 'CLICK TO LAUNCH');
+	else {
+		// (the click's prompt below till the mouse is held: the countdown's time to take it)
+		const text = (left > 99 ? 'WAITING FOR THE OTHERS TO LOAD' : left > 0 ? `STARTING IN ${left}` : 'CLICK TO LAUNCH')
+			+ (left > 0 && !input.locked ? '<small>Click to capture the mouse</small>' : '');
+		if (text !== shownLeft) hud.message(shownLeft = text);
+	}
 }
 
 // ---------------------------------------------------------------- menus
@@ -287,7 +292,8 @@ function launch() {
 // the ready screen (paused, or offline the ship destroyed: PLAY carries on),
 // and online the waiting room (room: showRoom). ABORT goes back a screen
 // (in a game, once confirmed); Enter is PLAY; Esc is PLAY on the ready
-// screen, and back to the foyer from the setup screen. Online, the game's
+// screen, and back to the foyer from the setup screen (in the waiting room
+// it's chat: see chat). Online, the game's
 // host also has NEXT LEVEL on the ready screen (#admin).
 const overlay = document.getElementById('overlay');
 const confirmEl = document.getElementById('confirm'), errorEl = document.getElementById('error');
@@ -416,7 +422,17 @@ async function newRun(name) {
 // PLAY: from the setup screen, the level picked; on the ready screen, on
 // with the game (after the ship was destroyed: another, or the next sector).
 function play() {
-	if (game.state === 'room') { net.send({ start: true }); return; } // (the host's: START, NEXT LEVEL)
+	if (game.state === 'room') { // (the host's: START, NEXT LEVEL)
+		// START: the game's picks kept for the next game this player creates (join),
+		// but who may join and the password (always restricted, with a made-up one).
+		if (roomNow?.forming) {
+			const { rules, next: level, max, debug, difficulty, reactorSafe, timeLimit, killLimit } = roomNow;
+			settings.hosted = { rules, level, max, debug, difficulty, reactorSafe, timeLimit, killLimit };
+			saveSettings();
+		}
+		net.send({ start: true });
+		return;
+	}
 	if (!['setup', 'paused', 'title'].includes(game.state)) return;
 	sfx.unlock();
 	if (game.state === 'setup') { errorEl.textContent = ''; setState('loading'); newRun(); }
@@ -470,10 +486,74 @@ addEventListener('keydown', e => {
 		else if (game.state === 'setup') setState('intro');
 		else if (game.state === 'paused') play();
 	}
-	if (e.code !== 'Enter' || !confirmEl.hidden) return;
+	if (e.code !== 'Enter' || !confirmEl.hidden || game.state === 'room') return;
 	e.preventDefault(); // (not a focused button's click too)
 	play();
 });
+
+// Chat (online): Enter opens the box under the feed, in the waiting room too
+// (not on the pause screen, where Enter is PLAY); Enter sends the line, Esc
+// drops it. While it's open the keys type (input.js), the mouse still flies.
+const chatEl = document.getElementById('chatBox'), feedEl = document.getElementById('feed');
+const CHAT_ON = ['room', 'title', 'playing', 'dead', 'exiting', 'mineBlast'];
+function chat(on) {
+	chatEl.hidden = !on;
+	feedEl.classList.toggle('typing', on);
+	if (on) chatEl.focus();
+	else { chatEl.value = ''; chatEl.blur(); }
+}
+addEventListener('keydown', e => { // (before the other keys' handlers: Enter isn't PLAY or a button's click)
+	if (e.code !== 'Enter' || net?.id === undefined || !chatEl.hidden || !CHAT_ON.includes(game.state) || ['text', 'select-one'].includes(e.target.type)) return;
+	e.preventDefault();
+	e.stopPropagation();
+	chat(true);
+}, true);
+chatEl.onkeydown = e => {
+	if (e.code === 'Enter' || e.code === 'NumpadEnter') { if (chatEl.value.trim()) net.send({ say: chatEl.value }); chat(false); }
+	else if (e.code === 'Escape') chat(false);
+	else return;
+	e.preventDefault();
+	e.stopPropagation();
+};
+renderer.domElement.addEventListener('mousedown', e => { if (!chatEl.hidden) e.preventDefault(); }); // (firing leaves the box focused)
+
+// Online, while ` is held: the scoreboard (the game's players as the waiting room has them).
+const scoresEl = document.querySelector('#scores tbody');
+let scoresOf = null;
+function scoreboard() {
+	const on = !!net && !!roomNow && !MENUS.includes(game.state) && input.down('Backquote');
+	document.body.classList.toggle('scores', on);
+	if (!on) { scoresOf = null; return; }
+	if (scoresOf === roomNow) return;
+	scoresOf = roomNow;
+	scoresEl.replaceChildren();
+	for (const p of roomNow.players) {
+		const tr = scoresEl.insertRow(), kd = (k, d) => p.stats ? `${p.stats[k]} / ${p.stats[d]}` : '';
+		for (const text of [p.id === net.id ? `${p.name} (YOU)` : p.name, p.status, kd(0, 1), kd(2, 3)]) tr.insertCell().textContent = text;
+	}
+}
+
+// Online: the other ship in the crosshair (in sight, within AIM_RANGE, and
+// within AIM_CONE of the line or about its own size off it), its pilot's
+// name just above the crosshair; the nearest, if more.
+const aimEl = document.getElementById('aimName'), AIM_RANGE = 400, AIM_CONE = Math.tan(THREE.MathUtils.degToRad(2));
+const _aim = new THREE.Vector3(), _toShip = new THREE.Vector3();
+let aimShown = '';
+function aimName() {
+	let name = '', best = Infinity;
+	if (net && roomNow && game.state === 'playing') {
+		player.forward(_aim);
+		for (const [id, mesh] of net.mirror.meshes) {
+			if (!mesh.visible) continue; // (destroyed and gone, or cloaked)
+			const along = _toShip.subVectors(mesh.position, camera.position).dot(_aim);
+			if (along <= 0 || along > AIM_RANGE || along >= best) continue;
+			if (_toShip.addScaledVector(_aim, -along).length() > Math.max(player.radius * 1.5, along * AIM_CONE) || !world.lineClear(camera.position, mesh.position)) continue;
+			best = along;
+			name = roomNow.players.find(p => p.id === id)?.name ?? '';
+		}
+	}
+	if (name !== aimShown) aimEl.textContent = aimShown = name;
+}
 document.addEventListener('pointerlockchange', () => {
 	if (document.pointerLockElement === renderer.domElement) {
 		if (!loading && game.state === 'paused') setState('playing'); // (online, from the title state: launch)
@@ -528,16 +608,18 @@ function toFoyer(text = '') {
 }
 
 // Online: into the game the address names (#online&game=482915), or a new one
-// (#online&new: forming, on the mission and level picked offline; for
-// testing, &mode=anarchy, &level=descent/level05, &join=open or closed,
-// &password=), as this player; then the address names the game. The game
+// (#online&new: forming, with the picks of the last game this player
+// started, or on the mission and level picked offline), as this player; then the address names the game. The game
 // says which level to load (null: there are no more), and when it runs.
 async function join() {
+	const { rules, level, ...hosted } = settings.hosted ?? {}; // (the last game hosted's picks)
 	const options = route.has('new')
-		? { new: true, rules: route.get('mode'), policy: route.get('join'), level: route.get('level') ?? (await missionData(settings.mission).catch(() => null))?.levels[settings.level] }
+		? { new: true, rules, level: level ?? (await missionData(settings.mission).catch(() => null))?.levels[settings.level] }
 		: { game: Number(route.get('game')) };
 	net.onRoom = showRoom;
 	net.onGo = secs => { goAt = performance.now() + secs * 1000; };
+	net.onSay = text => hud.say(text);
+	net.onKilledBy = text => hud.killedBy(text);
 	net.onLevel = (name, depth) => {
 		if (name === null) { allClear(player.score); return; }
 		document.getElementById('scoreName').textContent = net.rules === 'anarchy' ? 'KILLS' : 'SCORE';
@@ -546,6 +628,7 @@ async function join() {
 		loadSector();
 	};
 	net.join({ ...options, password: route.get('password') ?? '', name: settings.name, guid: settings.guid })
+		.then(() => { if (options.new && Object.keys(hosted).length) net.send({ set: hosted }); })
 		.catch(err => toFoyer(`CAN'T JOIN: ${err.message.toUpperCase()}`));
 }
 
@@ -578,7 +661,7 @@ function showRoom(r) {
 		const kd = (k, d) => p.stats ? `${p.stats[k]} / ${p.stats[d]}` : '';
 		for (const text of [p.id === net.id ? `${p.name} (YOU)` : p.name, p.id === r.host ? 'HOST' : '', p.status, kd(0, 1), kd(2, 3)]) tr.insertCell().textContent = text;
 		tr.cells[0].insertAdjacentHTML('afterbegin', `<i class="paint" style="background-image: url(assets/textures/ship${p.player + 1}-4.png)"></i>`); // (its ship's paint)
-		if (hosting && p.id !== net.id) tr.insertCell().innerHTML = `<button data-do="kick" data-ship="${p.id}">KICK</button>`;
+		if (hosting && p.id !== net.id && !p.bot) tr.insertCell().innerHTML = `<button data-do="kick" data-ship="${p.id}">KICK</button>`;
 	}
 	mineEl.textContent = r.countdown === null ? '' : `MINE DESTROYED IN ${r.countdown}`;
 	if (maxEl.length !== RULES[r.rules].ships) maxEl.replaceChildren(...Array.from({ length: RULES[r.rules].ships }, (_, i) => new Option(i + 1)));
@@ -663,8 +746,10 @@ function frame(now) {
 	}
 	if (net && !loading) net.frame(dt, otherShip, time);
 	if (!loading) placeCamera();
+	if (!loading) { scoreboard(); aimName(); }
 	if (running && !loading) view(dt);
 	if (debugOn() && input.hit('KeyH')) hitboxes.visible = !hitboxes.visible;
+	if (net && debugOn() && input.hit('KeyB')) net.send({ bot: true }); // (TEMPORARY: a dummy ship, in a debug game: server/rooms.js)
 	if (!loading) hitboxes.update({ enemies, pickups, projectiles });
 	if (!loading) wallEffects?.updateSounds(player.position, running);
 	setCritical(game.counting); // the countdown's monitor frames

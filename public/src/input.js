@@ -15,6 +15,7 @@ export class Input {
 		this.locked = false;
 
 		addEventListener('keydown', e => {
+			if (e.target.type === 'text') return; // (typed in a box: the chat, a name; not the game's)
 			if (!this.keys.has(e.code)) { this.pressed.add(e.code); this.tickPressed.add(e.code); }
 			this.keys.add(e.code);
 			if (this.locked && !e.code.startsWith('F')) e.preventDefault();

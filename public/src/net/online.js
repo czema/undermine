@@ -49,6 +49,8 @@ export class Online {
 		this.onRoom = null;   // (room): the game's waiting room (server/main.js tellRoom)
 		this.onLevel = null;  // (level, depth): a level to load (null: no more); rules and player (its number) with it
 		this.onGo = null;     // (seconds): the level runs in that many
+		this.onSay = null;    // (text): a line for the feed (chat, and what happened)
+		this.onKilledBy = null; // (text): what destroyed the ship
 		this.onClose = null;  // the connection dropped
 	}
 
@@ -94,6 +96,8 @@ export class Online {
 			else if (m.joined) { Object.assign(this, m.joined); wait.join?.resolve(m.joined); }
 			else if (m.room) this.onRoom?.(m.room);
 			else if (m.go !== undefined) this.onGo?.(m.go);
+			else if (m.say !== undefined) this.onSay?.(m.say);
+			else if (m.killedBy !== undefined) this.onKilledBy?.(m.killedBy);
 			else if (m.level !== undefined) { Object.assign(this, m, { firstState: null }); this.onLevel?.(m.level, m.depth); }
 			else { // (refused: the server closes this one)
 				if (this.ws === ws) this.ws = null;
@@ -132,7 +136,8 @@ export class Online {
 		this.stats.received += data.byteLength;
 		const snap = readSnapshot(data, this.state);
 		const sample = snap.tick - ticksNow();
-		this.offset = this.offset === null ? sample : this.offset + (sample - this.offset) * 0.05;
+		// (A late one counts for little: a bunch after a hiccup would hold the room back.)
+		this.offset = this.offset === null ? sample : this.offset + (sample - this.offset) * (sample < this.offset ? 0.01 : 0.05);
 		this.mirror.apply(snap);
 		this.latest = snap;
 		this.firstState?.(snap);

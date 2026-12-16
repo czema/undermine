@@ -27,7 +27,7 @@ import { trackAnimated } from './textures.js';
 import { gameData, ASSETS } from './data.js';
 import { PRIMARIES, SECONDARIES, LASER_LEVELS, VULCAN_MAX, VULCAN_PICKUP, ROBOT_CHILDREN, weaponStats } from './weapons.js';
 import { MODEL_DEFAULTS, DIFFICULTIES, DEFAULT_DIFFICULTY, atDifficulty } from './robots.js';
-import { LAVA_SOUND_EVERY, faceAlong } from './player.js';
+import { LAVA_SOUND_EVERY, faceAlong, ROBOT } from './player.js';
 import { slide } from './collision.js';
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _u = new THREE.Vector3();
@@ -857,7 +857,7 @@ export class Enemies {
 			e.velocity.addScaledVector(_u, -Math.max(closing, 10) * 0.6);
 			if (e.contactCooldown > 0) continue;
 			e.contactCooldown = 0.7;
-			s.damage(def.melee ? def.meleeDamage : 3);
+			s.damage(def.melee ? def.meleeDamage : 3, true, ROBOT);
 			if (def.melee) { e.attackHeard = false; if (def.clawSound) this.sfx.playFile(def.clawSound, e.position); }
 			// After a hit, a melee robot backs off (75%) or strafes (25%) before coming again.
 			if (def.melee) { e.meleeMode = this.rand() < 0.75 ? 'retreat' : 'strafe'; e.meleeTimer = 1 + this.rand(); }

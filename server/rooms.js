@@ -5,25 +5,48 @@
 // each page its messages back (post: { to: ship id, data, close }) and says
 // how its rooms are doing (info).
 import './env.js';
+import fs from 'node:fs';
 import { parentPort, isMainThread } from 'node:worker_threads';
 const { Room, TICK } = await import('../public/src/room.js');
 const { readCommands, packYou, packRoom, writeSnapshot, sendArg, SNAPSHOT_EVERY, FAR, FAR_EVERY } = await import('../public/src/net/protocol.js');
 const { missionData, nextLevel, sectorOf } = await import('../public/src/data.js');
+const { Vector3 } = await import('three');
+const { faceAlong } = await import('../public/src/player.js');
 
 const END_HOLD = 7;       // seconds from the mission's last sector's end to the game's (the pages' ride out, or the blast)
 const LOAD_WAIT = 10;     // seconds a level waits for every page to have it, at most
-const GO = 3;             // then seconds to count down, before it runs
+const GO = 5;             // then seconds to count down, before it runs
 const INFO_EVERY = 30;    // ticks between reports of how a room is doing
 const MAX_EVENTS = 500;   // a page's events waiting, at most
 export const FIRST = (await missionData('descent')).levels[0]; // where a game starts, unless it's given another level
-export const log = text => console.log(new Date().toISOString().slice(11, 19), text);
+// Logged to the console and to server/server.log (UTC).
+const LOG = new URL('./server.log', import.meta.url);
+export const log = text => {
+	const line = `${new Date().toISOString().slice(0, 19).replace('T', ' ')} ${text}`;
+	console.log(line);
+	fs.appendFile(LOG, line + '\n', () => {});
+};
+
+// Network trouble, logged every DIAG_EVERY seconds for each ship that had
+// some: stalls (no command for STALL ticks or more while its ship's in the
+// mine: its page's messages held up on the way, or its tab hidden), commands
+// dropped (too many waiting: room.js MAX_QUEUE), the fewest and most waiting
+// at a tick (the fewest is input lag the server adds), and snapshots held
+// back (its connection backed up); and this thread waking LATE ms or more
+// late (busy, or the machine is).
+const DIAG_EVERY = 10, STALL = 12, LATE = 50;
+const newDiag = () => ({ dry: 0, stalls: 0, longest: 0, dropped: 0, least: Infinity, most: 0, busy: 0 });
+const ms = ticks => Math.round(ticks * TICK * 1000);
+let late = { wakes: 0, worst: 0, since: performance.now() };
 
 // What a room draws, plays and shows its pilots (room.js env), recorded as
 // events for their pages: to all of them, or to one ship's (`to`, its id;
 // -id: all but that one's). Sounds with no place are its own (the hurt
 // sound). A ship's guns are heard and seen only by the other pages: its
 // own fires them itself (net/online.js), sounds with no place included.
-function headless(pilots) {
+// What happened (room.js notice: kills, keys, exits) goes to every page in
+// game `id`, by main.js (announce); what destroyed a ship, to its page.
+function headless(pilots, id) {
 	const send = (to, target, method, args) => {
 		for (const p of pilots.values()) if (p.ready && (!to || to === p.id || -to > 0 && -to !== p.id) && p.events.length < MAX_EVENTS) p.events.push([target, method, ...args.map(sendArg)]);
 	};
@@ -43,9 +66,11 @@ function headless(pilots) {
 	};
 	return {
 		headless: true, effects, sfx: sounds(0),
+		notice: text => post({ notice: { id, text } }),
 		hud: { message: (...a) => send(0, 'hud', 'message', a), flash: (...a) => send(0, 'hud', 'flash', a) }, // (every page's)
 		forShip: id => ({
-			sfx: sounds(id), hud: { message: (...a) => send(id, 'hud', 'message', a), flash: (...a) => send(id, 'hud', 'flash', a) },
+			sfx: sounds(id), hud: { message: (...a) => send(id, 'hud', 'message', a), flash: (...a) => send(id, 'hud', 'flash', a),
+				killedBy: text => post({ to: id, data: JSON.stringify({ killedBy: text }) }) },
 			gunSfx: { play: (name, pos) => pos && send(-id, 'sfx', 'play', [name, pos]), playFile: (f, pos, vol) => pos && send(-id, 'sfx', 'playFile', [f, pos, vol]),
 				playId: (n, pos, vol) => pos && send(-id, 'sfx', 'playId', [n, pos, vol]) },
 			gunFx: { flash: (...a) => send(-id, 'fx', 'flash', a) },
@@ -72,13 +97,14 @@ const status = (room, p) => !p.ready ? room.ended ? 'WAITING' : 'LOADING' : p.sh
 const info = room => post({ info: { id: room.key, level: room.name, depth: room.depth, next: room.next, between: room.counting || !!room.ended,
 	ended: !!room.ended, over: !!room.over, countdown: room.counting && !room.ended ? Math.max(0, Math.ceil(room.countdown)) : null,
 	status: Object.fromEntries([...room.pilots].map(([id, p]) => [id, status(room, p)])),
-	stats: Object.fromEntries([...room.pilots].map(([id, { ship: s }]) => [id, [s.kills, s.deaths, s.totalKills, s.totalDeaths]])) } });
+	stats: Object.fromEntries([...room.pilots].map(([id, { ship: s }]) => [id, [s.kills, s.deaths, s.totalKills, s.totalDeaths]])),
+	bots: Object.fromEntries([...room.pilots].filter(([, p]) => p.bot).map(([id, p]) => [id, { name: p.name, player: p.start }])) } });
 
 // Level `name` into `room`: held (hold) until every page has it (and none
 // has yet: the last one's commands are dropped).
 async function start(room, name) {
 	Object.assign(room, { held: true, goAt: 0, loadBy: Infinity, endAt: null });
-	for (const p of room.pilots.values()) Object.assign(p, { ready: false, events: [] });
+	for (const p of room.pilots.values()) Object.assign(p, { ready: !!p.bot, events: [], to: -1 });
 	room.next = await nextLevel(name);
 	await room.load(name, await sectorOf(name));
 	room.loadBy = Date.now() + LOAD_WAIT * 1000;
@@ -97,7 +123,7 @@ export function host(send) {
 	return msg => {
 		if (msg.open) {
 			const { id, rules, debug, level, opts } = msg.open, pilots = new Map();
-			const room = Object.assign(new Room(headless(pilots), { seed: (Math.random() * 1e9) | 0, rules, ...opts }), { pilots, key: id, debug });
+			const room = Object.assign(new Room(headless(pilots, id), { seed: (Math.random() * 1e9) | 0, rules, ...opts }), { pilots, key: id, debug });
 			rooms.set(id, start(room, level).then(() => {
 				live.add(room);
 				log(`game ${id}: ${rules}, ${room.name}`);
@@ -117,16 +143,16 @@ export function host(send) {
 				post({ info: { id, error: err.message } });
 			});
 		} else if (msg.join) {
-			const { id, ship, player } = msg.join;
+			const { id, ship, player, name } = msg.join;
 			rooms.get(id).then(room => {
 				const pilot = room.join(ship, undefined, player);
 				if (!pilot) { post({ to: ship, data: JSON.stringify({ full: true }), close: true }); return; }
-				Object.assign(pilot, { ready: false, sent: {}, events: [], busy: false, room });
+				Object.assign(pilot, { ready: false, sent: {}, events: [], busy: false, room, name, diag: newDiag() });
 				ships.set(ship, pilot);
 				// (Between levels, it waits for the next: out of this one.)
 				if (room.ended) pilot.ship.exited = true;
 				else tell(pilot, levelFor(room, pilot));
-				log(`game ${id}: ship ${ship} joined (${room.pilots.size} in it)`);
+				log(`game ${id}: ship ${ship} (${name}) joined (${room.pilots.size} in it)`);
 			}, err => post({ to: ship, data: JSON.stringify({ error: err.message }), close: true }));
 		} else if (msg.leave) {
 			const { id, ship } = msg.leave;
@@ -134,13 +160,18 @@ export function host(send) {
 				room.leave(ship);
 				ships.delete(ship);
 				log(`game ${id}: ship ${ship} left (${room.pilots.size} in it)`);
-				if (room.pilots.size) return;
+				if ([...room.pilots.values()].some(p => !p.bot)) return; // (dummies don't keep it open)
+				for (const [bot, p] of room.pilots) if (p.bot) ships.delete(bot);
 				rooms.delete(id);
 				live.delete(room);
 				log(`game ${id}: closed`);
 			}, () => rooms.delete(id));
 		} else if (msg.endLevel) {
-			rooms.get(msg.endLevel).then(room => { room.endLevel(); log(`game ${msg.endLevel}: the host ended ${room.name}`); }, () => {});
+			rooms.get(msg.endLevel).then(room => {
+				if (room.byHost) return;
+				room.endLevel();
+				if (room.byHost) post({ notice: { id: msg.endLevel, text: `${msg.by} remotely destroyed the reactor.` } });
+			}, () => {});
 		} else if (msg.from !== undefined) {
 			const pilot = ships.get(msg.from), m = msg.m;
 			if (!pilot) return;
@@ -151,9 +182,12 @@ export function host(send) {
 			if (msg.commands) {
 				if (pilot.ready) for (const c of readCommands(msg.commands)) {
 					if (!room.debug) c.noclip = c.loadout = false;
+					const n = pilot.commands.length, last = pilot.last;
 					room.command(pilot, c);
+					if (pilot.last !== last && pilot.commands.length === n) pilot.diag.dropped++; // (taken, but the oldest dropped)
 				}
 			}
+			else if (m.bot && room.debug && room.level) addBot(room);
 			else if (m.ready !== undefined && m.ready === room.name && room.level) {
 				// The page has the room's level: from its next snapshot, all of the room;
 				// once the room's counting down to run, or running, it's told when it runs.
@@ -162,7 +196,7 @@ export function host(send) {
 			}
 		} else if (msg.busy !== undefined) {
 			const pilot = ships.get(msg.busy);
-			if (pilot) pilot.busy = msg.v;
+			if (pilot) { pilot.busy = msg.v; if (msg.v) pilot.diag.busy++; }
 		}
 	};
 }
@@ -173,17 +207,87 @@ export function host(send) {
 let next = performance.now();
 (function run() {
 	const now = performance.now();
+	if (now - next > LATE) { late.wakes++; late.worst = Math.max(late.worst, now - next); }
+	if (now - late.since > DIAG_EVERY * 1000) {
+		if (late.wakes) log(`rooms thread: woke late ${late.wakes} times in ${DIAG_EVERY} s (by up to ${Math.round(late.worst)} ms)`);
+		late = { wakes: 0, worst: 0, since: now };
+	}
 	if (now - next > 1000) next = now; // (held up a second or more: don't race to catch up)
 	for (; next <= now; next += TICK * 1000) for (const room of live) {
 		if (!room.level || room.over) continue; // (loading the next level, or no more)
 		if (room.held) hold(room);
-		else room.step();
+		else { watch(room); flyBots(room); room.step(); }
 		if (room.tick % SNAPSHOT_EVERY === 0) snapshot(room);
 		if (room.ended && !room.held) endSector(room);
 		if (room.tick % INFO_EVERY === 0) info(room);
+		if (room.tick % Math.round(DIAG_EVERY / TICK) === 0) report(room);
 	}
 	setTimeout(run, Math.max(0, next - performance.now()));
 })();
+
+// Before a tick: how many commands each ship in the mine has waiting (newDiag).
+function watch(room) {
+	for (const p of room.pilots.values()) {
+		const d = p.diag, n = p.commands.length;
+		if (!p.ready || p.ship.exited) { d.dry = 0; continue; }
+		if (!n) d.dry++;
+		else {
+			if (d.dry >= STALL) { d.stalls++; d.longest = Math.max(d.longest, d.dry); }
+			d.dry = 0;
+		}
+		d.least = Math.min(d.least, n);
+		d.most = Math.max(d.most, n);
+	}
+}
+function report(room) {
+	for (const p of room.pilots.values()) {
+		const d = p.diag;
+		if (d.stalls || d.dropped || d.busy || d.least >= 3 && d.least !== Infinity) log(`game ${room.key}: ship ${p.id} (${p.name}): `
+			+ `${d.stalls} stalls (longest ${ms(d.longest)} ms), ${d.dropped} commands dropped, ${d.least === Infinity ? 0 : d.least}-${d.most} waiting, ${d.busy} times backed up`);
+		p.diag = { ...newDiag(), dry: d.dry }; // (a stall still going counts when it ends)
+	}
+}
+
+// TEMPORARY: dummy ships, for something to look at. In a debug game, B
+// (main.js) adds one, with a made-up name: it flies from segment centre to
+// a neighbour's (through any side a ship can pass), at random, never
+// shooting, and asks for a new ship when it's destroyed. Main.js lists it
+// with the players (tellRoom, from info's bots); the room closes when only
+// dummies are left.
+const BOT_NAMES = ['Zork', 'Mungo', 'Pixel', 'Grub', 'Blip', 'Nox', 'Quark', 'Fizz', 'Dingo', 'Rook'];
+let nextBot = 1_000_000;
+function addBot(room) {
+	const id = nextBot++, p = room.join(id);
+	if (!p) return;
+	const name = `${BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)]}-${Math.floor(Math.random() * 100)}`;
+	Object.assign(p, { bot: true, name, ready: true, sent: {}, events: [], busy: false, room, diag: newDiag(), seq: 0, to: -1, from: -1, stuck: 0 });
+	ships.set(id, p);
+	room.env.notice?.(`${name} joined.`);
+}
+const _go = new Vector3(), _up = new Vector3();
+function flyBots(room) {
+	for (const p of room.pilots.values()) {
+		if (!p.bot) continue;
+		const s = p.ship, segs = room.level.segments;
+		// Out with the first real ship out in the countdown (the sector waits for every ship).
+		if (room.counting && !s.exited && [...room.pilots.values()].some(o => !o.bot && o.ship.exited)) s.exited = true;
+		if (s.exited) continue;
+		// A neighbour of the segment it's in, not back where it came from if it can help it.
+		if (p.to < 0 || s.position.distanceTo(_go.fromArray(segs[p.to].center)) < 4 || ++p.stuck > 600) {
+			const here = s.segment >= 0 ? s.segment : 0;
+			const open = segs[here].neighbors.map((n, k) => n >= 0 && !room.doors.blocksPassage(here, k) ? n : -1).filter(n => n >= 0);
+			const ahead = open.filter(n => n !== p.from);
+			p.from = here;
+			p.to = (ahead.length ? ahead : open.length ? open : [here])[Math.floor(Math.random() * (ahead.length || open.length || 1))];
+			p.stuck = 0;
+		}
+		_go.fromArray(segs[p.to].center).sub(s.position);
+		const q = s.quaternion.clone();
+		if (_go.lengthSq() > 1e-6) faceAlong(q, _go.negate(), _up.set(0, 1, 0).applyQuaternion(s.quaternion)); // (its nose, -z, at the centre)
+		room.command(p, { seq: ++p.seq, view: 0, q: q.toArray(), thrust: [0, 0, -0.6], boost: false, fire: false, firePress: false, missile: false, missilePress: false,
+			bomb: false, flare: 0, select: -1, noclip: false, loadout: false, waiting: false, respawn: !s.alive });
+	}
+}
 
 // A snapshot (protocol.js) to each page in `room` that has its level, except
 // one whose connection is backed up (what's changed goes in a later one).
@@ -191,6 +295,7 @@ let next = performance.now();
 function snapshot(room) {
 	const packed = packRoom(room), n = room.tick / SNAPSHOT_EVERY;
 	for (const p of room.pilots.values()) {
+		if (p.bot) { p.events = []; continue; }
 		if (!p.ready || p.busy) continue;
 		const at = p.ship.position;
 		const hold = (kind, r) => kind === 'robots' && (r.id + n) % FAR_EVERY !== 0 && Math.hypot(r.d[0] - at.x, r.d[1] - at.y, r.d[2] - at.z) > FAR;

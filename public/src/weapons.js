@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { atDifficulty, DEFAULT_DIFFICULTY } from './robots.js';
 import { trackAnimated } from './textures.js';
+import { ROBOT } from './player.js';
 import { PLAYER_HIT_CLIP, PLAYER_HIT_SIZE } from './matcens.js';
 
 const MISSILE_RECOIL = 6; // units/s: the small kick of most missiles (see SECONDARIES)
@@ -10,7 +11,7 @@ const MISSILE_RECOIL = 6; // units/s: the small kick of most missiles (see SECON
 // points (player_ship.gun_points). Which weapon ids are the player's and
 // which guns each uses was code in the original, not data; these follow it.
 //   guns      indexes into gun_points (0/1 lasers, 2/3 quad lasers' outer
-//             pair, 4/5 missiles, 6 centre, 7 rear)
+//             pair, 4/5 missiles, 6 centre, 7 under the ship's middle)
 //   ammo      fires vulcan ammo instead of energy
 //   spread    spreadfire: three shots, this far apart (radians-ish), turning
 //             between a horizontal and a vertical fan each shot
@@ -32,8 +33,8 @@ export const SECONDARIES = [
 	{ name: 'CONCUSSION', key: 'Digit6', weapon: 8, guns: [4, 5], max: 20, recoil: MISSILE_RECOIL },
 	{ name: 'HOMING', key: 'Digit7', weapon: 15, guns: [4, 5], max: 10, recoil: MISSILE_RECOIL },
 	{ name: 'PROXIMITY', key: 'Digit8', weapon: 16, guns: [7], max: 10, proximity: true },
-	{ name: 'SMART', key: 'Digit9', weapon: 17, guns: [4, 5], max: 5, children: { weapon: 19, count: 6 }, recoil: MISSILE_RECOIL },
-	{ name: 'MEGA', key: 'Digit0', weapon: 18, guns: [4, 5], max: 5, recoil: 32, recoilSpin: 0.8 },
+	{ name: 'SMART', key: 'Digit9', weapon: 17, guns: [7], max: 5, children: { weapon: 19, count: 6 }, recoil: MISSILE_RECOIL },
+	{ name: 'MEGA', key: 'Digit0', weapon: 18, guns: [7], max: 5, recoil: 32, recoilSpin: 0.8 },
 ];
 const PROXIMITY = SECONDARIES.findIndex(w => w.proximity); // (never switched to: _nextSecondary)
 // What robots' weapons burst into, by weapon id, as the original's: a
@@ -452,13 +453,13 @@ export class Projectiles {
 			// What it hit takes its full strength; everything else in reach,
 			// less the further from the blast. Ships' blasts hurt every ship
 			// (the one that fired too); robots' missiles don't hurt robots.
-			if (target?.isShip) target.damage(p.damage, true, p.ship);
+			if (target?.isShip) target.damage(p.damage, true, p.ship ?? (p.owner === 'enemy' ? ROBOT : null));
 			else if (target) target.damage(p.damage, _push.copy(p.vel).multiplyScalar(p.mass), at, p.ship);
-			this._splash(at, p.damage, p.splash, ships, p.owner === 'player' ? enemies : null, target, p.ship);
+			this._splash(at, p.damage, p.splash, ships, p.owner === 'player' ? enemies : null, target, p.ship ?? (p.owner === 'enemy' ? ROBOT : null));
 			return;
 		}
 		if (target) {
-			if (target.isShip) target.damage(p.damage, true, p.ship);
+			if (target.isShip) target.damage(p.damage, true, p.ship ?? (p.owner === 'enemy' ? ROBOT : null));
 			else target.damage(p.damage, _push.copy(p.vel).multiplyScalar(p.mass), at, p.ship);
 			if (!shown && !robot?.def?.hitClip) fx.sparks(at, null, p.color, 6, 30);
 			fx.flash(at, p.color, 300, 0.15);
@@ -754,7 +755,7 @@ export class Arsenal {
 	}
 
 	_fireSecondary(w, s, player) {
-		const g = w.guns[this.missileGun++ % w.guns.length];
+		const g = w.guns.length > 1 ? w.guns[this.missileGun++ % w.guns.length] : w.guns[0]; // (a pair alternates; the centre gun doesn't turn it)
 		const pos = this._muzzle(player, g, new THREE.Vector3());
 		const fwd = player.forward(new THREE.Vector3());
 		if (w.proximity) {

@@ -74,6 +74,9 @@ export function faceAlong(q, forward, up) {
 	return q.setFromRotationMatrix(_m4.makeBasis(x, _fy.crossVectors(z, x), z));
 }
 
+// What a robot's shot or claw gives as `by` (Player.damage): any robot.
+export const ROBOT = Object.freeze({ robot: true });
+
 export class Player {
 	constructor() {
 		this.position = new THREE.Vector3();
@@ -186,7 +189,7 @@ export class Player {
 	}
 
 	// `sound`: the ship's hurt sound (not for lava and scraping); `by`: the
-	// ship whose shot it was (killedBy, if it's destroyed).
+	// ship whose shot it was, or ROBOT (killedBy, if it's destroyed).
 	damage(amount, sound = true, by = null) {
 		if (!this.alive || this.invuln > 0 || this.invulnerable > 0 || this.predicted) return;
 		this.shields -= amount;

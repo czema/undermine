@@ -135,7 +135,7 @@ await test('a game forms in its waiting room; its host starts it; it runs once b
 	assert.deepEqual([formed.players.map(p => p.player), pages.map(p => p.net.player)], [[0, 1], [0, 1]]); // (their colours, as they fly)
 	assert.equal(startedByGuest, false, 'not the host, and it started');
 	assert.ok(heldTillReady);
-	assert.deepEqual(pages.map(p => p.go), [3, 3]);
+	assert.deepEqual(pages.map(p => p.go), [5, 5]);
 });
 
 await test('once a game starts, its mode and most players are fixed; who may join is not, nor debug (from the next level)', async () => {
