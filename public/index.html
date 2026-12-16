@@ -48,8 +48,8 @@
 		/* The score brightens when it goes up (hud.js), then fades back. */
 		#score { display: inline-block; transition: color .5s, text-shadow .5s, transform .5s; }
 		#score.flash { color: #fff; text-shadow: 0 0 8px #bff4ff, 0 0 14px #4cf; transform: scale(1.15); transition: none; }
-		#corner { position: fixed; top: 12px; right: 14px; display: flex; gap: 28px; font-size: 13px; letter-spacing: .1em; text-shadow: 0 0 6px #000; pointer-events: none; }
-		#fps { position: fixed; top: 32px; right: 14px; font-size: 11px; opacity: .5; }
+		#corner { position: fixed; top: 6px; right: 6px; color: #00ee00; display: flex; gap: 28px; font-size: 13px; letter-spacing: .1em; text-shadow: 0 0 6px #000; pointer-events: none; }
+		#fps { position: fixed; top: 26px; right: 6px; font-size: 11px; opacity: .5; }
 		/* The debug keys work (main.js debugOn): DEBUG in play (on the keys' row, at the panel's right); online, DEBUG ROOM in the waiting room (above the picks: below the room's free space, so nothing moves). */
 		#debugTag { position: absolute; right: 0; bottom: 100%; margin-bottom: 8px; line-height: 26px; font-size: 11px; letter-spacing: .2em; color: #ffb040; display: none; pointer-events: none; }
 		body.debug:not(.menu) #debugTag { display: block; }
@@ -61,7 +61,7 @@
 		#message small { display: block; font-size: 14px; letter-spacing: .1em; margin-top: 8px; opacity: .8; }
 		/* The feed (hud.js say), top left over everything, the waiting room too; Enter opens the chat box under it (main.js).
 		   Old lines fade, but show in the waiting room and while typing. */
-		#feed { position: fixed; top: 12px; left: 14px; width: min(40vw, 560px); z-index: 2; pointer-events: none; font-size: 13px; letter-spacing: .05em; text-shadow: 0 0 6px #000, 0 1px 2px #000; }
+		#feed { position: fixed; top: 6px; left: 6px; width: min(40vw, 560px); z-index: 2; color: #00ee00; pointer-events: none; font-size: 13px; letter-spacing: .05em; text-shadow: 0 0 6px #000, 0 1px 2px #000; }
 		#feedLines div { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 3px; transition: opacity .8s; }
 		#feedLines .old { opacity: 0; }
 		body.menu #feedLines .old, #feed.typing .old { opacity: .8; }
@@ -106,8 +106,8 @@
 		/* The foyer: its two buttons at either end of a row, the games below. */
 		#foyer { align-self: stretch; max-width: 1100px; width: 100%; margin: 0 auto; }
 		#foyer .row { display: flex; justify-content: space-between; margin-bottom: 26px; }
-		/* The player's name, top right (main.js editName). */
-		#who { position: absolute; top: 18px; right: 24px; letter-spacing: .1em; display: flex; align-items: center; gap: 8px; }
+		/* The player's name, top left (main.js editName). */
+		#who { position: absolute; top: 18px; left: 24px; letter-spacing: .1em; display: flex; align-items: center; gap: 8px; }
 		#who #name { color: #fff; white-space: pre; }
 		#overlay #who input { width: 16em; padding: 3px 8px; letter-spacing: 0; }
 		#overlay #who button { padding: 2px 8px; }

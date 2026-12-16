@@ -31,10 +31,12 @@ carries on, as does Esc. ABORT goes back a screen: from the setup screen
 (or Esc there) to the intro, and from a game (once confirmed) to the setup
 screen. Online, the game's host's ready screen also has NEXT LEVEL: the
 reactor is destroyed at once (or, in a level with none, its countdown
-starts), whatever anarchy's limits, and every page says the host ended the
-level.
-The picks and the settings (invert mouse Y, debug) are kept in the browser's local storage.
-Online there are no settings: invert mouse Y is the one set offline.
+starts), whatever anarchy's limits, every page says the host ended the
+level, and the feed says who did it.
+The picks and the settings (invert mouse Y, debug) are kept in the browser's
+local storage; the settings show on the setup screen, the ready screen and,
+online, the waiting room. Online the debug setting does nothing: the game's
+debug (its host's) decides instead.
 
 The address says where you are, so it can be copied to come back:
 - no `#`: the intro;
@@ -49,9 +51,9 @@ Changing the `#` part by hand, or Back and Forward, reloads the page there.
 URL options:
 - `?seed=123` fixes the game's random numbers (robot aim, drops, timing).
 - `?px=1` sets the pixel ratio (default: the screen's, at most 1.5).
-- `?debug` checks the debug setting: the debug keys (H, N, L: see Controls)
-  and timings in the console. Online, the game's debug (its host's) decides
-  both instead.
+- `?debug` checks the debug setting: the debug keys (H, N, L, and online B:
+  see Controls) and timings in the console. Online, the game's debug (its
+  host's) decides both instead.
 
 ## A ship destroyed
 
@@ -93,10 +95,16 @@ mission and level, who may join and the most players, and (the host's
 alone) DEBUG. The host sets them (the mode and the most players only
 before the game starts; debug from the next level on); the others see them. In a debug game everyone's
 debug keys work (the server takes no-clip and full loadout from no other),
-and DEBUG ROOM shows in the waiting room. A new game forms there: anarchy, restricted, with a made-up
-password (shown to everyone in it), on the mission and level last picked
-offline; the host's START starts it. Each level loads on every page, then
-counts down 3 seconds once they all have it (or after 10 seconds), the
+and DEBUG ROOM shows in the waiting room; B adds a dummy ship (for now: it
+wanders the mine from segment to segment, fires a flare at a closed door in
+its way, heads for the exit once the reactor's destroyed, and never shoots;
+the host can KICK it, and the sector doesn't wait for it). A new game forms
+there, restricted with a made-up password (shown to everyone in it), with
+the picks of the last game this browser hosted (mode, level, most players,
+debug, difficulty, anarchy's rules); the first time, anarchy on the mission
+and level last picked offline. The host's START starts it (Enter is chat
+there, not START). Each level loads on every page, then
+counts down 5 seconds once they all have it (or after 10 seconds), the
 ships waiting at their starts; then each launches with a click. A ship out
 of the mine, lost in the countdown, or blown up with the mine goes back to
 the waiting room; the countdown shows there while ships are still in the
@@ -114,6 +122,20 @@ the sector's over. After a mission's last level the game is over.
   password, and players it has had). Joining during a level drops you into
   it; between levels, into the waiting room. A player coming back gets a new
   ship, score 0.
+- **The feed and chat:** the feed, at the top left in play and in the
+  waiting room, shows chat and what happens, alike: who joined, left or was
+  kicked, the new host, who killed whom (co-op marks friendly fire; a robot,
+  a ship's own blast, or else just died), keys picked up, ships out of the
+  mine, and the host's NEXT LEVEL ("remotely destroyed the reactor"). Lines
+  fade after 10 seconds, but stay in the waiting room and while typing; a
+  player joining doesn't get the earlier ones. Enter opens the chat box
+  (not on the ready screen, where it's PLAY): Enter sends, Esc or an empty
+  line cancels; up to 120 characters, 5 lines in 5 seconds. While it's open
+  the keys type rather than fly; the mouse still flies, and the ship coasts.
+  The death view says what destroyed the ship (KILLED BY ...), the pilot of
+  another ship in the crosshair is named just above it, and holding ` shows
+  the scoreboard: each player's status and kills and deaths, the level's and
+  the game's.
 
 - **Co-op:** up to 4 ships play the sectors together against the robots,
   at the host's difficulty (as offline: the data's per-difficulty robot and
@@ -149,7 +171,7 @@ Both:
 - A robot goes after the ship that woke it, then a nearer one it sees, or the
   one that hit it.
 - The sector ends when every ship still flying is out of the mine (or lost in
-  the countdown), or the mine blows.
+  the countdown), or the mine blows. Dummy ships don't count.
 - There's no pause, and the automap doesn't stop the game.
 
 To run the server yourself, with Node.js 24:
@@ -163,15 +185,20 @@ Then open <http://localhost:8080/> in two tabs. The server also
 serves the game's files. It restarts when its code changes, and open pages
 reload once it's back.
 
-- `#online&new` makes a new game, as CREATE ONLINE GAME does; add
-  `&mode=anarchy`, `&level=descent/level05`, `&join=open` (or `closed`),
-  `&password=` to start it so.
+- `#online&new` makes a new game, as CREATE ONLINE GAME does, with the
+  picks of the last game this browser started.
 - `?lag=150&jitter=20` plays as if the server were further away: each
   message waits half of 150 ms, plus up to 20 ms more, each way.
 - `/status` on the server (not through IIS) lists the games, as the foyer
   does.
 - `game.net.stats`, in the console, counts the bytes and the corrections
   the server made to the ship.
+- The server logs to its console and to `server/server.log` (UTC; not in
+  git): games made and their passwords, ships joining and leaving, every
+  feed line, and every 10 seconds, for each ship that had any, network
+  trouble: stalls (no commands from its page for 200 ms or more), commands
+  dropped, the fewest and most waiting, snapshots held back; and a rooms
+  thread waking 50 ms or more late. The online test writes to it too.
 
 On the web server, the game server runs as a service (`node --watch
 server/main.js`, in the project's folder), IIS serves `public/`, and IIS
@@ -292,8 +319,9 @@ The importer (`src/levelimport.js`) handles the rest:
 | Any key or click | Online: another ship, once destroyed (after 4 seconds) |
 | Esc | Pause (the ready screen); again, resume |
 | Pause | Pause; again, resume |
-| Enter | PLAY, on the setup and ready screens; play again after the last sector |
-| H / N / L | Debug, with the debug setting checked (online, in a debug game): hitboxes / no-clip / full loadout. DEBUG shows at the top left. |
+| Enter | PLAY, on the setup and ready screens; play again after the last sector; online, chat (in the waiting room too) |
+| ` (hold) | Online: the scoreboard |
+| H / N / L / B | Debug, with the debug setting checked (online, in a debug game): hitboxes / no-clip / full loadout / (online) add a dummy ship. DEBUG shows beside the keys. |
 
 The exit autopilot rolls the ship level with the floor as it flies out.
 Each hostage on board when the ship exits the mine scores 20,000 points;
@@ -321,12 +349,12 @@ hostages are lost with the ship.
 | `src/data.js` | Loads `assets/gamedata.json` and the levels through one reader (`fetch` in the browser; `setAssetReader` swaps it). The `textures` table maps the levels' texture ids to image files, with `frame_time` and `frames` for animations. `playableLevel` adds the wall properties (glow, sound, damage). No DOM or three.js. |
 | `src/textures.js` | Loads the level textures from `assets/textures/` and animates them. Also draws the glow sprite. |
 | `src/audio.js` | Sound effects, from the sound files `gamedata.json` lists. |
-| `src/hud.js`, `src/input.js`, `src/main.js` | HUD, input, and the page: the game loop, drawing, and how a sector looks and sounds (menus, countdown, exit flight, mine blast). The game runs in fixed steps, 60 a second, each from one command (`readCommand`); the camera is drawn between the last two steps. Offline the page runs the room itself; online a step is the ship's flight, sent to the server, and the page joins the game its address names. |
+| `src/hud.js`, `src/input.js`, `src/main.js` | HUD (and online the feed), input, and the page: the game loop, drawing, and how a sector looks and sounds (menus, countdown, exit flight, mine blast). The game runs in fixed steps, 60 a second, each from one command (`readCommand`); the camera is drawn between the last two steps. Offline the page runs the room itself; online a step is the ship's flight, sent to the server, and the page joins the game its address names. |
 | `src/room.js` | A running level, stepped in fixed ticks: its ships (each flown by its pilot's commands), robots, shots, doors, matcens, pickups, the reactor's countdown and the exit, under co-op or anarchy rules (`RULES`). Its random numbers come from its seed. It runs in the page offline and on the server online, one for each game; there its sounds, effects and HUD messages become events sent to the pages. |
-| `src/net/protocol.js` | The messages between a page and the server, all in binary but the lobby's: commands up, two to a message; snapshots down: what changed of the ship's own state, what changed in the room since the last one (positions in 16 bits across the level), and the events (sound file names and messages sent once, then by number). Robots over 300 units from the ship are sent an eighth as often. |
+| `src/net/protocol.js` | The messages between a page and the server, all in binary but the lobby's and the feed's: commands up, two to a message; snapshots down: what changed of the ship's own state, what changed in the room since the last one (positions in 16 bits across the level), and the events (sound file names and messages sent once, then by number). Robots over 300 units from the ship are sent an eighth as often. |
 | `src/net/mirror.js` | Online, the page's room kept as the server's from its snapshots, in the same lists the room keeps offline, so it's drawn the same way. Robots and the other ships are drawn 100 ms behind, between snapshots; shots fly on to the ship's own time, ahead of the server's: the page's own fired shots give way to the server's, and others' new ones ease in from the gun. |
 | `src/net/online.js` | The page's side of online play: the connection, the ship flown and its guns fired at once and corrected from snapshots, and the lag simulator. |
-| `server/main.js`, `server/rooms.js`, `server/env.js` | The game server (Node). `main.js`: WebSockets at `/play`, the lobby (the games: who hosts them, who may join), and for local development the game's files. `rooms.js`: the games' rooms, run by the clock in worker threads (one per core but the main one's; `WORKERS=0`: in the main one), each new game on the thread with fewest; their snapshots and the sector's end. `env.js` lets the game's modules run in Node: it maps `three`, and reads assets and PNGs (pngjs) from disk. |
+| `server/main.js`, `server/rooms.js`, `server/env.js` | The game server (Node). `main.js`: WebSockets at `/play`, the lobby (the games: who hosts them, who may join), and for local development the game's files. `rooms.js`: the games' rooms, run by the clock in worker threads (one per core but the main one's; `WORKERS=0`: in the main one), each new game on the thread with fewest; their snapshots and the sector's end, the network diagnostics, and (for now) the dummy ships. `env.js` lets the game's modules run in Node: it maps `three`, and reads assets and PNGs (pngjs) from disk. |
 
 ## Tests
 

@@ -12,6 +12,8 @@ const { readCommands, packYou, packRoom, writeSnapshot, sendArg, SNAPSHOT_EVERY,
 const { missionData, nextLevel, sectorOf } = await import('../public/src/data.js');
 const { Vector3 } = await import('three');
 const { faceAlong } = await import('../public/src/player.js');
+const { bfs, downhill } = await import('../public/src/levelutil.js');
+const { WALL_LOCKED, KEY_BLUE, KEY_RED, KEY_GOLD } = await import('../public/src/rdl.js');
 
 const END_HOLD = 7;       // seconds from the mission's last sector's end to the game's (the pages' ride out, or the blast)
 const LOAD_WAIT = 10;     // seconds a level waits for every page to have it, at most
@@ -104,7 +106,7 @@ const info = room => post({ info: { id: room.key, level: room.name, depth: room.
 // has yet: the last one's commands are dropped).
 async function start(room, name) {
 	Object.assign(room, { held: true, goAt: 0, loadBy: Infinity, endAt: null });
-	for (const p of room.pilots.values()) Object.assign(p, { ready: !!p.bot, events: [], to: -1 });
+	for (const p of room.pilots.values()) Object.assign(p, { ready: !!p.bot, events: [], to: -1, leaving: false });
 	room.next = await nextLevel(name);
 	await room.load(name, await sectorOf(name));
 	room.loadBy = Date.now() + LOAD_WAIT * 1000;
@@ -166,6 +168,16 @@ export function host(send) {
 				live.delete(room);
 				log(`game ${id}: closed`);
 			}, () => rooms.delete(id));
+		} else if (msg.kickBot) { // (TEMPORARY: a dummy ship, its host's KICK)
+			const { id, ship } = msg.kickBot;
+			rooms.get(id).then(room => {
+				const p = room.pilots.get(ship);
+				if (!p?.bot) return;
+				room.leave(ship);
+				ships.delete(ship);
+				room.env.notice?.(`${p.name} was kicked.`);
+				info(room);
+			}, () => {});
 		} else if (msg.endLevel) {
 			rooms.get(msg.endLevel).then(room => {
 				if (room.byHost) return;
@@ -251,8 +263,12 @@ function report(room) {
 // TEMPORARY: dummy ships, for something to look at. In a debug game, B
 // (main.js) adds one, with a made-up name: it flies from segment centre to
 // a neighbour's (through any side a ship can pass), at random, never
-// shooting, and asks for a new ship when it's destroyed. Main.js lists it
-// with the players (tellRoom, from info's bots); the room closes when only
+// shooting but for a flare at a closed door in its way (to open it), and asks
+// for a new ship when it's destroyed; once the reactor's
+// destroyed, it heads for the exit (the shortest way). The sector doesn't
+// wait for dummies: they're out once every real ship is out (or lost, or
+// destroyed). Main.js lists them with the players (tellRoom, from info's
+// bots), and its host may kick one (kickBot); the room closes when only
 // dummies are left.
 const BOT_NAMES = ['Zork', 'Mungo', 'Pixel', 'Grub', 'Blip', 'Nox', 'Quark', 'Fizz', 'Dingo', 'Rook'];
 let nextBot = 1_000_000;
@@ -260,32 +276,52 @@ function addBot(room) {
 	const id = nextBot++, p = room.join(id);
 	if (!p) return;
 	const name = `${BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)]}-${Math.floor(Math.random() * 100)}`;
-	Object.assign(p, { bot: true, name, ready: true, sent: {}, events: [], busy: false, room, diag: newDiag(), seq: 0, to: -1, from: -1, stuck: 0 });
+	Object.assign(p, { bot: true, name, ready: true, sent: {}, events: [], busy: false, room, diag: newDiag(), seq: 0, to: -1, from: -1, stuck: 0, leaving: false });
 	ships.set(id, p);
 	room.env.notice?.(`${name} joined.`);
 }
 const _go = new Vector3(), _up = new Vector3();
+// Whether a ship can get through side k of segment `seg`: no door, or one
+// that's open or opening, or opens to a bump (not locked, and no key the room's ships
+// haven't got), or a blasted wall.
+function shipPass(room, seg, k) {
+	const d = room.doors._at(seg, k);
+	if (d?.def.type !== 'door') return !room.doors.blocksPassage(seg, k);
+	const held = [[KEY_BLUE, 'blue'], [KEY_RED, 'red'], [KEY_GOLD, 'gold']].reduce((b, [bit, key]) => room.keys?.has(key) ? b | bit : b, 0);
+	return d.state === 'open' || d.state === 'opening' || d.sides.every(x => !(x.def.flags & WALL_LOCKED && !d.unlocked) && !(x.def.keys & ~held));
+}
+// How far each segment is from the exit's (bfs), worked out once the reactor's destroyed (its doors open).
+const toExit = room => room.botExit?.level === room.level ? room.botExit.d : (room.botExit = { level: room.level,
+	d: bfs(room.level.segments, room.level.segments.findIndex(s => s.exit >= 0), (seg, k) => shipPass(room, seg, k)) }).d;
 function flyBots(room) {
+	const real = [...room.pilots.values()].filter(o => !o.bot), out = o => o.ship.exited || o.lost;
+	const done = real.length && real.some(out) && real.every(o => out(o) || !o.ship.alive);
 	for (const p of room.pilots.values()) {
 		if (!p.bot) continue;
 		const s = p.ship, segs = room.level.segments;
-		// Out with the first real ship out in the countdown (the sector waits for every ship).
-		if (room.counting && !s.exited && [...room.pilots.values()].some(o => !o.bot && o.ship.exited)) s.exited = true;
+		if (done) s.exited = true;
 		if (s.exited) continue;
-		// A neighbour of the segment it's in, not back where it came from if it can help it.
+		if (room.counting && !p.leaving) Object.assign(p, { leaving: true, to: -1 }); // (for the exit now)
+		// The next segment: towards the exit, once it's leaving; else a neighbour
+		// of the one it's in, not back where it came from if it can help it.
 		if (p.to < 0 || s.position.distanceTo(_go.fromArray(segs[p.to].center)) < 4 || ++p.stuck > 600) {
-			const here = s.segment >= 0 ? s.segment : 0;
-			const open = segs[here].neighbors.map((n, k) => n >= 0 && !room.doors.blocksPassage(here, k) ? n : -1).filter(n => n >= 0);
+			const here = s.segment >= 0 ? s.segment : 0, pass = k => shipPass(room, here, k);
+			const k = p.leaving ? downhill(segs, toExit(room), here, pass) : -1;
+			const open = segs[here].neighbors.map((n, j) => n >= 0 && pass(j) ? n : -1).filter(n => n >= 0);
 			const ahead = open.filter(n => n !== p.from);
 			p.from = here;
-			p.to = (ahead.length ? ahead : open.length ? open : [here])[Math.floor(Math.random() * (ahead.length || open.length || 1))];
+			p.to = k >= 0 ? segs[here].neighbors[k] : (ahead.length ? ahead : open.length ? open : [here])[Math.floor(Math.random() * (ahead.length || open.length || 1))];
 			p.stuck = 0;
 		}
+		// A closed door between it and the next segment: a flare at it, once a second at most (a hit opens it).
+		const at = s.segment >= 0 ? segs[s.segment].neighbors.indexOf(p.to) : -1, door = at >= 0 ? room.doors._at(s.segment, at) : null;
+		const flare = door?.def.type === 'door' && door.state === 'closed' && !(room.tick - p.flaredAt < 60) ? 1 : 0;
+		if (flare) p.flaredAt = room.tick;
 		_go.fromArray(segs[p.to].center).sub(s.position);
 		const q = s.quaternion.clone();
 		if (_go.lengthSq() > 1e-6) faceAlong(q, _go.negate(), _up.set(0, 1, 0).applyQuaternion(s.quaternion)); // (its nose, -z, at the centre)
-		room.command(p, { seq: ++p.seq, view: 0, q: q.toArray(), thrust: [0, 0, -0.6], boost: false, fire: false, firePress: false, missile: false, missilePress: false,
-			bomb: false, flare: 0, select: -1, noclip: false, loadout: false, waiting: false, respawn: !s.alive });
+		room.command(p, { seq: ++p.seq, view: 0, q: q.toArray(), thrust: [0, 0, p.leaving ? -1 : -0.6], boost: false, fire: false, firePress: false, missile: false, missilePress: false,
+			bomb: false, flare, select: -1, noclip: false, loadout: false, waiting: false, respawn: !s.alive });
 	}
 }
 

@@ -145,6 +145,9 @@ function hosting(g, m) {
 		for (const [k, list] of Object.entries(CHOICES)) if (s[k] !== undefined && list.includes(Number(s[k]))) g[k] = Number(s[k]);
 		if (s.killLimit !== undefined) g.killLimit = Math.max(0, Math.min(9999, Math.floor(Number(s.killLimit)) || 0));
 		if (!g.started) g.max = Math.max(1, Math.min(Math.floor(Number(s.max ?? g.max)) || g.max, RULES[g.rules].ships));
+	} else if (m.kick !== undefined && g.bots?.[m.kick]) { // (TEMPORARY: a dummy ship, rooms.js)
+		g.host.send({ kickBot: { id: g.id, ship: Number(m.kick) } });
+		delete g.bots[m.kick];
 	} else if (m.kick !== undefined) {
 		const p = pages.get(m.kick);
 		if (!p || p.game !== g || p.id === hostOf(g).id) return;

@@ -661,7 +661,7 @@ function showRoom(r) {
 		const kd = (k, d) => p.stats ? `${p.stats[k]} / ${p.stats[d]}` : '';
 		for (const text of [p.id === net.id ? `${p.name} (YOU)` : p.name, p.id === r.host ? 'HOST' : '', p.status, kd(0, 1), kd(2, 3)]) tr.insertCell().textContent = text;
 		tr.cells[0].insertAdjacentHTML('afterbegin', `<i class="paint" style="background-image: url(assets/textures/ship${p.player + 1}-4.png)"></i>`); // (its ship's paint)
-		if (hosting && p.id !== net.id && !p.bot) tr.insertCell().innerHTML = `<button data-do="kick" data-ship="${p.id}">KICK</button>`;
+		if (hosting && p.id !== net.id) tr.insertCell().innerHTML = `<button data-do="kick" data-ship="${p.id}">KICK</button>`;
 	}
 	mineEl.textContent = r.countdown === null ? '' : `MINE DESTROYED IN ${r.countdown}`;
 	if (maxEl.length !== RULES[r.rules].ships) maxEl.replaceChildren(...Array.from({ length: RULES[r.rules].ships }, (_, i) => new Option(i + 1)));
