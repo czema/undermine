@@ -48,7 +48,8 @@
 		/* The score brightens when it goes up (hud.js), then fades back. */
 		#score { display: inline-block; transition: color .5s, text-shadow .5s, transform .5s; }
 		#score.flash { color: #fff; text-shadow: 0 0 8px #bff4ff, 0 0 14px #4cf; transform: scale(1.15); transition: none; }
-		#corner { position: fixed; top: 6px; right: 6px; color: #00ee00; display: flex; gap: 28px; font-size: 13px; letter-spacing: .1em; text-shadow: 0 0 6px #000; pointer-events: none; }
+		#corner { position: fixed; top: 6px; right: 6px; color: #00ee00; display: flex; gap: 28px; font-size: 13px; letter-spacing: .05em; text-shadow: 0 0 6px #000; pointer-events: none; }
+		#corner b { font-weight: inherit; } /* (as the feed's: same size, weight and spacing) */
 		#fps { position: fixed; top: 26px; right: 6px; font-size: 11px; opacity: .5; }
 		/* The debug keys work (main.js debugOn): DEBUG in play (on the keys' row, at the panel's right); online, DEBUG ROOM in the waiting room (above the picks: below the room's free space, so nothing moves). */
 		#debugTag { position: absolute; right: 0; bottom: 100%; margin-bottom: 8px; line-height: 26px; font-size: 11px; letter-spacing: .2em; color: #ffb040; display: none; pointer-events: none; }
@@ -60,11 +61,11 @@
 		#message { position: fixed; top: 30%; left: 0; right: 0; text-align: center; font-size: 30px; letter-spacing: .2em; color: #e9fbff; text-shadow: 0 0 12px #1ad; transition: opacity .3s; pointer-events: none; }
 		#message small { display: block; font-size: 14px; letter-spacing: .1em; margin-top: 8px; opacity: .8; }
 		/* The feed (hud.js say), top left over everything, the waiting room too; Enter opens the chat box under it (main.js).
-		   Old lines fade, but show in the waiting room and while typing. */
+		   Newest last; a line gone after its time takes no room (the rest move up), but shows in the waiting room and while typing. */
 		#feed { position: fixed; top: 6px; left: 6px; width: min(40vw, 560px); z-index: 2; color: #00ee00; pointer-events: none; font-size: 13px; letter-spacing: .05em; text-shadow: 0 0 6px #000, 0 1px 2px #000; }
-		#feedLines div { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 3px; transition: opacity .8s; }
-		#feedLines .old { opacity: 0; }
-		body.menu #feedLines .old, #feed.typing .old { opacity: .8; }
+		#feedLines div { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 3px; }
+		#feedLines .old { display: none; }
+		body.menu #feedLines .old, #feed.typing .old { display: block; opacity: .7; }
 		#chatBox { pointer-events: auto; width: 100%; box-sizing: border-box; margin-top: 4px; font: inherit; color: #fff; background: rgba(4,14,22,.75); border: 1px solid rgba(120,220,255,.5); padding: 4px 8px; outline: none; }
 		#chatBox[hidden] { display: none; }
 		/* What destroyed the ship, over SHIP DESTROYED on the death view (hud.js killedBy). */

@@ -106,7 +106,7 @@ const info = room => post({ info: { id: room.key, level: room.name, depth: room.
 // has yet: the last one's commands are dropped).
 async function start(room, name) {
 	Object.assign(room, { held: true, goAt: 0, loadBy: Infinity, endAt: null });
-	for (const p of room.pilots.values()) Object.assign(p, { ready: !!p.bot, events: [], to: -1, leaving: false });
+	for (const p of room.pilots.values()) Object.assign(p, { ready: !!p.bot, events: [], to: -1, leaving: false, field: null });
 	room.next = await nextLevel(name);
 	await room.load(name, await sectorOf(name));
 	room.loadBy = Date.now() + LOAD_WAIT * 1000;
@@ -261,8 +261,10 @@ function report(room) {
 }
 
 // TEMPORARY: dummy ships, for something to look at. In a debug game, B
-// (main.js) adds one, with a made-up name: it flies from segment centre to
-// a neighbour's (through any side a ship can pass), at random, never
+// (main.js) adds one, with a made-up name: it picks a segment anywhere in
+// the mine that it can reach (through doors a ship can open), flies there
+// the shortest way, segment centre to segment centre, then picks another;
+// never
 // shooting but for a flare at a closed door in its way (to open it), and asks
 // for a new ship when it's destroyed; once the reactor's
 // destroyed, it heads for the exit (the shortest way). The sector doesn't
@@ -276,11 +278,18 @@ function addBot(room) {
 	const id = nextBot++, p = room.join(id);
 	if (!p) return;
 	const name = `${BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)]}-${Math.floor(Math.random() * 100)}`;
-	Object.assign(p, { bot: true, name, ready: true, sent: {}, events: [], busy: false, room, diag: newDiag(), seq: 0, to: -1, from: -1, stuck: 0, leaving: false });
+	Object.assign(p, { bot: true, name, ready: true, sent: {}, events: [], busy: false, room, diag: newDiag(), seq: 0, to: -1, stuck: 0, leaving: false, field: null });
 	ships.set(id, p);
 	room.env.notice?.(`${name} joined.`);
 }
-const _go = new Vector3(), _up = new Vector3();
+const _go = new Vector3(), _up = new Vector3(), STUCK = 600;
+// A new goal for dummy `p` in segment `here`: any segment it can reach, and the way there (bfs from it).
+function newGoal(room, p, here) {
+	const segs = room.level.segments, pass = (seg, k) => shipPass(room, seg, k), reach = bfs(segs, here, pass);
+	const far = [...reach.keys()].filter(i => reach[i] > 0);
+	p.goal = far.length ? far[Math.floor(Math.random() * far.length)] : here;
+	p.field = bfs(segs, p.goal, pass);
+}
 // Whether a ship can get through side k of segment `seg`: no door, or one
 // that's open or opening, or opens to a bump (not locked, and no key the room's ships
 // haven't got), or a blasted wall.
@@ -302,15 +311,15 @@ function flyBots(room) {
 		if (done) s.exited = true;
 		if (s.exited) continue;
 		if (room.counting && !p.leaving) Object.assign(p, { leaving: true, to: -1 }); // (for the exit now)
-		// The next segment: towards the exit, once it's leaving; else a neighbour
-		// of the one it's in, not back where it came from if it can help it.
-		if (p.to < 0 || s.position.distanceTo(_go.fromArray(segs[p.to].center)) < 4 || ++p.stuck > 600) {
+		// The next segment on the way to its goal (the exit, once it's leaving);
+		// at the goal, or stuck for STUCK ticks, another goal.
+		if (p.to < 0 || s.position.distanceTo(_go.fromArray(segs[p.to].center)) < 4 || ++p.stuck > STUCK) {
 			const here = s.segment >= 0 ? s.segment : 0, pass = k => shipPass(room, here, k);
-			const k = p.leaving ? downhill(segs, toExit(room), here, pass) : -1;
-			const open = segs[here].neighbors.map((n, j) => n >= 0 && pass(j) ? n : -1).filter(n => n >= 0);
-			const ahead = open.filter(n => n !== p.from);
-			p.from = here;
-			p.to = k >= 0 ? segs[here].neighbors[k] : (ahead.length ? ahead : open.length ? open : [here])[Math.floor(Math.random() * (ahead.length || open.length || 1))];
+			if (p.leaving) p.field = toExit(room);
+			else if (!p.field || here === p.goal || p.stuck > STUCK) newGoal(room, p, here);
+			let k = downhill(segs, p.field, here, pass);
+			if (k < 0 && !p.leaving) { newGoal(room, p, here); k = downhill(segs, p.field, here, pass); } // (the way's shut: elsewhere)
+			p.to = k >= 0 ? segs[here].neighbors[k] : here;
 			p.stuck = 0;
 		}
 		// A closed door between it and the next segment: a flare at it, once a second at most (a hit opens it).

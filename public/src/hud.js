@@ -9,7 +9,7 @@ const LOW_SHIELDS = 50; // under this, the shields are shown red
 const PICKUP_FLASH = { shield: 'rgba(60,130,255,.75)', energy: 'rgba(255,215,50,.75)', weapon: 'rgba(60,240,90,.75)' };
 const PICKUP_FLASH_TIME = 0.5;
 const POWER_ENDING = 3; // cloak's and invulnerability's glows pulse faster for their last seconds
-const FEED_LINES = 8, FEED_SECONDS = 10;
+const FEED_LINES = 8, FEED_SECONDS = 20;
 
 // The fusion charge's screen tint: its strength at FUSION_TINT_SAFE seconds
 // (the end of the safe charge), growing to FUSION_TINT_MAX after.
@@ -33,8 +33,10 @@ export class Hud {
 	}
 
 	// A line in the feed, top left (chat, and online what happened): as text,
-	// never HTML. FEED_LINES at most; each fades after FEED_SECONDS (they stay
-	// in the waiting room, and while a chat line's being typed: index.html).
+	// never HTML, under the ones before. FEED_LINES at most (one more drops
+	// the oldest); each goes after FEED_SECONDS, the rest moving up (gone
+	// lines still show in the waiting room, and while a chat line's being
+	// typed: index.html).
 	say(text) {
 		const feed = document.getElementById('feedLines'), line = document.createElement('div');
 		line.textContent = text;
