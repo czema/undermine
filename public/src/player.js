@@ -161,6 +161,7 @@ export class Player {
 		this._hazardSfx = 0; // throttles the lava and refuel sounds
 		this.hostages = 0;   // on board
 		this.exited = false; // out through the exit (room.js)
+		this.secretExit = false; // and that exit was the secret one
 		this.lastSeg = -1;   // the segment it was in (the triggers it flies through: doors.js)
 		this.homingWarn = 0; // (weapons.js)
 	}

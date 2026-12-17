@@ -208,7 +208,7 @@ export class Room {
 		enemies.noScore = enemies.shipTargets = this.rules === 'anarchy';
 		const matcens = new Matcens(level, enemies, env.effects, env.sfx, rand);
 		if (this.rules !== 'anarchy') doors.onMatcen = seg => matcens.trigger(seg);
-		doors.onExit = ship => this._exit(ship);
+		doors.onExit = (ship, secret) => this._exit(ship, secret);
 		Object.assign(this, { level, world, doors, wallEffects, rand, projectiles, pickups, enemies, matcens });
 		this.keys = new Set(this.rules === 'anarchy' ? KEYS : []); // (keys are per sector, and shared)
 		this.countdown = 0;
@@ -591,11 +591,13 @@ export class Room {
 
 	// `ship` flew through the exit: it's out (its hostages are rescued),
 	// waiting for the rest. Online the others see it dematerialize, as a
-	// powerup does (its own page rides it out).
-	_exit(ship) {
+	// powerup does (its own page rides it out). `secret`: the secret exit
+	// (offline its sector's secret level is next; online it's the exit).
+	_exit(ship, secret = false) {
 		if (!ship || ship.exited || !ship.alive || this.mineBlown) return;
 		ship.othersFx?.playClip(POWERUP_GONE_CLIP, ship.position, ship.radius);
 		ship.exited = true;
+		ship.secretExit = secret;
 		ship.invuln = Infinity;
 		this.env.notice?.(`${this._name(ship)} made it out.`);
 		ship.score += ship.hostages * HOSTAGE_SCORE;

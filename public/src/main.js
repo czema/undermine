@@ -86,6 +86,7 @@ if (net) net.onClose = () => hud.message('CONNECTION LOST<small>Reloading when t
 
 const game = {
 	depth: 1,
+	secret: 0, // offline: in the mission's Nth secret level (from sector depth's secret exit), or 0
 	seed: Number(params.get('seed')) || (Math.random() * 1e9) | 0,
 	state: 'intro', // intro | setup | title (online) | playing | paused | dead | exiting | mineBlast | loading | complete
 	player, camera, arsenal: null, enemies: null, counting: false, countdown: 0,
@@ -210,9 +211,9 @@ async function loadSector() {
 	const shipLoaded = modelCopy(gd.player_ship?.model);
 	// The room loads the level; its walls are drawn here, with every texture.
 	try {
-		const name = net ? net.level : levelName(game.depth);
+		const name = net ? net.level : game.secret ? mission.secrets[game.secret - 1].level : levelName(game.depth);
 		if (!name) throw new Error(`no level for sector ${game.depth}`);
-		if (!net) setRoute(`#offline&level=${name}`, game.depth > 1);
+		if (!net) setRoute(`#offline&level=${name}`, game.depth > 1 || game.secret > 0);
 		await room.load(name, game.depth, async lvl => {
 			const named = await loadNamedTextures([
 				...lvl.walls.flatMap(w => [w.texture, w.overlay]),
@@ -250,7 +251,8 @@ async function loadSector() {
 		await net.ready();
 	}
 	otherShip = await shipLoaded;
-	if (!wreck && otherShip) { wreck = otherShip.clone(); paintShip(wreck, net?.player ?? 0, gd); wreck.visible = false; scene.add(wreck); }
+	if (!wreck && otherShip) { wreck = otherShip.clone(); paintShip(wreck, net?.player ?? 0, gd); scene.add(wreck); }
+	if (wreck) wreck.visible = false; // (not left shown by a game aborted while it blew up)
 	shipWas.copy(player.position); // (the camera doesn't sweep over from where the last sector ended)
 	placeCamera();
 
@@ -260,7 +262,7 @@ async function loadSector() {
 	if (debugOn()) console.log(`sector ${game.depth} (${level.name}): ${level.segments.length} segments, ${level.walls.length} walls, ` +
 		`${level.spawns.length} robots, built in ${(performance.now() - t0).toFixed(0)} ms`);
 	const bossLevel = enemies.list.some(e => e.def.boss);
-	sectorText = `SECTOR ${game.depth}<small>${net ? `Online ${RULE_NAMES[net.rules]} · ` : ''}Destroy the ${bossLevel ? 'boss' : 'reactor'}</small>`;
+	sectorText = `${game.secret ? `SECRET SECTOR ${game.secret}` : `SECTOR ${game.depth}`}<small>${net ? `Online ${RULE_NAMES[net.rules]} · ` : ''}Destroy the ${bossLevel ? 'boss' : 'reactor'}</small>`;
 	if (!net) hud.message(sectorText, 3);
 	// Out of the black (the exit, the mine's end) at once: seen behind the title screen.
 	fadeEl.style.opacity = 0;
@@ -412,7 +414,10 @@ async function newRun(name) {
 	mission = await missionData(name ? name.split('/')[0] : settings.mission).catch(() => null);
 	const start = name ? mission?.levels.indexOf(name) ?? -1 : settings.level;
 	if (start >= 0 && mission) { Object.assign(settings, { mission: mission.id, level: start }); saveSettings(); }
-	game.depth = Math.max(1, start + 1); // (its place in the mission)
+	// (A secret level's sector is the one whose secret exit leads there.)
+	const secret = name && start < 0 ? mission?.secrets.findIndex(s => s.level === name) ?? -1 : -1;
+	game.secret = secret + 1;
+	game.depth = Math.max(1, secret >= 0 ? mission.secrets[secret].from : start + 1); // (its place in the mission)
 	room.difficulty = settings.difficulty;
 	player.alive = false; // (no carry-over)
 	player.score = 0;
@@ -955,9 +960,14 @@ function tickMineBlast(dt) {
 }
 
 // Offline: on to the next sector, with the score so far (all clear: none
-// if the ship was lost).
-function nextSector() {
+// if the ship was lost). `secret`: out through the secret exit, so this
+// sector's secret level (the mission's secrets) is next, if it has one;
+// after that level, the sector after this one.
+function nextSector(secret = false) {
 	setState('loading');
+	const s = secret && !game.secret ? mission?.secrets.findIndex(x => x.from === game.depth) ?? -1 : -1;
+	game.secret = s + 1;
+	if (game.secret) { loadSector(); return; }
 	hasLevel(game.depth + 1).then(more => {
 		if (!more) { allClear(player.alive ? player.score : 0); return; }
 		game.depth++;
@@ -1000,6 +1010,9 @@ const sideCenter = (seg, k) => new THREE.Vector3().fromArray(centroid(level.segm
 // The ship is out (room.js): the ride, while the room waits for the rest.
 function startExit() {
 	game.state = 'exiting';
+	hud.message(`EXITING MINE${player.hostages ? `<small>${player.hostages} hostage${player.hostages > 1 ? 's' : ''} rescued · ${player.hostages * HOSTAGE_SCORE} points</small>` : ''}`, 3);
+	// (The secret exit has no ride: the screen just fades. Online it's the exit.)
+	if (player.secretExit) { exitRun = { fade: 0 }; return; }
 	const path = exitPath(player.segment);
 	if (!path) { (net ? toRoom : nextSector)(); return; }
 	// Through each opening between the path's segments, off-centre by a
@@ -1021,7 +1034,6 @@ function startExit() {
 	points.push(end.lerp(mid, 0.4));
 	const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal');
 	exitRun = { curve, length: curve.getLength(), s: 0, path, reached: -1, fade: -1, up: new THREE.Vector3(0, 1, 0).applyQuaternion(player.quaternion) };
-	hud.message(`EXITING MINE${player.hostages ? `<small>${player.hostages} hostage${player.hostages > 1 ? 's' : ''} rescued · ${player.hostages * HOSTAGE_SCORE} points</small>` : ''}`, 3);
 }
 
 // The floor's up under the ship: the inward normal of its segment's side
@@ -1046,6 +1058,7 @@ function floorUp(out) {
 const _exitM = new THREE.Matrix4(), _exitQ = new THREE.Quaternion(), _exitUp = new THREE.Vector3(), _exitAt = new THREE.Vector3();
 function flyExit(dt) {
 	const run = exitRun;
+	if (!run.curve) { player.velocity.set(0, 0, 0); return fadeExit(run, dt); }
 	// Along the curve, facing a point a little further on.
 	run.s = Math.min(run.length, run.s + EXIT_SPEED * dt);
 	// Out in the grace seconds: the red goes.
@@ -1076,12 +1089,14 @@ function flyExit(dt) {
 	}
 	// Fade from the EXIT_FADE_AT-from-last segment (or the end of the ride).
 	if (run.fade < 0 && (run.reached >= n - EXIT_FADE_AT || run.s >= run.length)) run.fade = 0;
-	if (run.fade >= 0) {
-		run.fade += dt;
-		fadeEl.style.opacity = Math.min(1, run.fade / EXIT_FADE);
-		// (Online, the waiting room.)
-		if (run.fade >= EXIT_FADE + EXIT_HOLD) { exitRun = null; (net ? toRoom : nextSector)(); }
-	}
+	if (run.fade >= 0) fadeExit(run, dt);
+}
+
+// To black, then the next sector (online, the waiting room).
+function fadeExit(run, dt) {
+	run.fade += dt;
+	fadeEl.style.opacity = Math.min(1, run.fade / EXIT_FADE);
+	if (run.fade >= EXIT_FADE + EXIT_HOLD) { exitRun = null; net ? toRoom() : nextSector(player.secretExit); }
 }
 
 // The walk both of the next two make: out from segment `from` through

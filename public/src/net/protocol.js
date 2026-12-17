@@ -191,7 +191,7 @@ const YOU = [
 	'u16', 'u16',                                                // kills, deaths (this level's)
 ];
 const YOU_GROUPS = [[0, 6], [6, 8], [8, 9], [9, 14, 13], [14, 20], [20, YOU.length]]; // ([from, to, the one that says it changed])
-const SHIP_FLAGS = ['alive', 'charging', 'exited', 'quad'], KEY_NAMES = ['blue', 'red', 'gold'];
+const SHIP_FLAGS = ['alive', 'charging', 'exited', 'quad', 'secretExit'], KEY_NAMES = ['blue', 'red', 'gold'];
 const bits = (names, has) => names.reduce((b, k, i) => b | (has(k) ? 1 << i : 0), 0);
 
 // A lock's id: a robot's, or a ship's past SHIP_LOCK (anarchy).

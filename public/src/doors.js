@@ -29,7 +29,7 @@ import { rotateOverlayUv, levelMaterial, quadMesh } from './world.js';
 import { faceNormal } from './levelutil.js';
 import {
 	WALL_LOCKED, WALL_AUTO, WALL_ILLUSION_OFF, KEY_BLUE, KEY_RED, KEY_GOLD,
-	TRIG_DOORS, TRIG_SHIELD_DAMAGE, TRIG_ENERGY_DRAIN, TRIG_EXIT, TRIG_ONE_SHOT, TRIG_MATCEN, TRIG_ILLUSION_OFF, TRIG_ILLUSION_ON,
+	TRIG_DOORS, TRIG_SHIELD_DAMAGE, TRIG_ENERGY_DRAIN, TRIG_EXIT, TRIG_ONE_SHOT, TRIG_MATCEN, TRIG_ILLUSION_OFF, TRIG_SECRET_EXIT, TRIG_ILLUSION_ON,
 } from './rdl.js';
 
 const WAIT = 5;          // seconds an auto door stays open
@@ -243,10 +243,10 @@ export class Doors {
 	}
 
 	// Trigger `index`, set off by `ship` (`shot`: by its shot rather than
-	// flying through; the exit takes flying through).
+	// flying through; the exits take flying through).
 	fire(index, player, shot = false) {
 		const t = this.level.triggers[index];
-		if (!t || this.usedTriggers.has(index) || (shot && t.flags & TRIG_EXIT)) return;
+		if (!t || this.usedTriggers.has(index) || (shot && t.flags & (TRIG_EXIT | TRIG_SECRET_EXIT))) return;
 		if (t.flags & TRIG_ONE_SHOT) this.usedTriggers.add(index);
 		for (const [seg, side] of t.links) {
 			const d = this._at(seg, side);
@@ -258,7 +258,7 @@ export class Doors {
 		if (t.flags & TRIG_MATCEN) for (const [seg] of t.links) this.onMatcen?.(seg);
 		if (t.flags & TRIG_SHIELD_DAMAGE && player) player.damage(t.value);
 		if (t.flags & TRIG_ENERGY_DRAIN && player) player.energy = Math.max(0, player.energy - t.value);
-		if (t.flags & TRIG_EXIT && player) this.onExit?.(player);
+		if (t.flags & (TRIG_EXIT | TRIG_SECRET_EXIT) && player) this.onExit?.(player, !(t.flags & TRIG_EXIT));
 	}
 
 	// Doors the reactor's destruction opens; called when it's destroyed.

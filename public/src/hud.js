@@ -97,7 +97,7 @@ export class Hud {
 		this.scoreFlash = Math.max(0, (this.scoreFlash || 0) - dt);
 		e.score.classList.toggle('flash', this.scoreFlash > 0);
 		e.score.textContent = p.score;
-		e.sector.textContent = g.depth;
+		e.sector.textContent = g.secret ? -g.secret : g.depth; // (secret levels as -1, -2, ...)
 		// Top right: this level's kills and deaths, and its time (minutes go past 59).
 		e.kills.textContent = p.kills;
 		e.deaths.textContent = p.deaths;

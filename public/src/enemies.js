@@ -1113,7 +1113,7 @@ export class Enemies {
 			const g = this._toward(e, e.homeSeg, e.home);
 			if (g) { this._seek(e, g, desired); return true; }
 		}
-		desired.subVectors(e.home, e.position).multiplyScalar(0.5);
+		desired.subVectors(e.home, e.position).multiplyScalar(0.5).clampLength(0, e.def.speed);
 		desired.y += Math.sin(this.time * 1.3 + e.phase) * 2;
 		return false;
 	}

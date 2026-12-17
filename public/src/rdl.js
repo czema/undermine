@@ -201,7 +201,7 @@ export const KEY_BLUE = 2, KEY_RED = 4, KEY_GOLD = 8;
 export const SEG_ENERGY = 1, SEG_REPAIR = 2, SEG_REACTOR = 3, SEG_ROBOTMAKER = 4;
 // Trigger flags.
 export const TRIG_DOORS = 1, TRIG_SHIELD_DAMAGE = 2, TRIG_ENERGY_DRAIN = 4, TRIG_EXIT = 8,
-	TRIG_ONE_SHOT = 32, TRIG_MATCEN = 64, TRIG_ILLUSION_OFF = 128, TRIG_ILLUSION_ON = 512;
+	TRIG_ONE_SHOT = 32, TRIG_MATCEN = 64, TRIG_ILLUSION_OFF = 128, TRIG_SECRET_EXIT = 256, TRIG_ILLUSION_ON = 512;
 
 // Converts parsed RDL data to the level structure importLevel() expects.
 // The file's coordinates are left-handed; X is mirrored to make them

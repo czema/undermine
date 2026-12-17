@@ -253,7 +253,10 @@ Robots spawn where the level places them, as the robot in `gamedata.json`'s
 `src/robots.js`). Each acts on its behaviour from the level: still, normal,
 run or station (hide and path robots act as normal). Matcens make more once a
 trigger switches them on (`src/matcens.js`). Destroying the reactor starts the
-self-destruct countdown: reach the exit before it ends.
+self-destruct countdown: reach the exit before it ends. Offline, a level's
+secret exit leads to its secret level (sector -1, -2, ...: the mission's
+`num_secrets` list), and that level's exit to the sector after the one it was
+reached from; online the secret exit is just the exit.
 
 Powerups also appear where the level places them, drawn as camera-facing
 sprites that play their animation from `gamedata.json` (`powerups[id].vclip`
