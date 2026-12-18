@@ -193,7 +193,7 @@ reload once it's back.
   does.
 - `game.net.stats`, in the console, counts the bytes and the corrections
   the server made to the ship.
-- The server logs to its console and to `server/server.log` (UTC; not in
+- The server logs to its console and to `server/server.log` (local time; not in
   git): games made and their passwords, ships joining and leaving, every
   feed line, and every 10 seconds, for each ship that had any, network
   trouble: stalls (no commands from its page for 200 ms or more), commands

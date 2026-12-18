@@ -21,10 +21,10 @@ const GO = 5;             // then seconds to count down, before it runs
 const INFO_EVERY = 30;    // ticks between reports of how a room is doing
 const MAX_EVENTS = 500;   // a page's events waiting, at most
 export const FIRST = (await missionData('descent')).levels[0]; // where a game starts, unless it's given another level
-// Logged to the console and to server/server.log (UTC).
+// Logged to the console and to server/server.log (the server's local time).
 const LOG = new URL('./server.log', import.meta.url);
 export const log = text => {
-	const line = `${new Date().toISOString().slice(0, 19).replace('T', ' ')} ${text}`;
+	const line = `${new Date().toLocaleString('sv-SE')} ${text}`; // (sv-SE: as YYYY-MM-DD HH:MM:SS)
 	console.log(line);
 	fs.appendFile(LOG, line + '\n', () => {});
 };
@@ -35,7 +35,7 @@ export const log = text => {
 // dropped (too many waiting: room.js MAX_QUEUE), the fewest and most waiting
 // at a tick (the fewest is input lag the server adds), and snapshots held
 // back (its connection backed up); and this thread waking LATE ms or more
-// late (busy, or the machine is).
+// late (busy, or the machine is) while a ship's in one of its games.
 const DIAG_EVERY = 10, STALL = 12, LATE = 50;
 const newDiag = () => ({ dry: 0, stalls: 0, longest: 0, dropped: 0, least: Infinity, most: 0, busy: 0 });
 const ms = ticks => Math.round(ticks * TICK * 1000);
@@ -219,7 +219,8 @@ export function host(send) {
 let next = performance.now();
 (function run() {
 	const now = performance.now();
-	if (now - next > LATE) { late.wakes++; late.worst = Math.max(late.worst, now - next); }
+	const playing = [...live].some(r => [...r.pilots.values()].some(p => !p.bot && p.ready)); // (only late wakes someone could feel)
+	if (now - next > LATE && playing) { late.wakes++; late.worst = Math.max(late.worst, now - next); }
 	if (now - late.since > DIAG_EVERY * 1000) {
 		if (late.wakes) log(`rooms thread: woke late ${late.wakes} times in ${DIAG_EVERY} s (by up to ${Math.round(late.worst)} ms)`);
 		late = { wakes: 0, worst: 0, since: now };
