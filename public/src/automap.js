@@ -13,7 +13,7 @@
 // with visibleSegments()).
 // Shown on top: the ship (an arrow), and the keys and hostages wherever they are.
 import * as THREE from 'three';
-import { SEG_ENERGY, SEG_REACTOR, SEG_ROBOTMAKER, KEY_BLUE, KEY_RED, KEY_GOLD } from './rdl.js';
+import { SEG_ENERGY, SEG_REACTOR, SEG_ROBOTMAKER, KEYS } from './rdl.js';
 import { faceNormal } from './levelutil.js';
 import { steer, thrustInput, boosting } from './player.js';
 
@@ -27,11 +27,8 @@ const SEGMENT_COLORS = {
 };
 const START = { color: C(31, 0, 31), rank: 1 };
 const DOOR = { color: C(21, 31, 11), rank: 2, defining: true };
-const KEY_DOORS = [
-	[KEY_BLUE, { color: C(0, 0, 31), rank: 3, defining: true, noFade: true }],
-	[KEY_RED, { color: C(31, 0, 0), rank: 3, defining: true, noFade: true }],
-	[KEY_GOLD, { color: C(31, 31, 0), rank: 3, defining: true, noFade: true }],
-];
+const KEY_DOOR = { rank: 3, defining: true, noFade: true };
+const KEY_DOORS = { blue: { ...KEY_DOOR, color: C(0, 0, 31) }, red: { ...KEY_DOOR, color: C(31, 0, 0) }, gold: { ...KEY_DOOR, color: C(31, 31, 0) } };
 const GRATE = { color: WALL.color, rank: 0, defining: true };
 const KEY_COLORS = { blue: 0x2244ff, red: 0xff2222, gold: 0xffee00 };
 const HOSTAGE_COLOR = 0x22ff44; // hostages: green blobs, as keys are shown
@@ -90,7 +87,7 @@ export class Automap {
 				if (def.type === 'closed') look = GRATE;
 				else if ((def.type === 'door' || def.type === 'blastable') && !d?.anim?.flags?.includes('hidden')) {
 					// (A secret door, its animation marked hidden, looks like a wall.)
-					look = KEY_DOORS.find(([bit]) => s.keys & bit)?.[1] || DOOR;
+					look = KEY_DOORS[KEYS.find(k => s.keys & k.bit)?.name] || DOOR;
 				}
 				addFace(s.segment, s.corners, look);
 			}

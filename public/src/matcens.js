@@ -65,7 +65,7 @@ export class Matcens {
 		for (const m of this.list) {
 			if (!m.on) continue;
 			m.left -= dt;
-			if (m.left <= 0) { m.on = false; continue; }
+			if (m.left <= 0 && !m.materializing) { m.on = false; continue; } // (a clip under way still makes its robot)
 			if (m.capacity <= 0 || !m.robots.length || !ships.length) continue;
 			const robots = this.enemies.list.filter(e => !e.reactor && !e.dead);
 			if (robots.length >= this.maxRobots) continue;
@@ -124,7 +124,7 @@ export class Matcens {
 
 	_pushOut(e, m) {
 		this._exitDir(m, e.position, _v);
-		e.velocity.addScaledVector(_v, ROBOT_PUSH / (e.def.mass || 4));
+		e.velocity.addScaledVector(_v, ROBOT_PUSH / e.def.mass);
 		e.damage(ROBOT_HURT);
 		this.sfx.play('hit', e.position);
 	}

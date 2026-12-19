@@ -38,6 +38,8 @@
 // with what it has: newState).
 import * as THREE from 'three';
 import { PRIMARIES, SECONDARIES } from '../weapons.js';
+import { CLOAK_RAMP } from '../player.js';
+import { KEYS } from '../rdl.js';
 
 // A command: [seq, view, qx, qy, qz, qw, tx, ty, tz, buttons, select]. seq
 // counts the page's commands from 1; view is the server tick it was drawing
@@ -177,59 +179,58 @@ class Reader {
 
 // ---------------------------------------------------------------- snapshots
 
-// The page's own ship (packYou): where it is and how it's moving, exactly;
-// its orientation (taken only when it's a new ship: life); the rest of it;
-// and its guns (Arsenal: which are selected, the fusion charge, the robot
-// locked on to). In groups ([from, to): its numbers), each sent only when
-// it changes (the orientation, only with a new life).
-const YOU = [
-	'f64', 'f64', 'f64', 'f64', 'f64', 'f64', 'f64', 'f64', 'i32', // position, velocity, flown, energy, segment
-	'q', 'q', 'q', 'q', 'u8',                                    // quaternion, life
-	'f32', 'f32', 'f32', 'f32', 'f32', 'f32',                    // shields, invuln, invulnerable, cloak, hurtTimer, charge
-	'u8', 'u8', 'u8', 'u16', ...SECONDARIES.map(() => 'u8'),     // flags, primaries, laserLevel, vulcanAmmo, secondary counts
-	'u8', 'u32', 'u8', 'u8', 'u8', 'u32',                        // hostages, score, keys, primary, secondary, lockTarget
-	'u16', 'u16',                                                // kills, deaths (this level's)
-];
-const YOU_GROUPS = [[0, 6], [6, 8], [8, 9], [9, 14, 13], [14, 20], [20, YOU.length]]; // ([from, to, the one that says it changed])
-const SHIP_FLAGS = ['alive', 'charging', 'exited', 'quad', 'secretExit'], KEY_NAMES = ['blue', 'red', 'gold'];
-const bits = (names, has) => names.reduce((b, k, i) => b | (has(k) ? 1 << i : 0), 0);
-
+// The page's own ship (packYou), in groups, each sent only when it changes:
+// where it is and how it's moving, exactly (placeOwn); its orientation,
+// sent and taken only with a new ship (ORIENTATION: its life says it
+// changed); the rest of it, and its guns (Arsenal: which are selected, the
+// fusion charge, the robot locked on to: placeYou). Each number: [its type,
+// get(ship, guns, life), set(ship, guns, number, robot(id), ship(id))].
+const own = (t, k) => [t, s => s[k], (s, a, x) => { s[k] = x; }];
+const gun = (t, k) => [t, (s, a) => a[k], (s, a, x) => { a[k] = x; }];
+const parts = (t, k, axes) => [...axes].map(c => [t, s => s[k][c], (s, a, x) => { s[k][c] = x; }]);
+const bits = (list, has) => list.reduce((b, k, i) => b | (has(k) ? 1 << i : 0), 0);
+const SHIP_FLAGS = ['alive', 'charging', 'exited', 'quad', 'secretExit'];
 // A lock's id: a robot's, or a ship's past SHIP_LOCK (anarchy).
 const SHIP_LOCK = 2 ** 31;
 const lockId = t => !t ? 0 : t.isShip ? SHIP_LOCK + t.id : t.id;
+const LIFE = ['u8', (s, a, life) => life, () => {}];
+const GROUPS = [
+	[...parts('f64', 'position', 'xyz'), ...parts('f64', 'velocity', 'xyz')],
+	[own('f64', 'flown'), own('f64', 'energy')],
+	[own('i32', 'segment')],
+	[...parts('q', 'quaternion', 'xyzw'), LIFE],
+	[...['shields', 'invuln', 'invulnerable', 'cloak', 'hurtTimer'].map(k => own('f32', k)), gun('f32', 'charge')],
+	[
+		['u8', s => bits(SHIP_FLAGS, k => s[k]), (s, a, x) => SHIP_FLAGS.forEach((k, i) => { s[k] = !!(x & 1 << i); })],
+		['u8', s => bits(s.primaries, on => on), (s, a, x) => { s.primaries = PRIMARIES.map((_, i) => !!(x & 1 << i)); }],
+		own('u8', 'laserLevel'), own('u16', 'vulcanAmmo'),
+		...SECONDARIES.map((_, i) => ['u8', s => s.secondary[i], (s, a, x) => { s.secondary[i] = x; }]),
+		own('u8', 'hostages'), own('u32', 'score'),
+		['u8', s => bits(KEYS, k => s.keys.has(k.name)), (s, a, x) => { s.keys = new Set(KEYS.filter((_, i) => x & 1 << i).map(k => k.name)); }],
+		gun('u8', 'primary'), gun('u8', 'secondary'),
+		['u32', (s, a) => lockId(a.lockTarget), (s, a, x, robot, ship) => { a.lockTarget = !x ? null : x >= SHIP_LOCK ? ship(x - SHIP_LOCK) : robot(x); }],
+		own('u16', 'kills'), own('u16', 'deaths'), // (this level's)
+	],
+];
+const ORIENTATION = 3, YOU = GROUPS.flat(), YOU_TYPES = YOU.map(f => f[0]);
+// Each group's numbers, [from, to) in YOU, and the orientation's life.
+const YOU_GROUPS = GROUPS.map((g, i) => [YOU.indexOf(g[0]), YOU.indexOf(g[0]) + g.length, ...(i === ORIENTATION ? [YOU.indexOf(LIFE)] : [])]);
 
-export function packYou(s, a, life) {
-	return [...s.position.toArray(), ...s.velocity.toArray(), s.flown, s.energy, s.segment, ...s.quaternion.toArray(), life,
-		s.shields, s.invuln, s.invulnerable, s.cloak, s.hurtTimer, a.charge,
-		bits(SHIP_FLAGS, k => s[k]), s.primaries.reduce((b, on, i) => b | (on ? 1 << i : 0), 0), s.laserLevel, s.vulcanAmmo, ...s.secondary,
-		s.hostages, s.score, bits(KEY_NAMES, k => s.keys.has(k)), a.primary, a.secondary, lockId(a.lockTarget), s.kills, s.deaths];
-}
+export const packYou = (s, a, life) => YOU.map(([, get]) => get(s, a, life));
 
 // Ship `s` (and `a`, its guns' state: { primary, secondary, charge,
-// lockTarget }) as `you` has it, but for its position, velocity, segment,
-// flown and energy (placeOwn) and its orientation; `robot(id)` and
-// `ship(id)`: the robot or ship locked on to. Returns its life.
+// lockTarget }) as `you` has it, but for what placeOwn places and its
+// orientation; `robot(id)` and `ship(id)`: the robot or ship locked on to.
+// Returns its life.
 export function placeYou(s, a, you, robot, ship) {
-	let i = 14;
-	[s.shields, s.invuln, s.invulnerable, s.cloak, s.hurtTimer, a.charge] = you.slice(i, i += 6);
-	const flags = you[i++];
-	SHIP_FLAGS.forEach((k, j) => { s[k] = !!(flags & 1 << j); });
-	const primaries = you[i++];
-	s.primaries = PRIMARIES.map((_, j) => !!(primaries & 1 << j));
-	[s.laserLevel, s.vulcanAmmo] = you.slice(i, i += 2);
-	s.secondary = you.slice(i, i += SECONDARIES.length);
-	[s.hostages, s.score] = you.slice(i, i += 2);
-	const keys = you[i++];
-	s.keys = new Set(KEY_NAMES.filter((_, j) => keys & 1 << j));
-	[a.primary, a.secondary] = you.slice(i, i += 2);
-	a.lockTarget = !you[i] ? null : you[i] >= SHIP_LOCK ? ship(you[i] - SHIP_LOCK) : robot(you[i]);
-	[s.kills, s.deaths] = you.slice(i + 1, i + 3);
-	return you[13];
+	for (let i = YOU_GROUPS[ORIENTATION][1]; i < YOU.length; i++) YOU[i][2](s, a, you[i], robot, ship);
+	return you[YOU_GROUPS[ORIENTATION][2]];
 }
-export function placeOwn(s, you) {
-	s.position.fromArray(you);
-	s.velocity.fromArray(you, 3);
-	[s.flown, s.energy, s.segment] = you.slice(6, 9);
+// Its position, velocity, flown, energy and segment; `fresh` (a new ship):
+// its orientation too, made a unit one as the server reads it (readCommand).
+export function placeOwn(s, you, fresh = false) {
+	for (let i = 0; i < YOU_GROUPS[fresh ? ORIENTATION : ORIENTATION - 1][1]; i++) YOU[i][2](s, null, you[i]);
+	if (fresh) s.quaternion.normalize();
 }
 
 // What a snapshot carries of the room, kind by kind: [name, the numbers
@@ -237,14 +238,14 @@ export function placeOwn(s, you) {
 // change (dynamic), how many of those (from the first) count as a change
 // (all, if not given)]. Each thing has an id; those gone since are listed.
 //   ships    the other ships: position, orientation, flags (1 shown: flying,
-//            or destroyed but not yet blown up; 2 cloaked, 4 thrusting, 8 afterburning;
-//            bits 4-6: its pilot's player number, 0-7, which colours it)
+//            or destroyed but not yet blown up; 2 cloaked (and not yet fading: CLOAK_RAMP), 4 thrusting, 8 afterburning;
+//            bits 4-6: its pilot's player number, 0-7, which colours it; 128 lit by a hit)
 //   robots   static: robot id, 1 if the reactor. Position, orientation,
 //            flags (1 lit by a hit, 2 a boss dying), how far cloaked (0-255)
 //   shots    static: weapon id, flags (1 a robot's, 2 a blob), the ship that
-//            fired it (its id; 0 none). Velocity, and
-//            the position at server tick t (from which it flies straight on):
-//            sent again only when the velocity changes
+//            fired it (its id, in 16 bits: server/rooms.js endRoom; 0 none).
+//            Velocity, and the position at server tick t (from which it
+//            flies straight on): sent again only when the velocity changes
 //   pickups  static: powerup id (65535: a hostage), radius (0: its clip's),
 //            the way up it stands (0,0,0: a plain sprite). Position (sent
 //            again as it flies: those a destroyed ship spews)
@@ -269,7 +270,7 @@ export const HOSTAGE = 65535;
 // A snapshot every SNAPSHOT_EVERY ticks (30 a second); robots further than
 // FAR from a page's ship are sent it only every FAR_EVERY snapshots (the
 // page draws them that much later: net/mirror.js).
-export const SNAPSHOT_EVERY = 2, FAR = 300, FAR_EVERY = 8;
+export const SNAPSHOT_EVERY = 2, FAR = 250, FAR_EVERY = 8;
 const ENDED = { exit: 4, blown: 8 };
 
 // The room's state as KINDS has it (on the server, once a snapshot):
@@ -284,7 +285,7 @@ export function packRoom(room) {
 	for (const [name] of KINDS) out[name] = { list: [], ids: new Set() };
 	for (const p of room.pilots.values()) {
 		const s = p.ship;
-		if (!s.exited) add('ships', p.id, [], [...s.position.toArray(), ...s.quaternion.toArray(), (s.alive || !s.blown ? 1 : 0) | (s.cloaked ? 2 : 0) | (s.thrusting ? 4 : 0) | (s.boosting ? 8 : 0) | (p.start & 7) << 4]);
+		if (!s.exited) add('ships', p.id, [], [...s.position.toArray(), ...s.quaternion.toArray(), (s.alive || !s.blown ? 1 : 0) | (s.cloak > CLOAK_RAMP ? 2 : 0) | (s.thrusting ? 4 : 0) | (s.boosting ? 8 : 0) | (p.start & 7) << 4 | (s.hurtTimer > 0 ? 128 : 0)]);
 	}
 	for (const e of room.enemies.list) add('robots', e.id, [e.robotId ?? 0, e.reactor ? 1 : 0],
 		[...e.position.toArray(), ...e.mesh.quaternion.toArray(), (e.flash > 0 ? 1 : 0) | (e.dying ? 2 : 0), Math.round(e.cloak * 255)]);
@@ -316,7 +317,7 @@ export function writeSnapshot(tick, ack, you, packed, sent, events, hold = () =>
 		if (changed) mask |= 1 << g;
 	});
 	w.put('u8', mask);
-	YOU_GROUPS.forEach(([from, to], g) => { if (mask & 1 << g) w.all(YOU.slice(from, to), you.slice(from, to)); });
+	YOU_GROUPS.forEach(([from, to], g) => { if (mask & 1 << g) w.all(YOU_TYPES.slice(from, to), you.slice(from, to)); });
 	sent.you = was ? you.map((x, i) => mask & 1 << YOU_GROUPS.findIndex(([f, t]) => i >= f && i < t) ? x : was[i]) : you;
 	for (const [name, st, dt, cmp = dt.length] of KINDS) {
 		const had = sent[name] ??= new Map(), now = packed[name];
@@ -353,7 +354,7 @@ export const newState = box => ({ box, you: YOU.map(() => 0), strings: [] });
 export function readSnapshot(buf, state) {
 	const r = new Reader(buf, state.box);
 	const tick = r.get('u32'), ack = r.get('u32'), mask = r.get('u8'), kinds = {};
-	YOU_GROUPS.forEach(([from, to], g) => { if (mask & 1 << g) for (let i = from; i < to; i++) state.you[i] = r.get(YOU[i]); });
+	YOU_GROUPS.forEach(([from, to], g) => { if (mask & 1 << g) for (let i = from; i < to; i++) state.you[i] = r.get(YOU_TYPES[i]); });
 	const you = [...state.you];
 	for (const [name, st, dt] of KINDS) {
 		const put = [], gone = [];

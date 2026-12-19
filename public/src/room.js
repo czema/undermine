@@ -36,6 +36,7 @@ import { Doors } from './doors.js';
 import { WallEffects } from './walleffects.js';
 import { Matcens, MORPH_CLIP, PLAYER_HIT_CLIP } from './matcens.js';
 import { DEFAULT_DIFFICULTY } from './robots.js';
+import { KEYS } from './rdl.js';
 
 export const TICK = 1 / 60;
 export const RULES = { coop: { ships: 4 }, anarchy: { ships: 8 } }; // (ships: at most, in a room)
@@ -77,7 +78,7 @@ const SHIP_FIREBALL_EVERY = 0.4, DROP_SPEED = 16;
 const VULCAN_DROP = 200;
 // The powerups a ship may spew (their sprites are loaded with the level's).
 const SHIP_DROPS = [1, 2, 3, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23];
-const SHIELD_POWERUP = 2, KEYS = ['blue', 'red', 'gold'];
+const SHIELD_POWERUP = 2, ENERGY_POWERUP = 1;
 // Anarchy: powerups put back in the mine as ships use them up (_usedUp):
 // for each homing, smart or mega missile fired, its powerup; for every 4
 // proximity bombs dropped (by any ship), a pack of them; a cloak or
@@ -93,7 +94,7 @@ const RETURNS = { HOMING: 18, SMART: 20, MEGA: 21, PROXIMITY: 17 }, CLOAK_POWERU
 // counted whole); up to 3 smart and 3 mega missiles; a cloak if it's
 // cloaked. Never invulnerability, nor keys (they're the room's).
 export function shipDrops(s) {
-	const out = [[2], [1]];
+	const out = [[SHIELD_POWERUP], [ENERGY_POWERUP]];
 	for (let i = 1; i < s.laserLevel; i++) out.push([3]);
 	if (s.quad) out.push([12]);
 	for (const [slot, id] of [[2, 14], [3, 15], [4, 16]]) if (s.primaries[slot]) out.push([id]);
@@ -109,7 +110,7 @@ export function shipDrops(s) {
 	for (let n = 0; n < proximity; n += 4) out.push([17]);
 	for (let n = Math.min(smart, 3); n > 0; n--) out.push([20]);
 	for (let n = Math.min(mega, 3); n > 0; n--) out.push([21]);
-	if (s.cloak > 0) out.push([23]);
+	if (s.cloak > 0) out.push([CLOAK_POWERUP]);
 	return out;
 }
 // gamedata.json sounds played when a cloak or invulnerability runs out.
@@ -205,12 +206,12 @@ export class Room {
 		enemies.headless = !!env.headless;
 		enemies.passable = (seg, side) => !doors.blocksPassage(seg, side);
 		enemies.onReactorDestroyed = () => this._reactorDestroyed();
-		enemies.noScore = enemies.shipTargets = this.rules === 'anarchy';
+		enemies.anarchy = this.rules === 'anarchy';
 		const matcens = new Matcens(level, enemies, env.effects, env.sfx, rand);
 		if (this.rules !== 'anarchy') doors.onMatcen = seg => matcens.trigger(seg);
 		doors.onExit = (ship, secret) => this._exit(ship, secret);
 		Object.assign(this, { level, world, doors, wallEffects, rand, projectiles, pickups, enemies, matcens });
-		this.keys = new Set(this.rules === 'anarchy' ? KEYS : []); // (keys are per sector, and shared)
+		this.keys = new Set(this.rules === 'anarchy' ? KEYS.map(k => k.name) : []); // (keys are per sector, and shared)
 		this.countdown = 0;
 		this.counting = false;
 		this.reactorDown = false;
@@ -236,15 +237,13 @@ export class Room {
 		if (level.reactor && !enemies.list.some(e => e.def.boss)) enemies.spawnReactor(level.reactor);
 		let skipped = 0;
 		for (const p of level.powerups) {
-			const id = anarchy && powerupKind(p.id)?.kind === 'key' ? SHIELD_POWERUP : p.id, k = powerupKind(id);
-			if (!k || !pickups.clips.has(id)) { skipped++; continue; }
-			pickups.spawn(k.kind, v.fromArray(p.position), { ...k, powerup: id });
+			const id = anarchy && powerupKind(p.id)?.kind === 'key' ? SHIELD_POWERUP : p.id;
+			if (!pickups.spawn(id, v.fromArray(p.position))) skipped++;
 		}
 		if (skipped) console.warn(`${level.name}: ${skipped} powerup(s) with no known id or no sprite; skipped`);
-		const shield = powerupKind(SHIELD_POWERUP);
 		for (const h of level.hostages) {
-			if (!anarchy && pickups.clips.has('hostage')) pickups.spawn('hostage', v.fromArray(h.position), { powerup: 'hostage', size: h.size > 0 ? h.size : undefined, up: h.up, label: 'HOSTAGE RESCUED' });
-			else if (anarchy && pickups.clips.has(SHIELD_POWERUP)) pickups.spawn(shield.kind, v.fromArray(h.position), { ...shield, powerup: SHIELD_POWERUP });
+			if (anarchy) pickups.spawn(SHIELD_POWERUP, v.fromArray(h.position));
+			else pickups.spawn('hostage', v.fromArray(h.position), { size: h.size > 0 ? h.size : undefined, up: h.up });
 		}
 	}
 
@@ -322,9 +321,10 @@ export class Room {
 	// A ship's pilot's name (online: server/rooms.js gives it).
 	_name(ship) { return this.pilots.get(ship?.id)?.name ?? 'Someone'; }
 
-	// The ships still in the mine (destroyed ones too).
+	// The ships still in the mine (destroyed ones too): one list, filled again each time.
 	get ships() {
-		const out = [];
+		const out = this._ships ??= [];
+		out.length = 0;
 		for (const p of this.pilots.values()) if (!p.ship.exited) out.push(p.ship);
 		return out;
 	}
@@ -402,16 +402,14 @@ export class Room {
 	// at the centre of a segment picked at random, one no ship is in if the
 	// first few picks find one.
 	_putBack(id) {
-		const k = powerupKind(id), segs = this.level.segments, ships = this.ships;
-		if (!k || !this.pickups.clips.has(id)) return;
+		const segs = this.level.segments, ships = this.ships;
 		let seg;
 		for (let n = 0; n < 8; n++) {
 			seg = Math.floor(this.rand() * segs.length);
 			if (!ships.some(s => s.segment === seg)) break;
 		}
-		const at = _n.fromArray(segs[seg].center);
-		this.pickups.spawn(k.kind, at, { ...k, powerup: id });
-		this.env.effects.playClip(POWERUP_GONE_CLIP, at, this.pickups.clips.get(id).size);
+		const p = this.pickups.spawn(id, _n.fromArray(segs[seg].center));
+		if (p) this.env.effects.playClip(POWERUP_GONE_CLIP, p.object.position, p.radius);
 	}
 
 	// Ships touching are pushed apart, and if they're closing, they bounce
@@ -434,7 +432,7 @@ export class Room {
 	// projectiles.at gives where one was).
 	_remember(ships) {
 		const k = this.tick % HISTORY;
-		for (const o of [...this.enemies.list, ...ships]) {
+		for (const list of [this.enemies.list, ships]) for (const o of list) {
 			o.past ??= [];
 			(o.past[k] ??= new THREE.Vector3()).copy(o.position);
 			o.pastFrom ??= this.tick;
@@ -514,9 +512,8 @@ export class Room {
 		this._blowReactor();
 	}
 
-	// The countdown runs while ships are in the mine (offline, it waits while
-	// the ship is destroyed: the sector starts over). At -MINE_GRACE the mine
-	// blows, and the ships still in it are lost.
+	// The countdown runs while a ship's in the mine (destroyed ones count). At
+	// -MINE_GRACE the mine blows, and the ships still in it are lost.
 	_countdown(ships) {
 		if (!this.counting || !ships.length) return;
 		this.countdown = Math.max(-MINE_GRACE, this.countdown - TICK);
@@ -565,7 +562,7 @@ export class Room {
 				this.env.effects.playClip(s.deathClip, s.position, SHIP_BLAST_SIZE);
 				this.env.sfx.play('bigExplode', s.position);
 				this._spew(s);
-			} else if (p.back && !p.lost && age >= RESPAWN / TICK && !this.ended) {
+			} else if (p.back && !p.lost && age >= Math.round(RESPAWN / TICK) && !this.ended) {
 				this._place(p, false);
 				if (this.solo) this._calm();
 			}
@@ -582,10 +579,8 @@ export class Room {
 	_spew(s) {
 		const { pickups, rand } = this;
 		for (const [id, ammo] of shipDrops(s)) {
-			const k = powerupKind(id);
-			if (!k || !pickups.clips.has(id)) continue;
 			const vel = _n.set(rand() * 2 - 1, rand() * 2 - 1, rand() * 2 - 1).multiplyScalar(DROP_SPEED).add(s.velocity);
-			pickups.spawn(k.kind, s.position, { ...k, powerup: id, ammo, vel });
+			pickups.spawn(id, s.position, { ammo, vel });
 		}
 	}
 
@@ -674,6 +669,7 @@ async function loadClips(gd, level, carried, pw, effects, projectiles, headless)
 	powerupIds.forEach((id, i) => {
 		const pu = gd.powerups[id];
 		if (sprites[i]) clips.set(id, { tex: sprites[i], size: pu.size, light: pu.light > 0 ? pu.light : 0 });
+		else if (powerupKind(id)) console.warn(`powerup ${id}: no sprite; not placed`);
 	});
 	// Hostages are picked up like powerups: their clip goes in as 'hostage'.
 	if (level.hostages.length) {

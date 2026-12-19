@@ -30,7 +30,7 @@ export async function loadGltf(path) {
 	const accessor = i => {
 		const a = g.accessors[i], v = g.bufferViews[a.bufferView];
 		const T = TYPES[a.componentType], n = SIZES[a.type];
-		if (v.byteStride && v.byteStride !== n * T.BYTES_PER_ELEMENT) throw new Error(`${url}: interleaved buffers are not supported`);
+		if (v.byteStride && v.byteStride !== n * T.BYTES_PER_ELEMENT) throw new Error(`${path}: interleaved buffers are not supported`);
 		const data = new T(buffers[v.buffer], (v.byteOffset || 0) + (a.byteOffset || 0), a.count * n);
 		return { data, n };
 	};

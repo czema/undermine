@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { bfs, downhill, centroid } from './levelutil.js';
+import { toExit, downhill, centroid } from './levelutil.js';
 import { buildWorld, mapLight } from './world.js';
 import { loadGlowTexture, loadNamedTextures, updateAnimatedTextures, setCritical, trackAnimatedIn, animationFrames } from './textures.js';
 import { gameData, levelData, missionList, missionData, levelTitle } from './data.js';
@@ -9,7 +9,7 @@ import { Effects } from './effects.js';
 import { DynamicLighting } from './dynlight.js';
 import { Player, thrustInput, boosting } from './player.js';
 import { PRIMARIES, SECONDARIES } from './weapons.js';
-import { robotShots, shotModel, modelCopy, paintShip } from './enemies.js';
+import { robotShots, shotModel, modelCopy, paintShip, cloakMaterial } from './enemies.js';
 import { DIFFICULTIES, DEFAULT_DIFFICULTY } from './robots.js';
 import { Room, RULES, TICK, MINE_GRACE, HOSTAGE_SCORE, RESPAWN, SHIP_DYING } from './room.js';
 import { Online } from './net/online.js';
@@ -89,14 +89,14 @@ const game = {
 	secret: 0, // offline: in the mission's Nth secret level (from sector depth's secret exit), or 0
 	seed: Number(params.get('seed')) || (Math.random() * 1e9) | 0,
 	state: 'intro', // intro | setup | title (online) | playing | paused | dead | exiting | mineBlast | loading | complete
-	player, camera, arsenal: null, enemies: null, counting: false, countdown: 0,
+	player, camera, arsenal: null, enemies: null,
 };
 
 // The game: offline it runs here, the page's ship flown in it by its pilot;
 // online it runs on the server, and this room holds what's drawn of it
 // (net/mirror.js).
 const room = new Room({ scene, effects, sfx, hud, glow }, { seed: game.seed, mirror: !!net, solo: !net });
-game.room = room; // (the HUD's clock)
+game.room = room; // (the HUD's clock and countdown)
 const pilot = net ? null : room.join(0, player);
 if (net) {
 	player.predicted = true;
@@ -123,10 +123,11 @@ const hasLevel = depth => levelName(depth) ? levelData(levelName(depth)).then(Bo
 // Shaders are compiled while the sector loads, not on first draw (which
 // stalls a frame or more, often mid-fight): everything in the scene, hidden
 // things too, and a stand-in for each material made only when needed (shots'
-// glows, sprites and models, explosion frames, cloaked robots' see-through
-// copies).
+// glows, sprites and models, explosion frames, cloaked things' black
+// and see-through copies).
 let warmClipMat = null; // (kept: disposing it would let its shader go)
-const warmSeeThrough = new Map(); // robot material with a map or not -> its see-through copy (kept, as warmClipMat)
+let warmCloak = null; // (kept, as warmClipMat)
+const warmSeeThrough = new Map(); // material with a map or not -> its see-through copy (a cloak fading; kept, as warmClipMat)
 async function warmShaders(shots) {
 	const hidden = [];
 	scene.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true; } });
@@ -137,6 +138,7 @@ async function warmShaders(shots) {
 		warmSeeThrough.set(!!m.map, Object.assign(m.clone(), { transparent: true, depthWrite: false }));
 	});
 	for (const m of warmSeeThrough.values()) extras.add(new THREE.Mesh(new THREE.BoxGeometry(), m));
+	extras.add(new THREE.Mesh(new THREE.BoxGeometry(), warmCloak ??= cloakMaterial()));
 	extras.add(new THREE.Sprite(projectiles._spriteMat(0xffffff)));
 	const clip = projectiles.clips.keys().next();
 	if (!clip.done) extras.add(new THREE.Sprite(projectiles._clipMat(clip.value)));
@@ -241,8 +243,8 @@ async function loadSector() {
 	scene.add(levelMeshes);
 	game.enemies = enemies;
 	game.arsenal = net ? net.arsenal : pilot.arsenal;
-	game.counting = false;
-	game.countdown = 0;
+	wasCounting = false;
+	lastCountdown = 0;
 	// Online the server says where the ship starts (its first snapshot).
 	if (net) {
 		player.setShip(room.gd);
@@ -549,7 +551,7 @@ function aimName() {
 	if (net && roomNow && game.state === 'playing') {
 		player.forward(_aim);
 		for (const [id, mesh] of net.mirror.meshes) {
-			if (!mesh.visible) continue; // (destroyed and gone, or cloaked)
+			if (!mesh.visible || mesh.userData.cloak > 0) continue; // (destroyed and gone, or cloaked)
 			const along = _toShip.subVectors(mesh.position, camera.position).dot(_aim);
 			if (along <= 0 || along > AIM_RANGE || along >= best) continue;
 			if (_toShip.addScaledVector(_aim, -along).length() > Math.max(player.radius * 1.5, along * AIM_CONE) || !world.lineClear(camera.position, mesh.position)) continue;
@@ -757,7 +759,7 @@ function frame(now) {
 	if (net && debugOn() && input.hit('KeyB')) net.send({ bot: true }); // (TEMPORARY: a dummy ship, in a debug game: server/rooms.js)
 	if (!loading) hitboxes.update({ enemies, pickups, projectiles });
 	if (!loading) wallEffects?.updateSounds(player.position, running);
-	setCritical(game.counting); // the countdown's monitor frames
+	setCritical(room.counting); // the countdown's monitor frames
 	updateAnimatedTextures(time);
 	// Nothing is drawn while a sector loads: the level is in the scene before
 	// the ship has been moved to its start, so it would be seen from wherever
@@ -790,7 +792,7 @@ const MATCEN_LIGHT_COLOR = 0xffffff;
 // destroyed, out through the exit, or lost with the mine.
 function watch(dt) {
 	if (game.state === 'title') launch();
-	if (room.counting && !game.counting) reactorDestroyed();
+	if (room.counting && !wasCounting) reactorDestroyed();
 	tickCountdown(dt);
 	if (room.mineBlown && (game.state === 'playing' || game.state === 'dead')) {
 		// The mine is destroyed: the fade to black.
@@ -871,7 +873,7 @@ function reactorDestroyed() {
 // (MINE_BLAST_*), and the ship has MINE_GRACE seconds more to make the exit.
 // Then the mine is destroyed: the ship can't move, the screen fades to black
 // (MINE_FADE from zero), held MINE_HOLD seconds, and the next sector loads
-// with a fresh ship (nothing carried over, score 0).
+// with a fresh ship (only the score carried over).
 const MINE_FADE = 3;       // seconds to fade to black, from zero
 const MINE_HOLD = 4;       // seconds held black before the next sector
 const MINE_BLAST_FOR = 3, MINE_BLAST_EVERY = 1 / 3; // the explosions: 3 a second for 3 seconds
@@ -885,6 +887,8 @@ const SIREN_EVERY = 0.65, SIREN_AFTER = 5;
 // in time for "nine"), then nine, eight...
 const SOUND_SELF_DESTRUCT = 114, SOUND_SELF_DESTRUCT_IN_10 = 113, SAY_TEN_AT = 13;
 let mineRun = null;
+// The room's countdown as of the last step (watch: what's changed since).
+let wasCounting = false, lastCountdown = 0;
 // The ship shakes while the countdown runs: every SHAKE_EVERY seconds a
 // random kick to its spin (rad/s about each axis, up to), SHAKE_SLIGHT
 // until SHAKE_RAMP seconds are left, then growing evenly to SHAKE_HARD at
@@ -896,36 +900,36 @@ let shakeClock = 0;
 // to DIM_LOW and back, once every DIM_PERIOD seconds.
 const DIM_HIGH = 0.4, DIM_LOW = 0.05, DIM_FADE = 1, DIM_PERIOD = 2;
 function dimLights() {
-	const t = room.countdownTime - game.countdown;
+	const t = room.countdownTime - room.countdown;
 	mapLight.value = t < DIM_FADE ? 1 + (DIM_HIGH - 1) * (t / DIM_FADE)
 		: DIM_HIGH - (DIM_HIGH - DIM_LOW) * (1 - Math.cos(2 * Math.PI * (t - DIM_FADE) / DIM_PERIOD)) / 2;
 }
 // "Mine destroyed" (nuke01, 10 s long) starts this many seconds before zero.
 const MINE_BLOWN_AT = 3;
 function shakeShip(dt) {
-	const t = Math.min(1, Math.max(0, (SHAKE_RAMP - game.countdown) / SHAKE_RAMP));
+	const t = Math.min(1, Math.max(0, (SHAKE_RAMP - room.countdown) / SHAKE_RAMP));
 	const amp = SHAKE_SLIGHT + (SHAKE_HARD - SHAKE_SLIGHT) * t;
 	for (shakeClock += dt; shakeClock >= SHAKE_EVERY; shakeClock -= SHAKE_EVERY) player.jolt(amp);
 }
 
 function tickCountdown(dt) {
-	const before = game.countdown;
-	game.counting = room.counting;
-	game.countdown = room.countdown; // (below zero: the grace seconds)
-	if (!game.counting) return;
+	const before = lastCountdown, left = room.countdown; // (below zero: the grace seconds)
+	wasCounting = room.counting;
+	lastCountdown = left;
+	if (!room.counting) return;
 	dimLights();
 	if (!player.alive || game.state !== 'playing') return;
 	shakeShip(dt);
-	if (game.countdown < RED_FROM) redEl.style.opacity = RED_MAX * Math.min(1, (RED_FROM - game.countdown) / RED_FROM);
-	if (game.countdown < 0) fadeEl.style.opacity = Math.min(1, -game.countdown / MINE_FADE);
-	const sirens = left => Math.floor((room.countdownTime - left) / SIREN_EVERY);
-	if (room.countdownTime - game.countdown > SIREN_AFTER && sirens(game.countdown) !== sirens(before)) sfx.play('siren');
-	if (before > SAY_TEN_AT && game.countdown <= SAY_TEN_AT) sfx.playId(SOUND_SELF_DESTRUCT_IN_10);
-	if (before > MINE_BLOWN_AT && game.countdown <= MINE_BLOWN_AT) sfx.play('mineBlown');
+	if (left < RED_FROM) redEl.style.opacity = RED_MAX * Math.min(1, (RED_FROM - left) / RED_FROM);
+	if (left < 0) fadeEl.style.opacity = Math.min(1, -left / MINE_FADE);
+	const sirens = t => Math.floor((room.countdownTime - t) / SIREN_EVERY);
+	if (room.countdownTime - left > SIREN_AFTER && sirens(left) !== sirens(before)) sfx.play('siren');
+	if (before > SAY_TEN_AT && left <= SAY_TEN_AT) sfx.playId(SOUND_SELF_DESTRUCT_IN_10);
+	if (before > MINE_BLOWN_AT && left <= MINE_BLOWN_AT) sfx.play('mineBlown');
 	// Each number as the display shows it ("zero" as the grace second starts).
-	const secs = Math.ceil(game.countdown);
+	const secs = Math.ceil(left);
 	if (secs !== Math.ceil(before) && secs >= 0 && secs < 10) sfx.playId(SOUND_COUNTDOWN_0 + secs);
-	mineBlasts(-game.countdown);
+	mineBlasts(-left);
 }
 
 // The explosions due by `t` seconds after zero (game.mineBlasts: those so far).
@@ -959,17 +963,15 @@ function tickMineBlast(dt) {
 	(net ? toRoom : nextSector)();
 }
 
-// Offline: on to the next sector, with the score so far (all clear: none
-// if the ship was lost). `secret`: out through the secret exit, so this
-// sector's secret level (the mission's secrets) is next, if it has one;
-// after that level, the sector after this one.
+// Offline. `secret`: out through the secret exit, so this sector's secret
+// level is next (if it has one), and after it the sector after this one.
 function nextSector(secret = false) {
 	setState('loading');
 	const s = secret && !game.secret ? mission?.secrets.findIndex(x => x.from === game.depth) ?? -1 : -1;
 	game.secret = s + 1;
 	if (game.secret) { loadSector(); return; }
 	hasLevel(game.depth + 1).then(more => {
-		if (!more) { allClear(player.alive ? player.score : 0); return; }
+		if (!more) { allClear(player.score); return; }
 		game.depth++;
 		loadSector();
 	});
@@ -998,7 +1000,7 @@ let exitRun = null;
 
 // Segments from `from` to the one with the exit side, by fewest segments.
 function exitPath(from) {
-	const segs = level.segments, d = bfs(segs, segs.findIndex(s => s.exit >= 0));
+	const segs = level.segments, d = toExit(segs);
 	if (from < 0 || d[from] < 0) return null;
 	const path = [from];
 	for (let s = from; d[s] > 0;) path.push(s = segs[s].neighbors[downhill(segs, d, s)]);
@@ -1177,13 +1179,15 @@ function openingOnScreen(corners) {
 }
 // Robots are drawn only in (or next to: they reach across) segments the
 // camera can see into. Most of a level's robots are behind walls, and each
-// is many parts, each drawn on its own. `vis`: visibleSegments(), or null
-// to draw them all.
+// is many parts, each drawn on its own; only those drawn are lit and
+// flashed (Enemies._animate). `vis`: visibleSegments(), or null to draw
+// them all.
 function cullRobots(vis) {
 	for (const e of enemies.list) {
 		if (!e.mesh) continue;
 		const seg = e.segment;
 		e.mesh.visible = !vis || seg < 0 || vis.has(seg) || level.segments[seg].neighbors.some(n => n >= 0 && vis.has(n));
+		if (e.mesh.visible) enemies._animate(e, time);
 	}
 }
 
@@ -1229,8 +1233,6 @@ function controls(dt) {
 	// Destroyed, online: any click or key (but Esc and Tab) asks for another
 	// ship, once the room lets it (deathView).
 	if (net && game.state === 'dead' && time - dead.at >= RESPAWN && (input.clicked || [...input.pressed].some(k => k !== 'Escape' && k !== 'Tab' && k !== 'Pause'))) dead.back = true;
-	// Enter, all clear: the whole run again, with a fresh ship.
-	// (Online: back to the foyer.)
 }
 
 // A step's controls, from the keys and mouse (what each does: Player.update,

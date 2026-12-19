@@ -13,7 +13,7 @@ export const mapLight = { value: 1 };
 
 // `named` maps level texture names (e.g. rock001) to textures loaded from
 // files. A wall whose texture has no file is drawn in plain grey.
-// Set on walls beforehand (main.js): glow and overlayGlow, the light their
+// Set on walls beforehand (data.js): glow and overlayGlow, the light their
 // textures give off (drawn at least that bright); destroy, an overlay that
 // can be shot out: the wall gets a mesh of its own (wall.mesh); damage,
 // what touching it does (lava; collision.damageOf).

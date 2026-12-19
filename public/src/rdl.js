@@ -195,10 +195,10 @@ export const BEHAVIORS = { 0x80: 'still', 0x81: 'normal', 0x83: 'run', 0x85: 'st
 export const WALL_TYPES = ['none', 'blastable', 'door', 'illusion', 'open', 'closed'];
 // Wall flags.
 export const WALL_LOCKED = 8, WALL_AUTO = 16, WALL_ILLUSION_OFF = 32;
-// Key bits in a wall's keys.
-export const KEY_BLUE = 2, KEY_RED = 4, KEY_GOLD = 8;
-// Segment special types.
-export const SEG_ENERGY = 1, SEG_REPAIR = 2, SEG_REACTOR = 3, SEG_ROBOTMAKER = 4;
+// The keys: their bits in a wall's keys, and their powerup ids.
+export const KEYS = [{ name: 'blue', bit: 2, powerup: 4 }, { name: 'red', bit: 4, powerup: 5 }, { name: 'gold', bit: 8, powerup: 6 }];
+// Segment special types (2, a repair centre, isn't used).
+export const SEG_ENERGY = 1, SEG_REACTOR = 3, SEG_ROBOTMAKER = 4;
 // Trigger flags.
 export const TRIG_DOORS = 1, TRIG_SHIELD_DAMAGE = 2, TRIG_ENERGY_DRAIN = 4, TRIG_EXIT = 8,
 	TRIG_ONE_SHOT = 32, TRIG_MATCEN = 64, TRIG_ILLUSION_OFF = 128, TRIG_SECRET_EXIT = 256, TRIG_ILLUSION_ON = 512;

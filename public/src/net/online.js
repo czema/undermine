@@ -206,8 +206,7 @@ export class Online {
 		if (life !== this.life) {
 			this.life = life;
 			Object.assign(a, { cooldown: 0, missileCooldown: 0, flareCooldown: 0, charge: -1 });
-			placeOwn(ship, snap.you);
-			ship.quaternion.fromArray(snap.you, 9).normalize(); // (as the server reads it back: readCommand)
+			placeOwn(ship, snap.you, true);
 			ship.turnRate.set(0, 0, 0);
 			ship.spin.set(0, 0, 0);
 			shipWas.copy(ship.position);

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { atDifficulty, DEFAULT_DIFFICULTY } from './robots.js';
 import { trackAnimated } from './textures.js';
-import { ROBOT } from './player.js';
+import { ROBOT, dragRate } from './player.js';
 import { PLAYER_HIT_CLIP, PLAYER_HIT_SIZE } from './matcens.js';
 
 const MISSILE_RECOIL = 6; // units/s: the small kick of most missiles (see SECONDARIES)
@@ -16,12 +16,13 @@ const MISSILE_RECOIL = 6; // units/s: the small kick of most missiles (see SECON
 //   spread    spreadfire: three shots, this far apart (radians-ish), turning
 //             between a horizontal and a vertical fan each shot
 //   charge    fusion: hold to charge, let go to fire
+//   recoil    as SECONDARIES'
 export const PRIMARIES = [
 	{ name: 'LASER', key: 'Digit1', weapon: 0, guns: [0, 1] }, // laser levels 1-4 fire weapons 0-3; quad lasers add guns 2 and 3
 	{ name: 'VULCAN', key: 'Digit2', weapon: 11, guns: [6], ammo: true },
 	{ name: 'SPREADFIRE', key: 'Digit3', weapon: 12, guns: [6], spread: 1 / 16 },
 	{ name: 'PLASMA', key: 'Digit4', weapon: 13, guns: [0, 1] },
-	{ name: 'FUSION', key: 'Digit5', weapon: 14, guns: [0, 1], charge: true },
+	{ name: 'FUSION', key: 'Digit5', weapon: 14, guns: [0, 1], charge: true, recoil: 32, recoilSpin: 0.8 },
 ];
 //   max        most the ship can carry
 //   proximity  a bomb: left behind, goes off when a robot comes near, the
@@ -65,11 +66,10 @@ export const VULCAN_MAX = 10000, VULCAN_PICKUP = 1000; // vulcan rounds
 // damage times fusionMultiplier(seconds charged). While charging, every
 // FUSION_TICK seconds the ship is jostled (FUSION_BUMP, FUSION_JOLT), harder
 // and burning shields (FUSION_BURN) past FUSION_SAFE seconds. Firing kicks
-// the ship back (FUSION_RECOIL, FUSION_RECOIL_SPIN).
+// the ship back (its recoil: PRIMARIES).
 const FUSION_START = 2, FUSION_DRAIN = 1, FUSION_SAFE = 2;
 const FUSION_TICK = [1 / 8, 1 / 4];
 const FUSION_BUMP = 1, FUSION_JOLT = 0.2, FUSION_BURN = 2;
-const FUSION_RECOIL = 32, FUSION_RECOIL_SPIN = 0.8;
 const SOUND_FUSION_WARMUP = 34, SOUND_FUSION_OVERCHARGE = 35;
 // Up to 4 seconds of charge, 1 + seconds / 2; past that, 4 (a jump from 3,
 // as in the original).
@@ -124,7 +124,7 @@ export function weaponStats(id, w, models, d = DEFAULT_DIFFICULTY) {
 		sound: w.flash_sound || null,
 		impact: { wallClip: clipOk(w.wall_hit_vclip), robotClip: clipOk(w.robot_hit_vclip), size: w.impact_size || 2,
 			wallSound: w.wall_hit_sound || null, robotSound: w.robot_hit_sound || null },
-		bounce: !!w.bounce, drag: w.drag || 0, thrust: w.thrust || 0, light: w.light || 0, color: 0xffcc88, model: null,
+		bounce: !!w.bounce, drag: dragRate(w.drag || 0), thrust: w.thrust || 0, light: w.light || 0, color: 0xffcc88, model: null,
 		persistent: !!w.persistent, // goes on through the robots it hits (fusion)
 		mass: w.mass > 0 ? w.mass : 0, // knocks a robot it hits: its velocity x mass / the robot's mass
 	};
@@ -193,7 +193,7 @@ export class Projectiles {
 	//        clip (vclip id to draw instead of a glow; see clips),
 	//        model (a Group drawn instead, pointed along the flight), invisible (draw nothing),
 	//        impact ({ wallClip, robotClip, size, wallSound, robotSound }: its explosion, from the weapon's data),
-	//        bounce (off walls), drag (per tick, as the data's), proximity (goes off near a robot),
+	//        bounce (off walls), drag (a rate: dragRate), proximity (goes off near a robot),
 	//        children ({ stats, count }: bursts into these when it goes off),
 	//        light (the data's light: a light rides along with it),
 	//        stick (a flare: sticks to the wall it hits; see FLARE),
@@ -217,15 +217,16 @@ export class Projectiles {
 		};
 		p.object = new THREE.Group();
 		p.oriented = !!opts.model;
-		const hasClip = opts.clip !== undefined && opts.clip !== null;
-		const glow = new THREE.Sprite((hasClip && this._clipMat(opts.clip)) || this._spriteMat(opts.color));
-		glow.scale.setScalar(opts.size ?? 2);
 		if (opts.model) {
 			const m = opts.model.clone();
 			m.position.z -= modelHead(opts.model);
 			p.object.add(m);
+		} else if (!opts.invisible) {
+			const hasClip = opts.clip !== undefined && opts.clip !== null;
+			const glow = new THREE.Sprite((hasClip && this._clipMat(opts.clip)) || this._spriteMat(opts.color));
+			glow.scale.setScalar(opts.size ?? 2);
+			p.object.add(glow);
 		}
-		else if (!opts.invisible) p.object.add(glow);
 		p.object.position.copy(p.pos);
 		// Its nose, which homing shots turn apart from their velocity.
 		p.fwd = p.vel.clone().normalize();
@@ -289,7 +290,7 @@ export class Projectiles {
 			// (Homing shots fly straight at first; see HOMING_STRAIGHT.)
 			if (p.straight > 0) p.straight -= dt;
 			else if (p.homing !== null) this._steer(p, dt, enemies, ships);
-			if (p.drag) p.vel.multiplyScalar(Math.exp(-p.drag * 60 * dt));
+			if (p.drag) p.vel.multiplyScalar(Math.exp(-p.drag * dt));
 
 			// Bombs go off when a robot or another ship comes close, the ship
 			// that dropped one touches it having been clear of it, or a shot
@@ -297,8 +298,8 @@ export class Projectiles {
 			if (p.proximity) {
 				// (Not through walls or closed doors.)
 				const near = enemies.list.find(e => !e.dead && e.position.distanceTo(p.pos) < e.radius + PROX_RANGE && this.world.lineClear(p.pos, e.position))
-					|| ships.find(s => s !== p.ship && s.alive && s.position.distanceTo(p.pos) < s.reach + PROX_RANGE && this.world.lineClear(p.pos, s.position));
-				const s = p.ship, touching = !!s?.alive && ships.includes(s) && p.pos.distanceTo(s.position) < s.reach + p.radius;
+					|| ships.find(s => s !== p.ship && s.alive && s.position.distanceTo(p.pos) < s.radius + PROX_RANGE && this.world.lineClear(p.pos, s.position));
+				const s = p.ship, touching = !!s?.alive && ships.includes(s) && p.pos.distanceTo(s.position) < s.radius + p.radius;
 				if (!touching) p.armed = true;
 				const touched = touching && p.armed;
 				if (near || touched || p.detonate) { this._impact(p, p.pos, null, null, ships, enemies); this._remove(i); continue; }
@@ -517,7 +518,7 @@ export class Projectiles {
 		const near = (p.owner === 'enemy'
 			? ships.filter(s => s.alive && !s.cloaked && sees(s))
 			: [...enemies.list.filter(e => !e.dead && sees(e)),
-				...(enemies.shipTargets ? ships.filter(s => s !== p.ship && s.alive && !s.cloaked && sees(s)) : [])]).slice(0, BURST_TARGETS);
+				...(enemies.anarchy ? ships.filter(s => s !== p.ship && s.alive && !s.cloaked && sees(s)) : [])]).slice(0, BURST_TARGETS);
 		for (let k = 0; k < count; k++) {
 			const target = near.length ? near[Math.floor(this.rand() * near.length)] : false;
 			const dir = randomUnit(new THREE.Vector3(), this.rand);
@@ -645,7 +646,7 @@ export class Arsenal {
 
 		// Num Lock drops a proximity bomb, whichever secondary is selected.
 		if (cmd.bomb && this.missileCooldown <= 0) {
-			const b = SECONDARIES.findIndex(w => w.proximity), bs = this.weapons.get(SECONDARIES[b].weapon);
+			const b = PROXIMITY, bs = this.weapons.get(SECONDARIES[b].weapon);
 			if (player.secondary[b] > 0 && bs) {
 				player.secondary[b]--;
 				this.missileCooldown = bs.wait;
@@ -720,8 +721,7 @@ export class Arsenal {
 		// Let go, or out of energy: fire, and the kick.
 		this.cooldown = s.wait;
 		this._firePrimary(w, s, player, fusionMultiplier(this.charge));
-		player.velocity.addScaledVector(player.forward(_d), -FUSION_RECOIL);
-		player.jolt(FUSION_RECOIL_SPIN);
+		this._recoil(w, player, player.forward(_d));
 		this.charge = -1;
 		player.charging = false;
 	}
@@ -769,10 +769,14 @@ export class Arsenal {
 		}
 		this._flash(s, pos);
 		this._fired(s, pos);
-		if (w.recoil) {
-			player.velocity.addScaledVector(fwd, -w.recoil);
-			player.jolt(w.recoilSpin || 0);
-		}
+		this._recoil(w, player, fwd);
+	}
+
+	// Weapon `w`'s kick, if it has one (recoil: PRIMARIES, SECONDARIES), the ship facing `fwd`.
+	_recoil(w, player, fwd) {
+		if (!w.recoil) return;
+		player.velocity.addScaledVector(fwd, -w.recoil);
+		player.jolt(w.recoilSpin || 0);
 	}
 
 	_fireFlare(player, clicked) {
@@ -788,7 +792,7 @@ export class Arsenal {
 		this._fired(s, pos);
 	}
 
-	// Fired weapon `s`: its sound at `at`, and robots hear it (main.js).
+	// Fired weapon `s`: its sound at `at`, and robots hear it (room.js _fly).
 	_fired(s, at) {
 		if (s.sound) this.sfx.playFile(s.sound, at);
 		this.firedThisFrame = true;

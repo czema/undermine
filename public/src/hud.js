@@ -1,8 +1,18 @@
 // DOM overlay HUD.
 import * as THREE from 'three';
 import { PRIMARIES, SECONDARIES } from './weapons.js';
+import { KEYS } from './rdl.js';
+import { clock } from './levelutil.js';
 
 const _p = new THREE.Vector3();
+// o[k] = v (o: an element or its style), written only when it changes: each
+// write to the page costs it a style or layout pass.
+const shown = new WeakMap();
+function put(o, k, v) {
+	let was = shown.get(o);
+	if (!was) shown.set(o, was = {});
+	if (was[k] !== v) o[k] = was[k] = v;
+}
 
 // Pickup flashes (see Hud.flash): colour, and how long it takes to fade.
 const LOW_SHIELDS = 50; // under this, the shields are shown red
@@ -26,7 +36,7 @@ export class Hud {
 			message: $('message'), hurt: $('hurt'), pickup: $('pickupFlash'), fusion: $('fusionTint'), cloakGlow: $('cloakGlow'), invulnGlow: $('invulnGlow'), lock: $('lock'),
 			fps: $('fps'), countdown: $('countdown'), powers: $('powers'), kills: $('kills'), deaths: $('deaths'), clock: $('clock'),
 			crosshair: $('crosshair'), mslL: $('mslL'), mslR: $('mslR'), mslC: $('mslC'),
-			keys: ['blue', 'gold', 'red'].map(k => [k, $(`key-${k}`)]),
+			keys: KEYS.map(k => [k.name, $(`key-${k.name}`)]),
 		};
 		this.msgTimer = 0;
 		this.frames = 0; this.fpsTime = 0;
@@ -68,61 +78,60 @@ export class Hud {
 	update(dt, g) {
 		const p = g.player, e = this.el;
 		this.pickupTimer = Math.max(0, (this.pickupTimer || 0) - dt);
-		e.pickup.style.opacity = this.pickupTimer / PICKUP_FLASH_TIME;
-		e.shield.textContent = Math.ceil(p.shields);
-		e.shieldBar.style.width = Math.min(100, p.shields / 2) + '%';
+		put(e.pickup.style, 'opacity', this.pickupTimer / PICKUP_FLASH_TIME);
+		put(e.shield, 'textContent', Math.ceil(p.shields));
+		put(e.shieldBar.style, 'width', Math.min(100, p.shields / 2) + '%');
 		for (const el of [e.shield, e.shieldBar, e.shieldLabel]) el.classList.toggle('low', p.shields < LOW_SHIELDS);
-		e.energy.textContent = Math.floor(p.energy);
-		e.energyBar.style.width = Math.min(100, p.energy / 2) + '%';
+		put(e.energy, 'textContent', Math.floor(p.energy));
+		put(e.energyBar.style, 'width', Math.min(100, p.energy / 2) + '%');
 		const a = g.arsenal, pi = a.primary;
-		e.weapon.textContent = pi === 0 ? `${p.quad ? 'QUAD ' : ''}LASER ${p.laserLevel}`
+		put(e.weapon, 'textContent', pi === 0 ? `${p.quad ? 'QUAD ' : ''}LASER ${p.laserLevel}`
 			: PRIMARIES[pi].ammo ? `${PRIMARIES[pi].name} ${p.vulcanAmmo}`
-			: PRIMARIES[pi].name;
+			: PRIMARIES[pi].name);
 		// Charging the fusion cannon tints the screen purple (FUSION_TINT).
 		const c = a.charge;
-		e.fusion.style.background = c < 0 ? 'none' : `rgba(170,40,255,${(c < FUSION_TINT_SAFE ? FUSION_TINT * c / FUSION_TINT_SAFE
-			: Math.min(FUSION_TINT_MAX, FUSION_TINT + 0.05 * (c - FUSION_TINT_SAFE))).toFixed(3)})`;
-		e.secondaryName.textContent = SECONDARIES[a.secondary].name;
-		e.missiles.textContent = p.secondary[a.secondary];
+		put(e.fusion.style, 'background', c < 0 ? 'none' : `rgba(170,40,255,${(c < FUSION_TINT_SAFE ? FUSION_TINT * c / FUSION_TINT_SAFE
+			: Math.min(FUSION_TINT_MAX, FUSION_TINT + 0.05 * (c - FUSION_TINT_SAFE))).toFixed(3)})`);
+		put(e.secondaryName, 'textContent', SECONDARIES[a.secondary].name);
+		put(e.missiles, 'textContent', p.secondary[a.secondary]);
 		// Under the cross, the secondary's guns: the side it fires from next (thicker), or the centre.
 		const sw = SECONDARIES[a.secondary], pair = sw.guns.length > 1, next = sw.guns[a.missileGun % sw.guns.length];
 		const right = a.guns[next]?.x > 0;
-		e.mslC.hidden = pair; e.mslL.hidden = e.mslR.hidden = !pair;
+		put(e.mslC, 'hidden', pair); put(e.mslL, 'hidden', !pair); put(e.mslR, 'hidden', !pair);
 		e.mslL.classList.toggle('next', !right); e.mslR.classList.toggle('next', right);
 		e.crosshair.classList.toggle('out', !(p.secondary[a.secondary] > 0));
-		for (const [k, img] of e.keys) img.style.display = p.keys?.has(k) ? 'block' : 'none';
+		for (const [k, img] of e.keys) put(img.style, 'display', p.keys?.has(k) ? 'block' : 'none');
 		// The score flashes bright when it goes up (#score.flash), fading back.
 		if (p.score > this.lastScore) this.scoreFlash = 0.15;
 		this.lastScore = p.score;
 		this.scoreFlash = Math.max(0, (this.scoreFlash || 0) - dt);
 		e.score.classList.toggle('flash', this.scoreFlash > 0);
-		e.score.textContent = p.score;
-		e.sector.textContent = g.secret ? -g.secret : g.depth; // (secret levels as -1, -2, ...)
-		// Top right: this level's kills and deaths, and its time (minutes go past 59).
-		e.kills.textContent = p.kills;
-		e.deaths.textContent = p.deaths;
-		const secs = Math.floor(g.room.levelTime ?? 0), two = n => String(n).padStart(2, '0');
-		e.clock.textContent = `${two(Math.floor(secs / 60))}:${two(secs % 60)}`;
-		e.hurt.style.opacity = Math.min(1, p.hurtTimer * 2.5);
+		put(e.score, 'textContent', p.score);
+		put(e.sector, 'textContent', g.secret ? -g.secret : g.depth); // (secret levels as -1, -2, ...)
+		// Top right: this level's kills and deaths, and its time.
+		put(e.kills, 'textContent', p.kills);
+		put(e.deaths, 'textContent', p.deaths);
+		put(e.clock, 'textContent', clock(Math.floor(g.room.levelTime ?? 0)));
+		put(e.hurt.style, 'opacity', Math.min(1, p.hurtTimer * 2.5));
 		// Cloak and invulnerability: seconds left, and a pulsing glow (faster
 		// for the last POWER_ENDING seconds).
 		for (const [el, t] of [[e.cloakGlow, p.cloak], [e.invulnGlow, p.invulnerable]]) {
 			el.classList.toggle('on', t > 0 && p.alive);
 			el.classList.toggle('ending', t > 0 && t < POWER_ENDING);
 		}
-		e.powers.textContent = [p.invulnerable > 0 && `INVULNERABLE ${Math.ceil(p.invulnerable)}`, p.cloak > 0 && `CLOAKED ${Math.ceil(p.cloak)}`].filter(Boolean).join('   ');
+		put(e.powers, 'textContent', [p.invulnerable > 0 && `INVULNERABLE ${Math.ceil(p.invulnerable)}`, p.cloak > 0 && `CLOAKED ${Math.ceil(p.cloak)}`].filter(Boolean).join('   '));
 		// Self-destruct countdown, once the reactor is destroyed.
-		const live = g.counting && g.state === 'playing';
-		e.countdown.style.display = live ? 'block' : 'none';
-		if (live) e.countdown.textContent = `SELF-DESTRUCT ${Math.max(0, Math.ceil(g.countdown))}`; // (0 through the grace second)
+		const live = g.room.counting && g.state === 'playing';
+		put(e.countdown.style, 'display', live ? 'block' : 'none');
+		if (live) put(e.countdown, 'textContent', `SELF-DESTRUCT ${Math.max(0, Math.ceil(g.room.countdown))}`); // (0 through the grace second)
 
 		const t = g.arsenal.lockTarget;
 		if (t && p.alive) {
 			_p.copy(t.position).project(g.camera);
-			e.lock.style.display = 'block';
-			e.lock.style.left = ((_p.x + 1) / 2 * innerWidth) + 'px';
-			e.lock.style.top = ((1 - _p.y) / 2 * innerHeight) + 'px';
-		} else e.lock.style.display = 'none';
+			put(e.lock.style, 'display', 'block');
+			put(e.lock.style, 'left', ((_p.x + 1) / 2 * innerWidth) + 'px');
+			put(e.lock.style, 'top', ((1 - _p.y) / 2 * innerHeight) + 'px');
+		} else put(e.lock.style, 'display', 'none');
 
 		if (this.msgTimer > 0) {
 			this.msgTimer -= dt;

@@ -13,8 +13,8 @@
 // they're drawn, over EASE_IN.
 import * as THREE from 'three';
 import { TICK } from '../room.js';
-import { powerupKind } from '../levelutil.js';
-import { robotShots, shotModel, paintShip } from '../enemies.js';
+import { robotShots, shotModel, paintShip, cloakModel } from '../enemies.js';
+import { CLOAK_RAMP } from '../player.js';
 import { HOSTAGE, roomFlags, playArg, SNAPSHOT_EVERY, FAR, FAR_EVERY } from './protocol.js';
 
 const KEEP = 40; // snapshots kept to draw between (over a second)
@@ -77,7 +77,8 @@ export class Mirror {
 			this.now.robots.delete(id);
 			if (!e) continue;
 			// (Gone: destroyed. It breaks up; its explosion is an event.)
-			enemies.list.splice(enemies.list.indexOf(e), 1);
+			const i = enemies.list.indexOf(e);
+			if (i >= 0) enemies.list.splice(i, 1);
 			enemies.remove(e, true);
 			if (e === enemies.reactor) enemies.reactor = null;
 		}
@@ -119,11 +120,7 @@ export class Mirror {
 				if (p) (p.to ??= new THREE.Vector3()).fromArray(d);
 				continue;
 			}
-			const kind = s[0] === HOSTAGE ? { kind: 'hostage' } : powerupKind(s[0]);
-			if (!kind) continue;
-			pickups.spawn(kind.kind, _v.fromArray(d), {
-				...kind, powerup: s[0] === HOSTAGE ? 'hostage' : s[0], size: s[1] || undefined, up: s[2] || s[3] || s[4] ? s.slice(2) : null, id,
-			});
+			pickups.spawn(s[0] === HOSTAGE ? 'hostage' : s[0], _v.fromArray(d), { size: s[1] || undefined, up: s[2] || s[3] || s[4] ? s.slice(2) : null, id });
 		}
 		for (const id of k.pickups.gone) {
 			const i = pickups.list.findIndex(p => p.id === id);
@@ -158,7 +155,7 @@ export class Mirror {
 
 	// Each frame: robots and the other ships (copies of `model`) drawn at
 	// server tick `view`, between the snapshots around it; shots at tick
-	// `ship` (the server's now is `now`); robots, their debris and hostages
+	// `ship` (the server's now is `now`); robots' debris and hostages
 	// animated (game time `time`).
 	frame(view, now, ship, time, dt, model) {
 		const { enemies, projectiles, pickups } = this.room, snaps = this.snaps;
@@ -186,7 +183,13 @@ export class Mirror {
 				}
 				between(mesh.position, mesh.quaternion, A.ships.get(id) ?? d, d, k);
 				mesh.quaternion.multiply(TURN);
-				mesh.visible = (d[7] & 3) === 1; // (flying, and not cloaked)
+				mesh.visible = (d[7] & 1) === 1; // (flying)
+				// Cloaked (the flag's set until the cloak starts fading): faded
+				// into it and out of it over CLOAK_RAMP seconds.
+				const ud = mesh.userData, to = d[7] & 2 ? 1 : 0;
+				ud.cloak ??= 0;
+				ud.cloak = to > ud.cloak ? Math.min(to, ud.cloak + dt / CLOAK_RAMP) : Math.max(to, ud.cloak - dt / CLOAK_RAMP);
+				cloakModel(mesh, ud.cloak, time, !!(d[7] & 128));
 				const boost = !!(d[7] & 8);
 				for (const m of mesh.userData.engines) {
 					m.emissive.copy(boost ? ENGINE_BOOST : d[7] & 4 ? ENGINE_THRUST : ENGINE_REST);
@@ -209,7 +212,6 @@ export class Mirror {
 			if (speed > 0 && world.raycast(p.from.x, p.from.y, p.from.z, p.vel.x / speed, p.vel.y / speed, p.vel.z / speed, go * speed)) p.object.visible = false;
 			if (p.oriented && speed > 0) p.object.lookAt(_v.copy(p.pos).add(p.vel)); // (a stuck flare stays as it hit)
 		}
-		for (const e of enemies.list) enemies._animate(e, time);
 		enemies._updateDebris(dt);
 		for (const p of pickups.list) {
 			if (p.to) p.object.position.lerp(p.to, 1 - Math.exp(-dt / PICKUP_EASE));

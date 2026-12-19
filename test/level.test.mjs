@@ -85,8 +85,8 @@ for (const file of files) {
 		assert.equal(exits.length, 1, 'one exit side');
 		const trig = level.triggers.findIndex(t => t.flags & 8); // TRIG_EXIT
 		const side = [...level.sideTriggers].find(([, t]) => t === trig)?.[0];
-		assert.ok(side, 'an exit trigger on a side');
-		const [sg, sd] = side.split(':').map(Number);
+		assert.ok(side !== undefined, 'an exit trigger on a side');
+		const sg = Math.floor(side / 6), sd = side % 6;
 		const from = level.segments[sg].neighbors[sd];
 		assert.ok(from >= 0, 'the trigger side opens onto a segment');
 		const dist = bfs(level.segments, from);

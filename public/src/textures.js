@@ -4,7 +4,7 @@ import { ASSETS, gameData, textureTable } from './data.js';
 
 // Images flagged "supertransparent" in gamedata.json have three alpha
 // values: 255 opaque, 0 transparent (shows the texture underneath) and 1, a
-// hole through the texture underneath too (see doorMaterial in doors.js).
+// hole through the texture underneath too (see levelMaterial in world.js).
 // They skip mipmaps and smoothing, which would blend those values together.
 function toTexture(img, holes = false) {
 	const t = new THREE.Texture(img);
@@ -45,11 +45,7 @@ const holesIn = () => holeFiles ??= gameData().then(data => {
 	return files;
 });
 
-// Level textures by name, from gamedata.json's textures table (data.js
-// textureTable): a name with no entry falls back to
-// assets/textures/<name>.png. Results (including misses) are cached, so each
-// file is requested once.
-export const ANIM_FPS = 8;
+const ANIM_FPS = 8; // (an animation whose data gives no rate)
 // Animated textures. `tex` is the one handed out (materials are made with
 // it); each frame is its own texture (texs, critTexs), sent to the GPU once,
 // and the materials showing the animation (users: { holder, key }: a
@@ -191,6 +187,10 @@ export function* animationFrames() {
 	for (const a of animated) { yield* a.texs; if (a.critTexs) yield* a.critTexs; }
 }
 
+// Level textures by name, from gamedata.json's textures table (data.js
+// textureTable): a name with no entry falls back to
+// assets/textures/<name>.png. Results (including misses) are cached, so each
+// file is requested once.
 const namedCache = new Map();
 export async function loadNamedTextures(names) {
 	const unique = [...new Set(names)].filter(name => /^[A-Za-z0-9_-]+$/.test(name));

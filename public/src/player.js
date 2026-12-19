@@ -22,6 +22,9 @@ const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new TH
 
 // How fast turning knocked into the ship (spin) dies away, per second.
 const SPIN_DRAG = 4;
+// A cloak fades in over its first CLOAK_RAMP seconds and out over its last
+// (its end sound starts then).
+export const CLOAK_RAMP = 2;
 
 // Turning on the keys: TURN_SHARE of player_ship's turning rate, which the
 // keys' turning closes on at TURN_SPIN_UP per second.
@@ -31,7 +34,21 @@ const TURN_SHARE = 0.31, TURN_SPIN_UP = 5;
 const BOB_PERIOD = 1, BOB_PUSH = 18;
 
 // While touching lava its hiss plays every this many seconds (about its length).
-export const LAVA_SOUND_EVERY = 1.2;
+const LAVA_SOUND_EVERY = 1.2;
+
+// Lava (the worst damaging wall among triangles `tris`) touched for `dt`
+// seconds: the damage it does to `o`, a ship or robot, hissing at `at` (none:
+// the ship's own) every LAVA_SOUND_EVERY seconds at most.
+export function lavaBurn(world, tris, dt, o, sfx, at) {
+	o.lavaSfx = Math.max(0, (o.lavaSfx ?? 0) - dt);
+	const burn = world.damageOf(tris) * dt;
+	if (burn > 0 && o.lavaSfx === 0) { sfx?.play('lava', at); o.lavaSfx = LAVA_SOUND_EVERY; }
+	return burn;
+}
+
+// The data's drag (the fraction of speed lost each 1/64 s step) as a rate:
+// speed falls by exp(-rate x seconds).
+export const dragRate = drag => -64 * Math.log(1 - drag);
 
 // The flight controls, shared with the automap's view. steer turns `q` with
 // the mouse and keys (`turn`: the keys' turning, smoothed, kept between
@@ -90,8 +107,8 @@ export class Player {
 		this.charging = false; // charging the fusion cannon (no energy trickle meanwhile)
 		this.thrusting = false; // thrust asked for this step (online, others see its engines glow: net/mirror.js)
 		this.boosting = false;  // and with the afterburner
-		// radius (walls), reach (robots, pickups), mass, thrust, drag,
-		// turnMax, wiggle and deathClip come from gamedata (setShip).
+		// radius, mass, thrust, drag, turnMax, wiggle and deathClip come from
+		// gamedata (setShip).
 		this.mouseSensitivity = 0.00115;
 		this.invertY = false;
 		this.level = null; // set by the game
@@ -116,15 +133,15 @@ export class Player {
 	// The ship's handling and size from gamedata.json (player_ship and its
 	// model). player_ship's numbers are for physics run in steps of 1/64 s:
 	// each step adds thrust / mass to the speed (or turning), then takes the
-	// fraction `drag` off it. The same per second: a drag of -64 ln(1 - drag)
+	// fraction `drag` off it. The same per second: a drag of dragRate(drag)
 	// and a top speed of (thrust / mass)(1 - drag) / drag. Turning is in
 	// turns per second.
 	setShip(gd) {
 		const s = gd.player_ship, keep = 1 - s.drag;
 		const top = thrust => thrust / s.mass * keep / s.drag;
-		this.radius = this.reach = gd.models[s.model].radius;
+		this.radius = gd.models[s.model].radius;
 		this.mass = s.mass;
-		this.drag = -64 * Math.log(keep);
+		this.drag = dragRate(s.drag);
 		this.thrust = top(s.max_thrust) * this.drag; // top speed = thrust / drag
 		this.turnMax = top(s.max_rotthrust) * 2 * Math.PI * TURN_SHARE;
 		this.wiggle = s.wiggle;
@@ -158,7 +175,7 @@ export class Player {
 		this.cloak = 0;
 		this.invulnerable = 0;
 		this.bumped = false; // hit a wall this frame (robots hear it)
-		this._hazardSfx = 0; // throttles the lava and refuel sounds
+		this._hazardSfx = 0; // throttles the refuel sound (lava's: lavaBurn)
 		this.hostages = 0;   // on board
 		this.exited = false; // out through the exit (room.js)
 		this.secretExit = false; // and that exit was the secret one
@@ -219,11 +236,13 @@ export class Player {
 		this._hazardSfx = Math.max(0, this._hazardSfx - dt);
 		this.invuln = Math.max(0, this.invuln - dt);
 		this.bumped = false;
-		// Cloak and invulnerability run out, each with its sound.
-		for (const [k, off] of [['cloak', 'cloakOff'], ['invulnerable', 'invulnerableOff']]) {
+		// Cloak and invulnerability run out, each with its sound (the cloak's
+		// as it starts fading, CLOAK_RAMP seconds before).
+		for (const [k, off, at] of [['cloak', 'cloakOff', CLOAK_RAMP], ['invulnerable', 'invulnerableOff', 0]]) {
 			if (!(this[k] > 0)) continue;
-			this[k] = Math.max(0, this[k] - dt);
-			if (this[k] === 0 && this.alive && this.powerSounds?.[off]) sfx?.playFile(this.powerSounds[off], this.position);
+			const was = this[k];
+			this[k] = Math.max(0, was - dt);
+			if (was > at && this[k] <= at && this.alive && this.powerSounds?.[off]) sfx?.playFile(this.powerSounds[off], this.position);
 		}
 		if (!this.alive) {
 			// Drift and tumble.
@@ -278,11 +297,8 @@ export class Player {
 		if (this.level) this.segment = this.level.trackSegment(this.segment, this.position.x, this.position.y, this.position.z);
 
 		// Damaging walls: the worst one touched this frame, per second of contact.
-		const burn = world.damageOf(tris);
-		if (burn > 0 && hurtDt > 0) {
-			this.damage(burn * hurtDt, false);
-			if (this._hazardSfx === 0) { sfx?.play('lava'); this._hazardSfx = LAVA_SOUND_EVERY; }
-		}
+		const burn = hurtDt > 0 ? lavaBurn(world, tris, hurtDt, this, sfx) : 0;
+		if (burn > 0) this.damage(burn, false);
 		// Off the walls, with a small bounce.
 		const worst = slide(v, n, 1.25);
 		if (worst > BUMP_SPEED) this.bumped = true;

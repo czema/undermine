@@ -209,14 +209,15 @@ wss.on('connection', ws => {
 		if (binary) { if (page) page.game.host.send({ from: page.id, commands: new Uint8Array(data) }); return; } // (a copy)
 		let m;
 		try { m = JSON.parse(data); } catch { ws.close(1003, 'not JSON'); return; }
+		if (!m || typeof m !== 'object') return; // (null would throw in the room's thread, ending its games)
 		if (page) {
-			if (m?.say !== undefined) chat(page, m.say);
-			else if (m?.set || m?.kick !== undefined || m?.start || m?.endLevel) { if (hostOf(page.game) === page) hosting(page.game, m); }
+			if (m.say !== undefined) chat(page, m.say);
+			else if (m.set || m.kick !== undefined || m.start || m.endLevel) { if (hostOf(page.game) === page) hosting(page.game, m); }
 			else page.game.host.send({ from: page.id, m });
 			return;
 		}
-		if (m?.list) { ws.send(JSON.stringify({ games: lobby() })); return; }
-		const j = m?.join;
+		if (m.list) { ws.send(JSON.stringify({ games: lobby() })); return; }
+		const j = m.join;
 		if (!j) return;
 		const text = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
 		const name = cleanName(j.name) || 'Anonymous', guid = text(j.guid, 64), password = text(j.password, 40);

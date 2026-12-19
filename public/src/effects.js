@@ -1,5 +1,5 @@
-// Pooled additive sprites (sparks, explosions, trails) and the dynamic
-// lights of explosions and shots. The lights are only data,
+// Pooled additive sprites (sparks), vclips played once (explosions) and the
+// dynamic lights of explosions and shots. The lights are only data,
 // { position, color, intensity, distance, decay } (dynamicLights()):
 // dynlight.js lights the level with them, per pixel.
 import * as THREE from 'three';
@@ -10,6 +10,13 @@ const BOLT_RANGE = 60;
 // Flares light a wide area: linear falloff and a long reach, not a hot spot
 // (weapons.js turns their power down to match: FLARE_LIGHT_SCALE).
 const FLARE_RANGE = 180, FLARE_DECAY = 1;
+
+// Sprite `s` (or a plane) sized to radius `r` for texture `tex`: the longer
+// side of the image spans 2r.
+export function spriteSize(s, tex, r) {
+	const a = tex?.aspect || 1;
+	s.scale.set(2 * r * Math.min(1, a), 2 * r / Math.max(1, a), 1);
+}
 
 export class Effects {
 	constructor(scene, glowTexture) {
@@ -27,7 +34,7 @@ export class Effects {
 			this.free.push({ sprite: s, vel: new THREE.Vector3(), life: 0, max: 1, s0: 1, s1: 1, drag: 0, color: new THREE.Color() });
 		}
 		// One-shot vclips (robot explosions): `clips` is a Map of vclip id ->
-		// { frames: [texture], frameTime, light }, filled by main.js.
+		// { frames: [texture], frameTime, light }, filled by the room (room.js loadClips).
 		this.clips = new Map();
 		this.playing = [];
 		this.flashes = []; // lights that die away: { ...light, power, life, max }
@@ -90,14 +97,13 @@ export class Effects {
 	}
 
 	// Plays vclip `id` once at `pos`, with its sound and light; `size` is its
-	// radius (the longer side of the image spans 2 * size). `silent`: without
+	// radius (spriteSize). `silent`: without
 	// its sound. False if the clip isn't loaded.
 	playClip(id, pos, size, silent = false) {
 		const c = this.clips.get(id);
 		if (!c) return false;
 		const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: c.frames[0], transparent: true, depthWrite: false, fog: true }));
-		const a = c.frames[0].aspect || 1;
-		s.scale.set(2 * size * Math.min(1, a), 2 * size / Math.max(1, a), 1);
+		spriteSize(s, c.frames[0], size);
 		s.position.copy(pos);
 		this.scene.add(s);
 		this.playing.push({ sprite: s, clip: c, t: 0 });

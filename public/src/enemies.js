@@ -21,13 +21,14 @@
 // room (_bossRoom), decloak, and fight again. Cloaking, they hold fire.
 // Destroyed, a boss dies over BOSS_DEATH_TIME (_bossDying) before it blows up.
 import * as THREE from 'three';
-import { bfs, downhill, centroid, powerupKind } from './levelutil.js';
+import { bfs, downhill, centroid, powerupKind, clock } from './levelutil.js';
 import { loadGltf } from './gltf.js';
 import { trackAnimated } from './textures.js';
 import { gameData, ASSETS } from './data.js';
 import { PRIMARIES, SECONDARIES, LASER_LEVELS, VULCAN_MAX, VULCAN_PICKUP, ROBOT_CHILDREN, weaponStats } from './weapons.js';
 import { MODEL_DEFAULTS, DIFFICULTIES, DEFAULT_DIFFICULTY, atDifficulty } from './robots.js';
-import { LAVA_SOUND_EVERY, faceAlong, ROBOT } from './player.js';
+import { lavaBurn, dragRate, faceAlong, ROBOT, CLOAK_RAMP } from './player.js';
+import { spriteSize } from './effects.js';
 import { slide } from './collision.js';
 
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _u = new THREE.Vector3();
@@ -39,12 +40,11 @@ const _q = new THREE.Quaternion(), _box = new THREE.Box3();
 const FWD = new THREE.Vector3(0, 0, 1);
 
 // What the data doesn't give a robot: how far it can see (sight). The rest
-// stand in for data a robot's entry leaves out. Its accel (per second)
-// comes from its drag (robotData).
-const ROBOT_BASE = { hp: 30, radius: 3, speed: 34, turn: 4, sight: 150, score: 100, keepDist: 45 };
+// stand in for data a robot's entry leaves out (mass: the usual robot's).
+const ROBOT_BASE = { hp: 30, radius: 3, mass: 4, speed: 34, turn: 4, sight: 150, score: 100, keepDist: 45 };
 
 // The robots' and the reactor's shots (weaponStats, after
-// loadRobotModels), at difficulty `d` (or all); main.js loads their sprites
+// loadRobotModels), at difficulty `d` (or all); room.js loads their sprites
 // for Projectiles.
 export function robotShots(d) {
 	const shots = [...shotsById.values(), reactorData.shots].flatMap(s => d === undefined ? s : [s?.[d]]).filter(Boolean);
@@ -57,15 +57,12 @@ const DEFAULT_DEATH_CLIP = 0, DEFAULT_DEATH_SOUND = 'sounds/explode1.wav';
 // Fire timing for a robot with a weapon but no firing_wait.
 const DEFAULT_FIRING = { fireDelay: [1.5, 2.5], burst: 1 };
 
-// A robot's stats at difficulty `d`: gamedata.json's (hp, score, radius,
-// fire timing, shot) over ROBOT_BASE.
+// A robot's stats at difficulty `d`: gamedata.json's (hp, score, radius:
+// its model's, fire timing, shot) over ROBOT_BASE.
 function robotDef(robotId, d) {
-	const id = Number(robotId);
-	// size: the model's radius as shown, which explosions are scaled to.
-	const size = dataModels[modelOf(id)]?.radius * MODEL_DEFAULTS.scale;
-	const fromModel = size > 0 ? { radius: Math.round(size * 10) / 10, size } : {};
+	const id = Number(robotId), radius = dataModels[modelOf(id)]?.radius;
 	const data = dataById.get(id);
-	const def = { ...ROBOT_BASE, ...fromModel, ...data?.stats, ...data?.levels[d], ...firingById.get(id)?.[d] };
+	const def = { ...ROBOT_BASE, ...(radius > 0 && { radius }), ...data?.stats, ...data?.levels[d], ...firingById.get(id)?.[d] };
 	def.shot = shotsById.get(id)?.[d] || undefined; // none: melee
 	if (def.shot && !def.fireDelay) Object.assign(def, DEFAULT_FIRING);
 	return def;
@@ -151,9 +148,8 @@ function robotFiring(robot, d) {
 	return { fireDelay: [wait * 0.9, wait * 1.1], burst: Math.max(1, count | 0), burstGap: Math.min(0.125, wait / 2) };
 }
 
-// Prepares a loaded model: size, facing (MODEL_DEFAULTS) and self-lighting.
+// Prepares a loaded model: facing (MODEL_DEFAULTS) and self-lighting.
 function prepModel(g, glow) {
-	g.scale.setScalar(MODEL_DEFAULTS.scale);
 	g.rotation.y = MODEL_DEFAULTS.turn;
 	g.traverse(o => {
 		if (!o.isMesh) return;
@@ -171,13 +167,13 @@ function prepModel(g, glow) {
 // faces the player best, every (5 - difficulty) / 4 seconds while it can
 // see the player.
 const REACTOR_WEAPON = 6;
-const reactorData = { template: null, wreck: null, guns: [], hp: 200, size: 10, shots: null }; // (shots: by difficulty)
+const reactorData = { template: null, wreck: null, guns: [], hp: 200, radius: 10, shots: null }; // (shots: by difficulty)
 
 async function loadReactor(gd) {
 	const t = (gd.object_types || []).find(o => o.type === 'reactor');
 	if (!t) return;
 	reactorData.hp = t.strength > 0 ? t.strength : 200;
-	reactorData.size = (gd.models?.[t.id]?.radius || 10) * MODEL_DEFAULTS.scale;
+	reactorData.radius = gd.models?.[t.id]?.radius || 10;
 	reactorData.guns = (gd.reactor?.guns || []).map(g => ({ ...g, submodel: 0 }));
 	const w = gd.weapons?.[REACTOR_WEAPON];
 	if (w) reactorData.shots = robotShotsAt({}, REACTOR_WEAPON, w, gd);
@@ -185,7 +181,7 @@ async function loadReactor(gd) {
 }
 
 // Vclip ids robots explode with (and a dying boss's small explosions),
-// after loadRobotModels; main.js loads them into Effects.
+// after loadRobotModels; room.js loads them into Effects.
 export function explosionClips() {
 	return [...new Set([...[...dataById.values()].flatMap(d => [d.stats.hitClip, d.stats.deathClip]),
 		...robotShots().flatMap(s => [s.impact?.wallClip, s.impact?.robotClip]),
@@ -193,7 +189,7 @@ export function explosionClips() {
 		.filter(c => c !== null && c !== undefined && c >= 0))];
 }
 
-// Powerup ids robots may leave behind (after loadRobotModels); main.js
+// Powerup ids robots may leave behind (after loadRobotModels); room.js
 // loads their sprites.
 export function dropPowerups() {
 	return [...new Set([...dataById.values()].map(d => d.stats.contains)
@@ -253,10 +249,9 @@ function robotData(gd, ids) {
 				...(robot.boss > 0 && { dyingSound: BOSS_DYING_SOUNDS[robot.boss] ?? null }),
 				lighting: robot.lighting > 0 ? robot.lighting : 0, // the light it gives off (main.js)
 				...(robot.mass > 0 && { mass: robot.mass }), // how hard shots knock it (Enemy.damage)
-				// drag: per tick, 60 ticks a second. Its velocity closes on the
-				// one it wants at that rate (accel); it slows its debris too.
-				drag: robot.drag > 0 ? robot.drag : 0,
-				accel: (robot.drag > 0 ? robot.drag : 0) * 60,
+				// Its velocity closes on the one it wants at its drag's rate
+				// (dragRate), and its debris slows at it.
+				drag: dragRate(robot.drag > 0 ? robot.drag : 0),
 			},
 		});
 		// Robots it can leave behind need their data and models too.
@@ -384,7 +379,7 @@ class Enemy {
 		this.flash = 0.12;
 		// A shot's momentum (its velocity x the weapon's mass) knocks it by
 		// that over its own mass (gamedata.json robots' mass), as the original.
-		if (impulse) this.velocity.addScaledVector(impulse, 1 / (this.def.mass > 0 ? this.def.mass : DEFAULT_ROBOT_MASS));
+		if (impulse) this.velocity.addScaledVector(impulse, 1 / this.def.mass);
 		if (this.hp <= 0 && !this.def.boss) this.dead = true; // (a boss dies slowly: _bossDying)
 	}
 }
@@ -399,7 +394,8 @@ export class Enemies {
 		this.debris = []; // pieces of destroyed robots (_breakUp)
 		this.reactor = null; // the live reactor, if any
 		this.ships = []; // the room's ships in play (update)
-		this.shipTargets = false; // anarchy: ships are targets too (bestTarget), set by the room
+		this.anarchy = false; // set by the room: ships are targets too (bestTarget), and robots score nothing
+		this._live = []; // (update's separation)
 		this.difficulty = DEFAULT_DIFFICULTY; // (DIFFICULTIES' index: the room's)
 		this.flow = null;
 		this.flowTimer = 0;
@@ -422,10 +418,7 @@ export class Enemies {
 	spawn(pos, robotId, { up = null, forward = null, contains = null, segment = -1, behavior = 'normal', station = null } = {}, id = ++this.lastId) {
 		const t = template(modelOf(robotId));
 		if (!t) { console.warn(`robot ${robotId} has no model; not spawned`); return null; }
-		const mesh = fromTemplate(t);
-		addGuns(mesh, gunsById.get(robotId));
-		const e = new Enemy(mesh, pos, this.rand, robotDef(robotId, this.difficulty));
-		e.id = id;
+		const e = this._add(t, gunsById.get(robotId), pos, robotDef(robotId, this.difficulty), id), mesh = e.mesh;
 		e.robotId = robotId;
 		e.contains = contains;
 		e.segment = e.homeSeg = segment;
@@ -443,6 +436,19 @@ export class Enemies {
 		};
 		if (up && forward) faceAlong(mesh.quaternion, _v.fromArray(forward), _w.fromArray(up));
 		else mesh.quaternion.setFromAxisAngle(_v.set(0, 1, 0), this.rand() * Math.PI * 2);
+		// Hidden (main.js's cullRobots), its many parts' matrices aren't worked
+		// out each frame. (Guns' getWorldPosition and _breakUp's
+		// updateWorldMatrix work theirs out when they need them.)
+		mesh.updateMatrixWorld = function (force) { if (this.visible) THREE.Object3D.prototype.updateMatrixWorld.call(this, force); };
+		return e;
+	}
+
+	// A robot (or the reactor) from model template `t`, with gun points `guns`, in the scene.
+	_add(t, guns, pos, def, id) {
+		const mesh = fromTemplate(t);
+		addGuns(mesh, guns);
+		const e = new Enemy(mesh, pos, this.rand, def);
+		e.id = id;
 		this.scene.add(mesh);
 		this.list.push(e);
 		return e;
@@ -480,16 +486,16 @@ export class Enemies {
 	_safeHit(e, at, by) {
 		if (!by || this.time - (by.safeToldAt ?? -Infinity) < SAFE_TELL_EVERY) return;
 		by.safeToldAt = this.time;
-		const left = Math.ceil(e.safeLeft), two = n => String(n).padStart(2, '0'); // (Infinity: for good)
-		by.hud?.message(`REACTOR INVULNERABLE${left < Infinity ? `<small>FOR ${two(Math.floor(left / 60))}:${two(left % 60)}</small>` : ''}`, 1.5);
+		const left = Math.ceil(e.safeLeft); // (Infinity: for good)
+		by.hud?.message(`REACTOR INVULNERABLE${left < Infinity ? `<small>FOR ${clock(left)}</small>` : ''}`, 1.5);
 		this.sfx.play('doorHit', at ?? e.position);
 	}
 
 	// A shot hitting a robot: its explosion_vclip at the hit point, 3/8 of
-	// its size, as in the original.
+	// its radius, as in the original.
 	_hitExplosion(e, at) {
 		if (e.def.hitClip === null || e.def.hitClip === undefined) return;
-		this.effects.playClip(e.def.hitClip, at, (e.def.size ?? e.radius) * 3 / 8);
+		this.effects.playClip(e.def.hitClip, at, e.radius * 3 / 8);
 		if (e.def.hitSound) this.sfx.playFile(e.def.hitSound, at);
 	}
 
@@ -510,33 +516,23 @@ export class Enemies {
 			if (c.type === 'robot') {
 				const r = this.spawn(at, c.id);
 				if (r) r.segment = e.segment;
-			} else if (c.type === 'powerup') {
-				const k = powerupKind(c.id);
-				if (k && (authored || k.kind !== 'key')) this.pickups.spawn(k.kind, at, { ...k, powerup: c.id, life: POWERUP_LIFE });
-			}
+			} else if (c.type === 'powerup' && (authored || powerupKind(c.id)?.kind !== 'key')) this.pickups.spawn(c.id, at, { life: POWERUP_LIFE });
 		}
 	}
 
 	// The level's reactor (level.reactor): { segment, position, up, forward }.
 	spawnReactor(r, id = ++this.lastId) {
 		if (!reactorData.template) { console.warn('the reactor has no model; not spawned'); return null; }
-		const mesh = fromTemplate(reactorData.template);
-		addGuns(mesh, reactorData.guns);
-		const def = {
-			hp: reactorData.hp, radius: reactorData.size, size: reactorData.size, score: 0, sight: Infinity,
+		const e = this._add(reactorData.template, reactorData.guns, _v.fromArray(r.position), {
+			hp: reactorData.hp, radius: reactorData.radius, mass: ROBOT_BASE.mass, score: 0, sight: Infinity,
 			shot: reactorData.shots?.[this.difficulty], burst: 1, deathClip: DEFAULT_DEATH_CLIP, deathSound: DEFAULT_DEATH_SOUND,
-		};
-		const e = new Enemy(mesh, _v.fromArray(r.position), this.rand, def);
-		e.id = id;
+		}, id);
 		e.reactor = true;
 		e.segment = r.segment;
 		e.onHit = (at, by) => { if (e.safe) this._safeHit(e, at, by); };
-		faceAlong(mesh.quaternion, _v.fromArray(r.forward), _w.fromArray(r.up));
-		mesh.updateMatrixWorld(true);
-		this.scene.add(mesh);
-		this.list.push(e);
-		this.reactor = e;
-		return e;
+		faceAlong(e.mesh.quaternion, _v.fromArray(r.forward), _w.fromArray(r.up));
+		e.mesh.updateMatrixWorld(true);
+		return (this.reactor = e);
 	}
 
 	_reactorThink(e, dt) {
@@ -562,13 +558,12 @@ export class Enemies {
 	}
 
 	// Enemy most aligned with `dir` from `from`, within range and visible
-	// (not cloaked, nor a boss fading out or in). In anarchy (shipTargets),
-	// the other ships in play count too, but for `self`.
+	// (not cloaked, nor a boss fading out or in). In anarchy, the other ships
+	// in play count too, but for `self`.
 	bestTarget(from, dir, minDot, range, self = null) {
 		let best = null, bestDot = minDot;
-		const ships = this.shipTargets ? this.ships.filter(s => s !== self && s.alive) : [];
-		for (const e of [...this.list, ...ships]) {
-			if (e.dead || e.def?.cloaked || e.cloak > 0) continue;
+		for (const list of [this.list, this.anarchy ? this.ships : []]) for (const e of list) {
+			if (e === self || e.dead || e.alive === false || e.def?.cloaked || e.cloak > 0) continue; // (alive: a ship's)
 			_w.subVectors(e.position, from);
 			const d = _w.length();
 			if (d > range || d < 1e-3) continue;
@@ -603,17 +598,19 @@ export class Enemies {
 			this.flow = bfs(this.level.segments, ships.map(s => s.segment), this._pass);
 		}
 
-		for (const e of this.list) {
-			if (e.dead) continue;
-			if (ships.length) this._think(e, dt, time);
-			else this._animate(e, time);
-		}
+		if (ships.length) for (const e of this.list) if (!e.dead) this._think(e, dt);
 
-		// Separation between robots.
-		for (let i = 0; i < this.list.length; i++) {
-			const a = this.list[i];
-			for (let j = i + 1; j < this.list.length; j++) {
-				const b = this.list[j];
+		// Separation between robots: in order along x, each against those
+		// ahead of it near enough along x to touch it (big: the largest radius).
+		const live = this._live;
+		let big = 0;
+		live.length = 0;
+		for (const e of this.list) if (!e.dead) { live.push(e); big = Math.max(big, e.radius); }
+		live.sort((a, b) => a.position.x - b.position.x);
+		for (let i = 0; i < live.length; i++) {
+			const a = live[i];
+			for (let j = i + 1; j < live.length && live[j].position.x - a.position.x < a.radius + big; j++) {
+				const b = live[j];
 				_v.subVectors(b.position, a.position);
 				const d = _v.length(), min = a.radius + b.radius;
 				if (d < min && d > 1e-4) {
@@ -628,8 +625,8 @@ export class Enemies {
 		for (let i = this.list.length - 1; i >= 0; i--) {
 			const e = this.list[i];
 			if (!e.dead) continue;
-			// The model gives way to its death vclip, 2.5 x its size as in the original.
-			this.effects.playClip(e.def.deathClip ?? DEFAULT_DEATH_CLIP, e.position, (e.def.size ?? e.radius) * 2.5);
+			// The model gives way to its death vclip, 2.5 x its radius as in the original.
+			this.effects.playClip(e.def.deathClip ?? DEFAULT_DEATH_CLIP, e.position, e.radius * 2.5);
 			this.sfx.playFile(e.def.deathSound || DEFAULT_DEATH_SOUND, e.position);
 			this._leave(e);
 			this.list.splice(i, 1);
@@ -642,7 +639,7 @@ export class Enemies {
 			// Its points go to the ship whose shot hit it last (or the one it was
 			// after); none in anarchy, where the score is ships destroyed (room.js).
 			const by = e.hitBy ?? e.target ?? this.ships[0];
-			if (by && !this.noScore) by.score += e.def.score;
+			if (by && !this.anarchy) by.score += e.def.score;
 			// The last boss destroyed (a boss level has no reactor): as the reactor's destruction.
 			if (e.def.boss && !this.reactor && !this.list.some(o => o.def.boss && !o.dead)) this.onReactorDestroyed?.();
 		}
@@ -667,7 +664,8 @@ export class Enemies {
 	// tumbles where it was, the others fly off in random directions (plus
 	// DEBRIS_INHERIT of its velocity). All blow up after DEBRIS_LIFE.
 	_breakUp(e) {
-		e.mesh.updateMatrixWorld(true);
+		cloakModel(e.mesh, 0, 0); // (a cloaked robot's pieces are seen as themselves)
+		e.mesh.updateWorldMatrix(false, true); // (not updateMatrixWorld: skipped while hidden)
 		const nodes = [];
 		e.mesh.traverse(o => { if (/^submodel_\d+$/.test(o.name)) nodes.push(o); });
 		for (const node of nodes) {
@@ -712,7 +710,7 @@ export class Enemies {
 				this.debris.splice(i, 1);
 				continue;
 			}
-			d.velocity.multiplyScalar(Math.exp(-d.def.drag * 60 * dt));
+			d.velocity.multiplyScalar(Math.exp(-d.def.drag * dt));
 			d.normals.length = 0; d.tris.length = 0;
 			// Walls: it bounces off, losing some speed.
 			if (this.world.moveSphere(p, d.velocity.x * dt, d.velocity.y * dt, d.velocity.z * dt, d.radius * 0.5, d.normals, d.tris)) {
@@ -768,15 +766,15 @@ export class Enemies {
 		return (e.target = best ?? ships[0]);
 	}
 
-	_think(e, dt, time) {
+	_think(e, dt) {
 		const def = e.def;
 		e.flash = Math.max(0, e.flash - dt);
 		e.contactCooldown -= dt;
-		if (e.reactor) { this._reactorThink(e, dt); this._animate(e, time); return; }
+		if (e.reactor) { this._reactorThink(e, dt); return; }
 		e.segment = this.level.trackSegment(e.segment, e.position.x, e.position.y, e.position.z);
 		if (e.homeSeg < 0) e.homeSeg = e.segment;
-		if (def.boss && e.hp <= 0) { this._bossDying(e, dt); this._animate(e, time); return; }
-		if (e.hold > 0) { e.hold -= dt; this._animate(e, time); return; } // just made by a matcen
+		if (def.boss && e.hp <= 0) { this._bossDying(e, dt); return; }
+		if (e.hold > 0) { e.hold -= dt; for (const s of this.ships) this._pushShip(e, s); return; } // just made by a matcen
 
 		const player = this._target(e);
 		const toP = _v.subVectors(player.position, e.position);
@@ -817,7 +815,7 @@ export class Enemies {
 		else if (e.alerted && player.alive) faceTarget = this._unseenMove(e, desired, blind);
 		else faceTarget = this._goHome(e, desired) ? this._travelFace(e) : null; // at home
 
-		const k = 1 - Math.exp(-def.accel * dt);
+		const k = 1 - Math.exp(-def.drag * dt);
 		e.velocity.x += (desired.x - e.velocity.x) * k;
 		e.velocity.y += (desired.y - e.velocity.y) * k;
 		e.velocity.z += (desired.z - e.velocity.z) * k;
@@ -826,13 +824,9 @@ export class Enemies {
 		const tris = e._tris; tris.length = 0;
 		this.world.moveSphere(e.position, e.velocity.x * dt, e.velocity.y * dt, e.velocity.z * dt, e.radius, n, tris);
 
-		// Damaging walls (lava): the worst one touched, per second of contact,
-		// as for the player.
-		const burn = this.world.damageOf(tris);
-		e.lavaSfx = Math.max(0, (e.lavaSfx || 0) - dt);
+		const burn = lavaBurn(this.world, tris, dt, e, this.sfx, e.position);
 		if (burn > 0) {
-			if (e.lavaSfx === 0) { this.sfx.play('lava', e.position); e.lavaSfx = LAVA_SOUND_EVERY; }
-			e.hp -= burn * dt;
+			e.hp -= burn;
 			e.flash = Math.max(e.flash, 0.05);
 			if (e.hp <= 0 && !def.boss) e.dead = true;
 		}
@@ -847,7 +841,7 @@ export class Enemies {
 
 		// ---- ramming / bumping the ships
 		// A melee robot closing to strike.
-		if (def.melee && def.attackSound && player.alive && e.position.distanceTo(player.position) < e.radius + player.reach + ATTACK_SOUND_RANGE && e.contactCooldown <= 0 && !e.attackHeard) {
+		if (def.melee && def.attackSound && player.alive && e.position.distanceTo(player.position) < e.radius + player.radius + ATTACK_SOUND_RANGE && e.contactCooldown <= 0 && !e.attackHeard) {
 			e.attackHeard = true;
 			this.sfx.playFile(def.attackSound, e.position);
 		}
@@ -881,9 +875,6 @@ export class Enemies {
 				}
 			}
 		}
-
-		// ---- hit flash, cloak shimmer
-		this._animate(e, time);
 	}
 
 	// The ship touching robot `e` is pushed out of it, and knocked away if
@@ -891,14 +882,14 @@ export class Enemies {
 	// _u the way from the robot to the ship.
 	_pushShip(e, player) {
 		_u.subVectors(player.position, e.position);
-		const d = _u.length(), min = e.radius + player.reach;
+		const d = _u.length(), min = e.radius + player.radius;
 		if (!player.alive || d >= min || d <= 1e-4) return null;
 		_u.divideScalar(d);
 		player.position.addScaledVector(_u, min - d);
 		const closing = e.velocity.dot(_u) - player.velocity.dot(_u);
 		// An elastic knock: the heavier the robot is than the ship, the harder;
 		// the ship takes SHIP_KNOCK of it (the robot its own in full).
-		const m = e.def.mass > 0 ? e.def.mass : DEFAULT_ROBOT_MASS;
+		const m = e.def.mass;
 		if (closing > 0) player.velocity.addScaledVector(_u, closing * 2 * m / (m + player.mass) * SHIP_KNOCK);
 		return closing;
 	}
@@ -939,7 +930,7 @@ export class Enemies {
 
 	// A small explosion (FIREBALL_CLIP, `size` across) somewhere on the robot.
 	_smallFireball(e, size, sound) {
-		const at = _a.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar((e.def.size ?? e.radius) / 2).add(e.position);
+		const at = _a.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(e.radius / 2).add(e.position);
 		this.effects.playClip(FIREBALL_CLIP, at, size / 2, true);
 		if (sound) this.sfx.playId(FIREBALL_SOUND, at);
 	}
@@ -1174,7 +1165,7 @@ export class Enemies {
 	}
 
 	// Fires one shot; false (nothing fired) if no gun can see the player, or
-	// holdFire is set (main.js: the mine's last second).
+	// holdFire is set (room.js: the countdown's last seconds).
 	// `at`: shoot at this point instead (a cloaked ship's last noise).
 	_shoot(e, player, dist, at = null) {
 		if (this.holdFire) return false;
@@ -1213,23 +1204,16 @@ export class Enemies {
 		return true;
 	}
 
-	// (Each step; online, each frame: net/mirror.js.)
+	// Each frame it's drawn (main.js cullRobots).
 	_animate(e, time) {
 		if (this.headless) return;
 		const ud = e.mesh.userData;
 		// Hit: lit up white. Otherwise its own glow, plus the light where it is.
 		if (e.flash > 0) for (const m of ud.hull) m.emissive.setScalar(1);
 		else this._lightHull(ud.hull, ud.hullGlow, e.position);
-		// A cloaked robot: all but invisible, a faint shimmer (plainer when
-		// hit). A boss fades between that and solid (e.cloak).
-		const cloak = e.def.cloaked ? 1 : e.cloak;
-		if (cloak > 0) for (const m of ud.hull) {
-			if (!m.transparent) { m.transparent = true; m.depthWrite = false; m.needsUpdate = true; }
-			const shimmer = CLOAK_OPACITY * (0.6 + 0.4 * Math.sin(time * 7 + (e.phase || 0))) + (e.flash > 0 ? 0.25 : 0);
-			m.opacity = 1 + (shimmer - 1) * cloak;
-		} else if (ud.hull[0]?.transparent) for (const m of ud.hull) {
-			m.transparent = false; m.depthWrite = true; m.opacity = 1; m.needsUpdate = true;
-		}
+		// A cloaked robot (cloakModel; a hit starts its flicker again); a boss
+		// fades in and out of it (e.cloak).
+		cloakModel(e.mesh, e.def.cloaked ? 1 : e.cloak, time, e.flash > 0);
 	}
 
 	clear() {
@@ -1269,20 +1253,52 @@ const SEE_SOUND_AFTER = 4;
 const ATTACK_SOUND_RANGE = 10;
 // How much of a robot's knock a ship it bumps into takes.
 const SHIP_KNOCK = 0.25;
-// A robot with no mass in the data is knocked about as one of this mass (the usual robot's).
-const DEFAULT_ROBOT_MASS = 4;
 // A destroyed robot's pieces (_breakUp): speed DEBRIS_SPEED (units/s) plus
 // DEBRIS_INHERIT x the robot's velocity, slowed by its drag; DEBRIS_BOUNCE of
 // their speed kept off a wall; spin DEBRIS_SPIN (rad/s; the body BODY_SPIN x
 // that); they blow up after DEBRIS_LIFE seconds, DEBRIS_BLAST x their radius.
 const DEBRIS_SPEED = [15, 40], DEBRIS_INHERIT = 0.25, DEBRIS_BOUNCE = 0.5;
 const DEBRIS_SPIN = [6, 20], BODY_SPIN = 0.5, DEBRIS_LIFE = [0.4, 1.4], DEBRIS_BLAST = 1.2;
-// Cloaked robots' opacity, at most.
-const CLOAK_OPACITY = 0.12;
+// A cloaked model is drawn untextured, black, its opacity flickering
+// between CLOAK_MIN and CLOAK_MAX (CLOAK_FLICKER radians a second).
+const CLOAK_MIN = 0.1, CLOAK_MAX = 0.23, CLOAK_FLICKER = 7;
+export const cloakMaterial = () => new THREE.MeshBasicMaterial({ color: 0, transparent: true, depthWrite: false });
+
+// Draws `obj` cloaked `amount` (0-1) of the way. Fading in (0 to 1), it's
+// itself, going from solid to CLOAK_MIN opacity; cloaked (1), a black copy
+// whose opacity flickers between CLOAK_MIN and CLOAK_MAX, from CLOAK_MAX
+// (again when `hit` starts); fading out (1 to 0), itself again, from where
+// the flicker was to solid.
+export function cloakModel(obj, amount, time, hit = false) {
+	const ud = obj.userData;
+	let c = ud.cloakLook;
+	if (amount > 0 && !c) {
+		// (A random start, so cloaked things don't flicker together.)
+		c = ud.cloakLook = { black: cloakMaterial(), meshes: [], start: time - Math.random() * 2 * Math.PI / CLOAK_FLICKER, from: CLOAK_MIN, hit: false };
+		obj.traverse(o => { if (o.isMesh) c.meshes.push({ o, own: o.material, fade: Object.assign(o.material.clone(), { transparent: true, depthWrite: false }) }); });
+	}
+	if (!c) return;
+	if (!(amount > 0)) {
+		for (const m of c.meshes) { m.o.material = m.own; m.fade.dispose(); }
+		c.black.dispose();
+		ud.cloakLook = null;
+		return;
+	}
+	if (hit && !c.hit) c.start = time;
+	c.hit = hit;
+	if (amount >= 1) {
+		c.black.opacity = c.from = CLOAK_MIN + (CLOAK_MAX - CLOAK_MIN) * (0.5 + 0.5 * Math.cos((time - c.start) * CLOAK_FLICKER));
+		for (const m of c.meshes) m.o.material = c.black;
+	} else for (const m of c.meshes) {
+		m.o.material = m.fade;
+		m.fade.opacity = 1 + (c.from - 1) * amount;
+		m.fade.emissive?.copy(m.own.emissive); // (lit, and hit flashes, on its own: _animate)
+	}
+}
 // Bosses: seconds fighting, fading out (and in) and unseen after teleporting;
 // how far from home (in segments) their room reaches, and how far they keep
 // clear of the ship (beyond their radius) when they teleport.
-const BOSS_FIGHT_TIME = 5, BOSS_FADE_TIME = 1, BOSS_HIDDEN_TIME = 1.5;
+const BOSS_FIGHT_TIME = 5, BOSS_FADE_TIME = CLOAK_RAMP, BOSS_HIDDEN_TIME = 1.5;
 const BOSS_ROOM = 6, BOSS_GAP = 30;
 // A destroyed boss: seconds it takes to die, and how long before the end its
 // dying sound starts; small explosions a second on it before that (twice as
@@ -1350,19 +1366,18 @@ const PICKUP = {
 };
 
 // Seconds a powerup dropped in play (by a robot) lasts before it
-// dematerializes (Pickups.goneClip, set by main.js). Those a destroyed ship
-// spews (room.js) stay for good, and fly: slowed by DROP_DRAG (per tick, 60
-// ticks a second), bouncing off walls, at rest below DROP_REST units/s.
+// dematerializes (Pickups.goneClip, set by the room). Those a destroyed ship
+// spews (room.js) stay for good, and fly: slowed by DROP_DRAG (the original's
+// powerup drag), bouncing off walls, at rest below DROP_REST units/s.
 const POWERUP_LIFE = 5 * 60;
-const DROP_DRAG = 0.0078125, DROP_REST = 0.1;
+const DROP_DRAG = dragRate(1 / 128), DROP_REST = 0.1;
 const _normals = [];
 
 // A unit square facing +z, for pickups that stand a fixed way up.
 const STAND_PLANE = new THREE.PlaneGeometry(1, 1);
 
 // Pickups draw as billboard sprites: `clips` is a Map of powerup id ->
-// { tex, size, light } (see loadPowerupClips() in main.js). One with no
-// clip isn't placed.
+// { tex, size, light } (room.js loadClips). One with no clip isn't placed.
 export class Pickups {
 	constructor(scene, effects, sfx, clips) {
 		Object.assign(this, { scene, effects, sfx, clips });
@@ -1373,33 +1388,32 @@ export class Pickups {
 		this.viewer = null; // the ship whose view it's drawn for (hostages face it; main.js)
 	}
 
-	// `powerup` is the level's powerup id; `amount` multiplies the effect;
-	// `label` replaces the usual message.
-	// `slot`, `count`: which weapon and how many, for weapon pickups.
-	// `size`: its radius, if not its clip's. `up` ([x,y,z]): it faces the ship
-	// with its top this way, whatever the ship's roll (hostages); otherwise
-	// it's a plain sprite, upright on screen. `life`: seconds before it
-	// dematerializes (those dropped in play); for good if not given. `vel`:
+	// Powerup `powerup` (the level's powerup id, or 'hostage': levelutil.js
+	// powerupKind) placed at `pos`; null if it's none we know, or has no
+	// sprite. `size`: its radius, if not its clip's. `up` ([x,y,z]): it faces
+	// the ship with its top this way, whatever the ship's roll (hostages);
+	// otherwise it's a plain sprite, upright on screen. `life`: seconds before
+	// it dematerializes (those dropped in play); for good if not given. `vel`:
 	// it flies (drift), from this velocity. `ammo`: vulcan rounds in it, if
 	// not the usual. `id`: its own (online, the server's).
-	spawn(kind, pos, { powerup, amount = 1, label, key, slot, count, size, up = null, life = Infinity, vel = null, ammo, id = ++this.lastId } = {}) {
+	spawn(powerup, pos, { size, up = null, life = Infinity, vel = null, ammo, id = ++this.lastId } = {}) {
 		// (this.sounds, set by the room: powerup id -> its gamedata.json hit_sound.)
-		const clip = this.clips.get(powerup);
-		if (!clip) { console.warn(`powerup ${powerup} has no sprite; not placed`); return; }
+		const item = powerupKind(powerup), clip = this.clips.get(powerup);
+		if (!item || !clip) return null;
 		if (!this.spriteMats.has(clip.tex)) this.spriteMats.set(clip.tex, trackAnimated(new THREE.SpriteMaterial({ map: clip.tex, transparent: true, alphaTest: 0.5 })));
 		let s;
 		if (up) {
 			if (!this.standMats.has(clip.tex)) this.standMats.set(clip.tex, trackAnimated(new THREE.MeshBasicMaterial({ map: clip.tex, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide })));
 			s = new THREE.Mesh(STAND_PLANE, this.standMats.get(clip.tex));
 		} else s = new THREE.Sprite(this.spriteMats.get(clip.tex));
-		// `size` is the radius: the longer side of the image spans 2 * size.
-		const a = clip.tex?.aspect || 1;
 		const r = size ?? clip.size;
-		s.scale.set(2 * r * Math.min(1, a), 2 * r / Math.max(1, a), 1);
+		spriteSize(s, clip.tex, r);
 		s.position.copy(pos);
 		this.scene.add(s);
 		// light: what it gives off (gamedata.json light; main.js lights it).
-		this.list.push({ id, kind, object: s, up: up && new THREE.Vector3().fromArray(up).normalize(), size, radius: r, amount, label, key, slot, count, powerup, light: clip.light || 0, life, vel: vel?.clone() ?? null, ammo });
+		const p = { amount: 1, ...item, id, object: s, up: up && new THREE.Vector3().fromArray(up).normalize(), size, radius: r, powerup, light: clip.light || 0, life, vel: vel?.clone() ?? null, ammo };
+		this.list.push(p);
+		return p;
 	}
 
 	// `ships`: the room's ships in play. onPickup(ship, kind, label, item, flash).
@@ -1414,9 +1428,10 @@ export class Pickups {
 			}
 			if (p.vel) this.drift(p, dt);
 			this.face(p);
-			const ship = ships.find(s => s.alive && p.object.position.distanceTo(s.position) < s.reach + p.radius);
-			const got = ship && PICKUP[p.kind].apply(ship, p.amount, p);
-			if (!got) continue;
+			// (The first ship touching it that can take it.)
+			let got = false;
+			const ship = ships.find(s => s.alive && p.object.position.distanceTo(s.position) < s.radius + p.radius && (got = PICKUP[p.kind].apply(s, p.amount, p)));
+			if (!ship) continue;
 			const sound = this.sounds?.get(p.powerup); // its hit_sound
 			if (sound) this.sfx.playFile(sound, ship.position);
 			else this.sfx.play('pickup', ship.position);
@@ -1428,7 +1443,7 @@ export class Pickups {
 
 	// One flying (spewed by a ship), each step (this.world: the room's).
 	drift(p, dt) {
-		p.vel.multiplyScalar(Math.exp(-DROP_DRAG * 60 * dt));
+		p.vel.multiplyScalar(Math.exp(-DROP_DRAG * dt));
 		_normals.length = 0;
 		this.world.moveSphere(p.object.position, p.vel.x * dt, p.vel.y * dt, p.vel.z * dt, p.radius, _normals);
 		slide(p.vel, _normals, 2); // (off the wall as fast as into it)

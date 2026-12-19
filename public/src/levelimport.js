@@ -101,9 +101,9 @@ export function importLevel(data) {
 
 	// Doors (and blastable, illusion and closed walls): one per opening,
 	// with a side facing into each segment.
-	const doors = [], doorAt = new Map(); // 'seg:side' -> door id
+	const doors = [], doorAt = new Map(); // segment * 6 + side -> door id
 	for (const [key, a] of doorSides) {
-		if (doorAt.has(key)) continue;
+		if (doorAt.has(a.segment * 6 + a.dir)) continue;
 		const b = doorSides.get(partner.get(key));
 		const sides = b ? [a, b] : [a];
 		const types = sides.map(x => x.rec.type);
@@ -113,13 +113,13 @@ export function importLevel(data) {
 		const radius = Math.max(...a.corners.map(c => Math.hypot(c[0] - center[0], c[1] - center[1], c[2] - center[2])));
 		const id = doors.length;
 		doors.push({ id, type, clip, hp: Math.max(...sides.map(x => x.rec.hp)), center, radius, sides: sides.map(({ rec, ...x }) => x) });
-		for (const x of sides) doorAt.set(`${x.segment}:${x.dir}`, id);
+		for (const x of sides) doorAt.set(x.segment * 6 + x.dir, id);
 	}
 	const triggers = data.triggers || [];
-	// Triggers by the side they sit on (fired by flying through it, or by
-	// shooting it).
+	// Triggers by the side they sit on (segment * 6 + side; fired by flying
+	// through it, or by shooting it).
 	const sideTriggers = new Map();
-	for (const w of data.wallInfo || []) if (w.trigger >= 0 && triggers[w.trigger]) sideTriggers.set(`${w.segment}:${w.side}`, w.trigger);
+	for (const w of data.wallInfo || []) if (w.trigger >= 0 && triggers[w.trigger]) sideTriggers.set(w.segment * 6 + w.side, w.trigger);
 
 	// Spatial hash of segment bounds for segmentAt.
 	const CELL = 40;

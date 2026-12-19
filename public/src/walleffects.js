@@ -26,7 +26,7 @@ export class WallEffects {
 		this.level = level; this.world = world; this.effects = effects; this.sfx = sfx;
 		this.loops = [
 			...level.walls.filter(w => w.sound).map(w => ({ file: w.sound, at: centroid(w.corners), handle: null })),
-			// Sides doors.js draws (a fan on a closed wall): main.js sets their sound.
+			// Sides doors.js draws (a fan on a closed wall): data.js sets their sound.
 			...level.doors.filter(d => d.sound).map(d => ({ file: d.sound, at: d.center, handle: null })),
 		];
 	}

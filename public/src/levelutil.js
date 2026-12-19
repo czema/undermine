@@ -1,6 +1,7 @@
 // Small level helpers: seeded random numbers, path distances between
-// segments, powerup kinds and face geometry. Pure JS so it can be tested in
-// node.
+// segments, powerup kinds, mm:ss and face geometry. Pure JS so it can be
+// tested in node.
+import { KEYS } from './rdl.js';
 
 export function mulberry32(seed) {
 	let a = seed >>> 0;
@@ -15,15 +16,14 @@ export function mulberry32(seed) {
 
 // What picking up a level powerup does, by powerup id (gamedata.json's
 // powerups table): one of our pickup kinds, with an amount multiplier or a
-// label. Ids not listed (unused slots) are left out of the level.
+// label. Ids not listed (unused slots) are left out of the level. Hostages
+// are picked up as one too: 'hostage'.
 const POWERUP_KINDS = {
 	0: { kind: 'shield', amount: 2 },          // extra life
 	1: { kind: 'energy' },
 	2: { kind: 'shield' },
 	3: { kind: 'laser', label: 'LASER BOOSTED' },
-	4: { kind: 'key', key: 'blue', label: 'BLUE KEY' },
-	5: { kind: 'key', key: 'red', label: 'RED KEY' },
-	6: { kind: 'key', key: 'gold', label: 'GOLD KEY' },
+	...Object.fromEntries(KEYS.map(k => [k.powerup, { kind: 'key', key: k.name, label: `${k.name.toUpperCase()} KEY` }])),
 	// Weapons: slot is the PRIMARIES or SECONDARIES index (weapons.js).
 	10: { kind: 'secondary', slot: 0, count: 1, label: 'CONCUSSION MISSILE' },
 	11: { kind: 'secondary', slot: 0, count: 4, label: '4 CONCUSSION MISSILES' },
@@ -40,8 +40,12 @@ const POWERUP_KINDS = {
 	22: { kind: 'vulcanAmmo', label: 'VULCAN AMMO' },
 	23: { kind: 'cloak', label: 'CLOAKING DEVICE' },
 	25: { kind: 'invulnerable', label: 'INVULNERABILITY' },
+	hostage: { kind: 'hostage', label: 'HOSTAGE RESCUED' },
 };
 export function powerupKind(id) { return POWERUP_KINDS[id] || null; }
+
+// Whole seconds `s` as mm:ss (minutes go past 59).
+export const clock = s => [Math.floor(s / 60), s % 60].map(n => String(n).padStart(2, '0')).join(':');
 
 // Path distance (in segments) from `from` (a segment, or a list of them: to
 // the nearest) to every segment; -1 if unreachable. `pass(segment, side)`,
@@ -62,6 +66,8 @@ export function bfs(segments, from, pass = null) {
 	}
 	return dist;
 }
+// Those to the segment with the exit side.
+export const toExit = (segments, pass = null) => bfs(segments, segments.findIndex(s => s.exit >= 0), pass);
 
 // The side of segment `seg` to take down distance field `d` (from bfs): to
 // the neighbour nearest the field's start, if it's nearer than `seg` (`up`:

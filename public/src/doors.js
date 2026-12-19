@@ -2,7 +2,7 @@
 //
 // Each entry of level.doors (see levelimport.js) is one opening between two
 // segments, drawn as a quad on each side and blocking with two collision
-// triangles (door.tris, added by buildWorld). Animations come from
+// triangles (door.tris, added by collision.js levelCollision). Animations come from
 // gamedata.json's wall_anims: "tmap1" ones replace the side's texture; the
 // rest replace its overlay, drawn over the side's own texture.
 //
@@ -28,7 +28,7 @@ import { loadFrameTexture, alphaAt } from './textures.js';
 import { rotateOverlayUv, levelMaterial, quadMesh } from './world.js';
 import { faceNormal } from './levelutil.js';
 import {
-	WALL_LOCKED, WALL_AUTO, WALL_ILLUSION_OFF, KEY_BLUE, KEY_RED, KEY_GOLD,
+	WALL_LOCKED, WALL_AUTO, WALL_ILLUSION_OFF, KEYS,
 	TRIG_DOORS, TRIG_SHIELD_DAMAGE, TRIG_ENERGY_DRAIN, TRIG_EXIT, TRIG_ONE_SHOT, TRIG_MATCEN, TRIG_ILLUSION_OFF, TRIG_SECRET_EXIT, TRIG_ILLUSION_ON,
 } from './rdl.js';
 
@@ -37,7 +37,6 @@ const MSG_EVERY = 1.5;   // seconds between "locked" messages for one door
 // A blastable wall (a hostage door) goes in this many explosions of vclip
 // BLAST_CLIP, each half to 0.8 of its size.
 const BLAST_COUNT = 3, BLAST_CLIP = 0;
-const KEYS = [[KEY_BLUE, 'blue', 'BLUE'], [KEY_RED, 'red', 'RED'], [KEY_GOLD, 'gold', 'GOLD']];
 
 const _p = new THREE.Vector3(), _q = new THREE.Vector3();
 // Door states, numbered for pages online (netState).
@@ -58,7 +57,6 @@ export class Doors {
 		this.list = [];
 		this.byTri = new Map();
 		this.usedTriggers = new Set();
-		this.lastSeg = -1;
 	}
 
 	async _build(named, gd) {
@@ -99,7 +97,7 @@ export class Doors {
 
 	// The door on side `side` of segment `seg`, if any.
 	_at(seg, side) {
-		const id = this.level.doorAt.get(`${seg}:${side}`);
+		const id = this.level.doorAt.get(seg * 6 + side);
 		return id === undefined ? null : this.list[id];
 	}
 
@@ -170,7 +168,7 @@ export class Doors {
 		const side = this._sideFacing(d, pos);
 		let why = null;
 		if (side.flags & WALL_LOCKED && !d.unlocked) why = 'DOOR LOCKED';
-		else for (const [bit, key, name] of KEYS) if (side.keys & bit && !ship?.keys.has(key)) why = `${name} KEY REQUIRED`;
+		else for (const k of KEYS) if (side.keys & k.bit && !ship?.keys.has(k.name)) why = `${k.name.toUpperCase()} KEY REQUIRED`;
 		if (why) {
 			if (d.msgTimer <= 0) { ship?.hud?.message(why, 1.5); this.sfx.play('doorHit', d.center); d.msgTimer = MSG_EVERY; }
 			return;
@@ -216,7 +214,7 @@ export class Doors {
 			return d.def.type === 'door' || d.def.type === 'blastable';
 		}
 		const wall = this.collision.wallOfTri?.(tri);
-		const trig = wall && this.level.sideTriggers.get(`${wall.segment}:${wall.dir}`);
+		const trig = wall && this.level.sideTriggers.get(wall.segment * 6 + wall.dir);
 		if (trig !== undefined && trig !== null) this.fire(trig, p.ship, true);
 	}
 
@@ -285,7 +283,7 @@ export class Doors {
 			const seg = s.segment;
 			if (seg >= 0 && seg !== s.lastSeg && s.lastSeg >= 0) {
 				const k = this.level.segments[s.lastSeg].neighbors.indexOf(seg);
-				const trig = k >= 0 ? this.level.sideTriggers.get(`${s.lastSeg}:${k}`) : undefined;
+				const trig = k >= 0 ? this.level.sideTriggers.get(s.lastSeg * 6 + k) : undefined;
 				if (trig !== undefined && s.alive) this.fire(trig, s);
 			}
 			if (seg >= 0) s.lastSeg = seg;

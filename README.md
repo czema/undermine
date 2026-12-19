@@ -194,11 +194,8 @@ reload once it's back.
 - `game.net.stats`, in the console, counts the bytes and the corrections
   the server made to the ship.
 - The server logs to its console and to `server/server.log` (local time; not in
-  git): games made and their passwords, ships joining and leaving, every
-  feed line, and every 10 seconds, for each ship that had any, network
-  trouble: stalls (no commands from its page for 200 ms or more), commands
-  dropped, the fewest and most waiting, snapshots held back; and a rooms
-  thread waking 50 ms or more late. The online test writes to it too.
+  git): games made and their passwords, ships joining and leaving, and every
+  feed line. The online test writes to it too.
 
 On the web server, the game server runs as a service (`node --watch
 server/main.js`, in the project's folder), IIS serves `public/`, and IIS
@@ -342,7 +339,7 @@ hostages are lost with the ship.
 | `src/player.js` | Ship flight: quaternion rotation, inertia, and wall slide/bounce. Turning is per frame (`turn`); flight is per step, from the step's command (`update`). |
 | `src/weapons.js` | Projectiles for both sides. Each step tests the swept path against walls and target spheres. Also the player's arsenal, run from the step's command. |
 | `src/enemies.js` | Robot models, AI, and pickups. Robots fight when they can see you. Otherwise each acts on its behaviour from the level (still, normal, run or station), finding its way along the segment graph. |
-| `src/robots.js`, `src/matcens.js` | What the robot data doesn't say (model scale, glow), and matcens. |
+| `src/robots.js`, `src/matcens.js` | What the robot data doesn't say (model facing, glow), and matcens. |
 | `src/effects.js` | Pooled sprites for sparks and explosions, and the lights of explosions, shots and flares. |
 | `src/dynlight.js` | Dynamic lighting: those lights and glowing robots and powerups, added per pixel in the walls' and doors' shaders (no three.js lights). |
 | `src/doors.js` | Doors, blastable, illusion and closed walls, and triggers (see Levels). |
@@ -354,7 +351,7 @@ hostages are lost with the ship.
 | `src/audio.js` | Sound effects, from the sound files `gamedata.json` lists. |
 | `src/hud.js`, `src/input.js`, `src/main.js` | HUD (and online the feed), input, and the page: the game loop, drawing, and how a sector looks and sounds (menus, countdown, exit flight, mine blast). The game runs in fixed steps, 60 a second, each from one command (`readCommand`); the camera is drawn between the last two steps. Offline the page runs the room itself; online a step is the ship's flight, sent to the server, and the page joins the game its address names. |
 | `src/room.js` | A running level, stepped in fixed ticks: its ships (each flown by its pilot's commands), robots, shots, doors, matcens, pickups, the reactor's countdown and the exit, under co-op or anarchy rules (`RULES`). Its random numbers come from its seed. It runs in the page offline and on the server online, one for each game; there its sounds, effects and HUD messages become events sent to the pages. |
-| `src/net/protocol.js` | The messages between a page and the server, all in binary but the lobby's and the feed's: commands up, two to a message; snapshots down: what changed of the ship's own state, what changed in the room since the last one (positions in 16 bits across the level), and the events (sound file names and messages sent once, then by number). Robots over 300 units from the ship are sent an eighth as often. |
+| `src/net/protocol.js` | The messages between a page and the server, all in binary but the lobby's and the feed's: commands up, two to a message; snapshots down: what changed of the ship's own state, what changed in the room since the last one (positions in 16 bits across the level), and the events (sound file names and messages sent once, then by number). Robots over 250 units from the ship are sent an eighth as often. |
 | `src/net/mirror.js` | Online, the page's room kept as the server's from its snapshots, in the same lists the room keeps offline, so it's drawn the same way. Robots and the other ships are drawn 100 ms behind, between snapshots; shots fly on to the ship's own time, ahead of the server's: the page's own fired shots give way to the server's, and others' new ones ease in from the gun. |
 | `src/net/online.js` | The page's side of online play: the connection, the ship flown and its guns fired at once and corrected from snapshots, and the lag simulator. |
 | `server/main.js`, `server/rooms.js`, `server/env.js` | The game server (Node). `main.js`: WebSockets at `/play`, the lobby (the games: who hosts them, who may join), and for local development the game's files. `rooms.js`: the games' rooms, run by the clock in worker threads (one per core but the main one's; `WORKERS=0`: in the main one), each new game on the thread with fewest; their snapshots and the sector's end, the network diagnostics, and (for now) the dummy ships. `env.js` lets the game's modules run in Node: it maps `three`, and reads assets and PNGs (pngjs) from disk. |
@@ -404,7 +401,7 @@ can start the next level after 7 seconds, not before, and both go on to it.
 ## Adding things
 
 - **A new robot.** Add it to `gamedata.json`'s `robots` table (and its model
-  to `models`) and place it in a level. How it's drawn (scale, glow) goes in
+  to `models`) and place it in a level. How it's drawn (glow) goes in
   `MODEL_DEFAULTS` in `src/robots.js` if the default doesn't suit.
 - **A new weapon.** Add an entry to `PRIMARIES` in `weapons.js`, with a `key`
   to select it.

@@ -6,10 +6,9 @@
 // This file holds only what the data doesn't say.
 
 // How every robot model is shown:
-//   scale  size multiplier
 //   turn   radians about the vertical axis, so the model's front faces +z
 //   glow   self-lighting, 0-1: how much of its own colour it shows unlit
-export const MODEL_DEFAULTS = { scale: 1, turn: Math.PI, glow: 0.5 };
+export const MODEL_DEFAULTS = { turn: Math.PI, glow: 0.5 };
 
 // The difficulties: which column of the data's per-difficulty values
 // (robot speed, turning, fire timing, weapon speed and damage; not shield or
