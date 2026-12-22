@@ -510,9 +510,24 @@ addEventListener('keydown', e => {
 });
 function saveGame() {
 	if (loading || !['playing', 'paused'].includes(game.state) || !player.alive) return;
-	localStorage.setItem(SAVE_KEY, toJSON({ mission: mission.id, depth: game.depth, secret: game.secret, difficulty: room.difficulty, level: room.name, room: saveRoom(room, pilot) }));
+	const text = toJSON({ mission: mission.id, depth: game.depth, secret: game.secret, difficulty: room.difficulty, level: room.name, room: saveRoom(room, pilot) });
+	localStorage.setItem(SAVE_KEY, text);
 	say('GAME SAVED');
+	// To paste into another browser's console: it's saved there and put back.
+	gzip(text).then(b64 => console.log(`game.paste('${b64}')`));
 }
+game.paste = async b64 => {
+	if (net) return;
+	localStorage.setItem(SAVE_KEY, await gunzip(b64));
+	restoreGame();
+};
+async function gzip(text) {
+	const bytes = new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+	let s = '';
+	for (const b of bytes) s += String.fromCharCode(b);
+	return btoa(s);
+}
+const gunzip = b64 => new Response(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
 async function restoreGame() {
 	const text = localStorage.getItem(SAVE_KEY);
 	if (!text || game.state === 'loading') return;
