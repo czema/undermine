@@ -319,6 +319,7 @@ The importer (`src/levelimport.js`) handles the rest:
 | Any key or click | Online: another ship, once destroyed (after 4 seconds) |
 | Esc | Pause (the ready screen); again, resume |
 | Pause | Pause; again, resume |
+| F2 / F3 | Offline: save the game in the browser (one save) / put it back, from any screen |
 | Enter | PLAY, on the setup and ready screens; play again after the last sector; online, chat (in the waiting room too) |
 | ` (hold) | Online: the scoreboard |
 | H / N / L / B | Debug, with the debug setting checked (online, in a debug game): hitboxes / no-clip / full loadout / (online) add a dummy ship. DEBUG shows beside the keys. |

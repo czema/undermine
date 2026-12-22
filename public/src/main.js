@@ -18,6 +18,7 @@ import { Hud } from './hud.js';
 import { Hitboxes } from './hitboxes.js';
 import { Automap } from './automap.js';
 import { MATCEN_LIGHT } from './matcens.js';
+import { saveRoom, restoreRoom, toJSON, fromJSON } from './savegame.js';
 
 const params = new URLSearchParams(location.search);
 // The player's settings, kept in the browser: the mission and level picked
@@ -497,6 +498,41 @@ addEventListener('keydown', e => {
 	e.preventDefault(); // (not a focused button's click too)
 	play();
 });
+
+// Offline, F2 saves the game in the browser (one save, over the last) and F3
+// puts it back, from any screen (savegame.js).
+const SAVE_KEY = 'undermine-save';
+addEventListener('keydown', e => {
+	if (net || !['F2', 'F3'].includes(e.code) || e.target.type === 'text') return;
+	e.preventDefault(); // (F3 is the browser's find)
+	if (e.repeat) return;
+	if (e.code === 'F2') saveGame(); else restoreGame();
+});
+function saveGame() {
+	if (loading || !['playing', 'paused'].includes(game.state) || !player.alive) return;
+	localStorage.setItem(SAVE_KEY, toJSON({ mission: mission.id, depth: game.depth, secret: game.secret, difficulty: room.difficulty, level: room.name, room: saveRoom(room, pilot) }));
+	say('GAME SAVED');
+}
+async function restoreGame() {
+	const text = localStorage.getItem(SAVE_KEY);
+	if (!text || game.state === 'loading') return;
+	const save = fromJSON(text);
+	setState('loading');
+	mission = await missionData(save.mission).catch(() => null);
+	Object.assign(game, { depth: save.depth, secret: save.secret });
+	room.difficulty = save.difficulty;
+	exitRun = mineRun = null;
+	dead.active = false;
+	await loadSector();
+	if (!room.level || room.name !== save.level) return; // (loadSector has said why)
+	restoreRoom(room, pilot, save.room);
+	wasCounting = room.counting; // (the reactor's destruction isn't played again)
+	lastCountdown = room.countdown;
+	game.mineBlasts = 0;
+	shipWas.copy(player.position);
+	placeCamera();
+	say('GAME RESTORED');
+}
 
 // Chat (online): Enter opens the box under the feed, in the waiting room too
 // (not on the pause screen, where Enter is PLAY); Enter sends the line, Esc
