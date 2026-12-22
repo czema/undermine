@@ -1,7 +1,7 @@
 // Live game test: drive headless Chromium over CDP. It loads a page, runs a
 // steps file, and prints the page's console output; steps can take screenshots.
 //
-//   node test/cdp.mjs https://chet.us/projects/undermine/ test/steps-example.mjs
+//   node test/cdp.mjs https://undermine.win/ test/steps-example.mjs
 //
 // A steps file exports `async function ({ evaluate, shot, sleep })`:
 // evaluate(expr) runs JS in the page and returns its value, shot(name) saves a

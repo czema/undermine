@@ -378,7 +378,7 @@ export class Room {
 		this.projectiles.lag = 0;
 		if (this.rules === 'anarchy') this._usedUp(s, powers, had);
 		if (!s.alive) return;
-		if (p.arsenal.firedThisFrame) this.enemies.noise(s.position, FIRE_NOISE, s);
+		if (p.arsenal.firedThisFrame || s.charging) this.enemies.noise(s.position, FIRE_NOISE, s); // (a charging fusion is heard as gunfire)
 		if (s.bumped) this.enemies.noise(s.position, BUMP_NOISE, s);
 	}
 

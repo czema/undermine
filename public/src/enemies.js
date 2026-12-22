@@ -1309,9 +1309,10 @@ const BOSS_FIREBALLS = 16, FIREBALL_SOUND = 31;
 export const FIREBALL_CLIP = 2;
 const BOSS_DYING_SOUNDS = { 1: 185, 2: 186 };
 
-// A cloaked ship can't be seen, but robots that hear it (gunfire, a wall
-// bump) fire at where the noise came from for HEARD_FIRE_TIME seconds, less
-// accurately: their aim wanders within a box BLIND_SPREAD units across.
+// A cloaked ship can't be seen, but robots that hear it (gunfire, a fusion
+// charging, a wall bump) fire at where the noise came from for
+// HEARD_FIRE_TIME seconds, less accurately: their aim wanders within a box
+// BLIND_SPREAD units across.
 const HEARD_FIRE_TIME = 3;
 const BLIND_SPREAD = 8;
 
