@@ -112,7 +112,7 @@ export class Sfx {
 		if (!file) return;
 		const gain = this.ctx.createGain();
 		gain.gain.value = MUSIC_VOLUME;
-		gain.connect(this.ctx.destination);
+		gain.connect(this._musicOut());
 		const h = this.track = { file, gain, src: null, stopped: false, stop: () => { h.stopped = true; h.src?.stop(); gain.disconnect(); } };
 		this._buffer(file).then(buf => {
 			if (!buf || h.stopped) return;
@@ -122,6 +122,19 @@ export class Sfx {
 			s.connect(gain);
 			s.start();
 		});
+	}
+
+	// Where the music goes: muted while the window doesn't have the focus
+	// (it plays on, unheard; the sounds don't).
+	_musicOut() {
+		if (this.musicOut) return this.musicOut;
+		const out = this.musicOut = this.ctx.createGain();
+		out.gain.value = document.hasFocus() ? 1 : 0;
+		out.connect(this.ctx.destination);
+		const to = v => () => out.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
+		addEventListener('focus', to(1));
+		addEventListener('blur', to(0));
+		return out;
 	}
 
 	// The music fading out over `seconds` (it's still the one playing).
