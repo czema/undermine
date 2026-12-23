@@ -16,7 +16,7 @@ function put(o, k, v) {
 
 // Pickup flashes (see Hud.flash): colour, and how long it takes to fade.
 const LOW_SHIELDS = 50; // under this, the shields are shown red
-const PICKUP_FLASH = { shield: 'rgba(60,130,255,.75)', energy: 'rgba(255,215,50,.75)', weapon: 'rgba(60,240,90,.75)' };
+const PICKUP_FLASH = { shield: 'rgba(60,130,255,.75)', energy: 'rgba(255,215,50,.75)', weapon: 'rgba(60,240,90,.75)', red: 'rgba(255,50,40,.75)' };
 const PICKUP_FLASH_TIME = 0.5;
 const POWER_ENDING = 3; // cloak's and invulnerability's glows pulse faster for their last seconds
 const FEED_LINES = 8, FEED_SECONDS = 20;
@@ -32,7 +32,7 @@ export class Hud {
 			shield: $('shield'), shieldBar: $('shieldBar'), shieldLabel: $('shieldLabel'),
 			energy: $('energy'), energyBar: $('energyBar'),
 			weapon: $('weapon'), missiles: $('missiles'), secondaryName: $('secondaryName'),
-			score: $('score'), sector: $('sector'),
+			score: $('score'), sector: $('sector'), hostages: $('hostages'), hostagesLine: $('hostagesLine'),
 			message: $('message'), hurt: $('hurt'), pickup: $('pickupFlash'), fusion: $('fusionTint'), cloakGlow: $('cloakGlow'), invulnGlow: $('invulnGlow'), lock: $('lock'),
 			fps: $('fps'), countdown: $('countdown'), powers: $('powers'), kills: $('kills'), deaths: $('deaths'), clock: $('clock'),
 			crosshair: $('crosshair'), mslL: $('mslL'), mslR: $('mslR'), mslC: $('mslC'),
@@ -65,7 +65,7 @@ export class Hud {
 	}
 
 	// A brief coloured flash at the screen's edges for a pickup: 'shield'
-	// (blue), 'energy' (yellow) or 'weapon' (green).
+	// (blue), 'energy' (yellow), 'weapon' (green) or 'red' (the red key).
 	flash(kind) {
 		const color = PICKUP_FLASH[kind];
 		if (!color) return;
@@ -108,6 +108,8 @@ export class Hud {
 		e.score.classList.toggle('flash', this.scoreFlash > 0);
 		put(e.score, 'textContent', p.score);
 		put(e.sector, 'textContent', g.secret ? -g.secret : g.depth); // (secret levels as -1, -2, ...)
+		put(e.hostagesLine, 'hidden', !p.hostages); // (shown with some on board)
+		put(e.hostages, 'textContent', p.hostages);
 		// Top right: this level's kills and deaths, and its time.
 		put(e.kills, 'textContent', p.kills);
 		put(e.deaths, 'textContent', p.deaths);

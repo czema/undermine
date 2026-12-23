@@ -23,6 +23,7 @@ export const SOUND_IDS = {
 };
 export const SOUND_COUNTDOWN_0 = 100; // the countdown's last seconds, 100 + seconds left (0-9)
 const MAX_COPIES = 2; // of one sound file playing at once (playFile)
+const MUSIC_VOLUME = 0.3; // (the sounds' master is 0.5)
 
 export class Sfx {
 	constructor() {
@@ -98,6 +99,37 @@ export class Sfx {
 			h.src = s;
 		});
 		return h;
+	}
+
+	// Music: sound file `file` looping from its start, in place of the one
+	// before (null: none; the same: it plays on). It has its own volume
+	// (MUSIC_VOLUME), not the master's, so stopAll leaves it playing. Nothing
+	// before audio is unlocked; a file that won't load is silence.
+	music(file) {
+		if (!this.ctx || file === (this.track?.file ?? null)) return;
+		this.track?.stop();
+		this.track = null;
+		if (!file) return;
+		const gain = this.ctx.createGain();
+		gain.gain.value = MUSIC_VOLUME;
+		gain.connect(this.ctx.destination);
+		const h = this.track = { file, gain, src: null, stopped: false, stop: () => { h.stopped = true; h.src?.stop(); gain.disconnect(); } };
+		this._buffer(file).then(buf => {
+			if (!buf || h.stopped) return;
+			const s = h.src = this.ctx.createBufferSource();
+			s.buffer = buf;
+			s.loop = true;
+			s.connect(gain);
+			s.start();
+		});
+	}
+
+	// The music fading out over `seconds` (it's still the one playing).
+	fadeMusic(seconds) {
+		const g = this.track?.gain.gain, now = this.ctx?.currentTime;
+		if (!g) return;
+		g.setValueAtTime(g.value, now);
+		g.linearRampToValueAtTime(0, now + seconds);
 	}
 
 	// A sound file (path relative to assets/), quieter with distance. At most

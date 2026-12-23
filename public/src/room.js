@@ -286,11 +286,12 @@ export class Room {
 	// weapons if `carry` and it's still flying (made it out of the last
 	// sector); a new ship otherwise.
 	_place(p, carry) {
-		const s = p.ship, level = this.level;
+		const s = p.ship, level = this.level, a = p.arsenal;
 		const keep = carry && s.alive ? {
 			shields: Math.max(100, s.shields), energy: Math.max(100, s.energy), primaries: [...s.primaries], secondary: [...s.secondary],
 			laserLevel: s.laserLevel, quad: s.quad, vulcanAmmo: s.vulcanAmmo,
 		} : null;
+		const selected = keep && { primary: a.primary, secondary: a.secondary }; // (the weapons picked, kept too)
 		s.setShip(this.gd);
 		s.level = level;
 		const starts = level.starts.length ? level.starts : [level.start];
@@ -298,10 +299,10 @@ export class Room {
 		if (keep) Object.assign(s, keep);
 		s.keys = this.keys;
 		s.powerSounds = this.powerSounds;
-		const a = p.arsenal;
 		a.projectiles = this.projectiles;
 		a.rand = this.rand;
 		a.reset();
+		if (selected) Object.assign(a, selected);
 		a.setData(this.weapons.weapons, this.weapons.guns);
 		a.onMessage = this.env.headless ? null : text => s.hud?.message(text, 1.5); // (a page online shows its own)
 		p.commands.length = 0;

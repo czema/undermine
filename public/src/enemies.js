@@ -109,7 +109,7 @@ export function paintShip(mesh, n, gd) {
 		const m = o.material = o.material.clone();
 		shipImages.get(own).then(img => {
 			m.map = m.map.clone(); // (a copy shares its image: given its own)
-			m.map.source = new THREE.Source(img);
+			m.map.source = new THREE.TextureSource(img);
 			m.map.needsUpdate = true;
 		}, err => console.warn(`${own}: ${err.message}`));
 	});
@@ -1332,9 +1332,11 @@ const topUp = (o, key, max, add) => {
 };
 
 // Picking one up plays its gamedata.json hit_sound (Pickups.sounds).
-// flash: the screen flash it gives (Hud.flash): shield, energy or weapon.
+// flash: the screen flash it gives (Hud.flash): shield, energy or weapon; a
+// key's is its colour's (KEY_FLASH).
 // apply returns false if it can't be taken (it stays), or 'energy' if it was
 // taken as energy instead (a weapon the ship already has).
+const KEY_FLASH = { blue: 'shield', gold: 'energy', red: 'red' };
 const PICKUP = {
 	shield: { color: 0x4488ff, flash: 'shield', apply: (p, n = 1) => topUp(p, 'shields', 200, 15 * n) },
 	energy: { color: 0xffdd33, flash: 'energy', apply: (p, n = 1) => topUp(p, 'energy', 200, 15 * n) },
@@ -1437,7 +1439,7 @@ export class Pickups {
 			if (sound) this.sfx.playFile(sound, ship.position);
 			else this.sfx.play('pickup', ship.position);
 			this.effects.sparks(p.object.position, null, PICKUP[p.kind].color, 10, 20);
-			onPickup?.(ship, p.kind, p.label, p, got === 'energy' ? 'energy' : PICKUP[p.kind].flash);
+			onPickup?.(ship, p.kind, p.label, p, got === 'energy' ? 'energy' : PICKUP[p.kind].flash ?? KEY_FLASH[p.key]);
 			this.remove(i);
 		}
 	}

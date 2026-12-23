@@ -195,6 +195,7 @@ function warmTextures() {
 async function loadSector() {
 	loading = true;
 	sfx.stopAll(); // the last sector's sounds end with it
+	levelMusic = null;
 	mapLight.value = 1; // and its countdown's dimming (dimLights)
 	// Offline it starts as soon as it's loaded (the ready screen if the
 	// mouse isn't held by then). Online the waiting room shows while it
@@ -271,8 +272,37 @@ async function loadSector() {
 	fadeEl.style.opacity = 0;
 	redEl.style.opacity = 0;
 	hud.update(0, game); // the new ship's readings, behind the title screen
+	musicOf(room.name);
 	loading = false;
 	setState(net ? 'title' : input.locked || testing ? 'playing' : 'paused');
+}
+
+// Music (assets/music, uploaded with server/files.js), each frame as the
+// page is: intro.ogg on the foyer, the setup screen and an online game's
+// waiting room before it starts; end.ogg in the waiting room after that, and
+// at the end; exit.ogg through the exit (the ride out of the mine: 5 to 13
+// seconds, by its shaft, its last 2 the music fading: MUSIC_FADE);
+// otherwise the level's, levelNN.ogg (levelMusic), NN its number in its
+// mission (01, 02, ...; the secret levels after the last). As it was while
+// a sector loads offline. A file that isn't there is silence.
+const MUSIC_FADE = 2; // seconds the music fades out over, before the next sector (the exit, the mine destroyed)
+let levelMusic = null;
+function music() {
+	const s = game.state;
+	if (s === 'loading') return;
+	const file = s === 'intro' || s === 'setup' || s === 'room' && roomNow?.forming ? 'intro'
+		: s === 'room' || s === 'complete' ? 'end'
+		: s === 'exiting' ? 'exit'
+		: levelMusic;
+	sfx.music(file && `music/${file}.ogg`);
+}
+// The level's music (levelMusic) for level `name`.
+async function musicOf(name) {
+	const m = await missionData(name.split('/')[0]).catch(() => null);
+	if (!m || room.name !== name) return; // (another level since)
+	const i = m.levels.indexOf(name), secret = m.secrets.findIndex(s => s.level === name);
+	const n = i >= 0 ? i + 1 : secret >= 0 ? m.levels.length + secret + 1 : 0;
+	levelMusic = n ? `level${String(n).padStart(2, '0')}` : null;
 }
 
 // Online, the level loaded (the title state): the ship waits at its start,
@@ -510,7 +540,7 @@ addEventListener('keydown', e => {
 });
 function saveGame() {
 	if (loading || !['playing', 'paused'].includes(game.state) || !player.alive) return;
-	const text = toJSON({ mission: mission.id, depth: game.depth, secret: game.secret, difficulty: room.difficulty, level: room.name, room: saveRoom(room, pilot) });
+	const text = toJSON({ mission: mission.id, depth: game.depth, secret: game.secret, difficulty: room.difficulty, level: room.name, room: saveRoom(room, pilot), seen: [...automap.seen] });
 	localStorage.setItem(SAVE_KEY, text);
 	say('GAME SAVED');
 	// To paste into another browser's console: it's saved there and put back.
@@ -541,6 +571,7 @@ async function restoreGame() {
 	await loadSector();
 	if (!room.level || room.name !== save.level) return; // (loadSector has said why)
 	restoreRoom(room, pilot, save.room);
+	automap.see(save.seen ?? []); // (the automap's segments seen: none in an older save)
 	wasCounting = room.counting; // (the reactor's destruction isn't played again)
 	lastCountdown = room.countdown;
 	game.mineBlasts = 0;
@@ -757,6 +788,7 @@ let still = false;
 function frame(now) {
 	requestAnimationFrame(frame);
 	timer.update(now); // (the frame's own time: steadier than the time now)
+	music();
 	if (STILL.includes(game.state)) {
 		if (!still) renderer.clear();
 		still = true;
@@ -1007,6 +1039,7 @@ function tickMineBlast(dt) {
 	run.t += dt;
 	fadeEl.style.opacity = Math.min(1, run.t / MINE_FADE);
 	mineBlasts(run.t);
+	quieten(run, run.t, MINE_FADE + MINE_HOLD);
 	if (run.t < MINE_FADE + MINE_HOLD) return;
 	// Black: on to the next sector, with a fresh ship (the room lost this
 	// one); online, the waiting room.
@@ -1145,10 +1178,18 @@ function flyExit(dt) {
 	if (run.fade >= 0) fadeExit(run, dt);
 }
 
+// The music fading out (once, on `run`) over the last MUSIC_FADE seconds to `end`.
+function quieten(run, t, end) {
+	if (run.quiet || t < end - MUSIC_FADE) return;
+	run.quiet = true;
+	sfx.fadeMusic(MUSIC_FADE);
+}
+
 // To black, then the next sector (online, the waiting room).
 function fadeExit(run, dt) {
 	run.fade += dt;
 	fadeEl.style.opacity = Math.min(1, run.fade / EXIT_FADE);
+	quieten(run, run.fade, EXIT_FADE + EXIT_HOLD);
 	if (run.fade >= EXIT_FADE + EXIT_HOLD) { exitRun = null; net ? toRoom() : nextSector(player.secretExit); }
 }
 
