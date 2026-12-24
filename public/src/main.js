@@ -1072,7 +1072,6 @@ function allClear(score) {
 // Flying through the exit door (its exit trigger) hands the ship to the
 // autopilot, which flies a smooth curve through the corridor's openings to
 // the mine's exit side, while the last segments explode and the screen fades.
-const EXIT_SPEED = 55;    // autopilot speed, units per second
 const EXIT_BLASTS = 7;    // the last this many segments each explode
 const EXIT_FADE_AT = 4;   // the fade to black starts on entering this segment from the end
 const EXIT_FADE = 1.2;    // seconds to fade to black
@@ -1145,8 +1144,8 @@ const _exitM = new THREE.Matrix4(), _exitQ = new THREE.Quaternion(), _exitUp = n
 function flyExit(dt) {
 	const run = exitRun;
 	if (!run.curve) { player.velocity.set(0, 0, 0); return fadeExit(run, dt); }
-	// Along the curve, facing a point a little further on.
-	run.s = Math.min(run.length, run.s + EXIT_SPEED * dt);
+	// Along the curve at the ship's top speed, facing a point a little further on.
+	run.s = Math.min(run.length, run.s + player.thrust / player.drag * dt);
 	// Out in the grace seconds: the red goes.
 	if (Number(redEl.style.opacity) > 0) redEl.style.opacity = Math.max(0, Number(redEl.style.opacity) - dt / EXIT_FADE);
 	run.curve.getPointAt(run.s / run.length, player.position);

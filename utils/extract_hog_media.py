@@ -7,7 +7,8 @@ Usage:
 
 Writes into OUTDIR (default: hog_data):
     screens/      every .pcx image as an indexed PNG (lossless, own palette)
-    music/        every .hmp song as a standard MIDI file (.mid)
+    music/        every .hmp song as a standard MIDI file (.mid); the level
+                  songs gameNN.hmp are written as levelNN.mid
     levels.json   which music and briefing screens go with each level, plus
                   the screens and songs used outside levels
 
@@ -24,6 +25,7 @@ descent.sng nor d1x-rebirth refers to them.
 import argparse
 import json
 import os
+import re
 import struct
 import sys
 import zlib
@@ -310,12 +312,14 @@ def main():
         except (ValueError, IndexError, struct.error) as e:
             print(f"  skipping {name}: {e}", file=sys.stderr)
             continue
-        path = f"music/{base}.mid"
+        # gameNN.hmp -> levelNN.mid (level songs; levels past 22 wrap around)
+        out_base = "level" + base[4:] if re.fullmatch(r"game\d+", base) else base
+        path = f"music/{out_base}.mid"
         with open(os.path.join(args.outdir, path), "wb") as f:
             f.write(mid)
         music[base] = path
         if has_loop:
-            looped.append(base)
+            looped.append(out_base)
 
     sng = files.get("descent.sng")
     if sng is None:

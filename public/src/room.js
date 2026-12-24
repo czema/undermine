@@ -346,16 +346,18 @@ export class Room {
 		}
 		if (this.mineBlown) return; // (it's over: nothing moves)
 		const ships = this.ships, dt = TICK;
-		if (this.rules === 'anarchy') this._limits();
-		this._bump(ships);
-		this.enemies.update(dt, ships, this.time);
-		this.matcens.update(dt, ships);
-		this.projectiles.update(dt, ships, this.enemies);
-		this.doors.update(dt, ships, this.enemies);
-		this.pickups.update(dt, ships, (ship, kind, label, item, flash) => this._picked(ship, kind, label, item, flash));
-		this._countdown(ships);
-		this._deaths();
-		this._remember(ships);
+		if (ships.length) { // (all out through the exit: the mine stands still, doors and robots too)
+			if (this.rules === 'anarchy') this._limits();
+			this._bump(ships);
+			this.enemies.update(dt, ships, this.time);
+			this.matcens.update(dt, ships);
+			this.projectiles.update(dt, ships, this.enemies);
+			this.doors.update(dt, ships, this.enemies);
+			this.pickups.update(dt, ships, (ship, kind, label, item, flash) => this._picked(ship, kind, label, item, flash));
+			this._countdown(ships);
+			this._deaths();
+			this._remember(ships);
+		}
 		// Over once a ship is out (or lost in the countdown) and none is still flying.
 		const all = [...this.pilots.values()], out = p => p.ship.exited || p.lost;
 		if (!this.ended && all.some(out) && all.every(p => out(p) || !p.ship.alive)) this.ended = 'exit';

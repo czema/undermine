@@ -576,12 +576,15 @@ export class Enemies {
 	// A noise (gunfire, a wall bump) `ship` made: robots in earshot wake up
 	// and know it came from `pos`; it's all they have to go on while the ship
 	// is cloaked.
-	noise(pos, radius, ship) {
+	// `impact`: a ship's shot hitting a wall there: it wakes only robots not
+	// yet after a ship (they turn to it and go to look), and a cloaked ship
+	// isn't shot at for it.
+	noise(pos, radius, ship, impact = false) {
 		let seg;
 		for (const e of this.list) {
-			if (e.dead || e.position.distanceTo(pos) >= radius) continue;
+			if (e.dead || (impact && e.alerted) || e.position.distanceTo(pos) >= radius) continue;
 			this._alert(e, pos, seg ??= this.level.segmentAt(pos.x, pos.y, pos.z), HEARD_ALERT, ship);
-			e.heard = 0;
+			if (!impact) e.heard = 0;
 		}
 	}
 

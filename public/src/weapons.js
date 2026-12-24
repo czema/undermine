@@ -75,6 +75,7 @@ const SOUND_FUSION_WARMUP = 34, SOUND_FUSION_OVERCHARGE = 35;
 // as in the original).
 export const fusionMultiplier = t => (t <= 0 ? 1 : t <= 4 ? 1 + t / 2 : 4);
 const PROX_RANGE = 12;        // a bomb goes off with a robot this close (plus its size)
+const IMPACT_NOISE = 60;      // robots this close to a ship's shot hitting a wall hear it (room.js: gunfire 90, a bump 60)
 // ...or when the ship touches it, once the ship has been clear of it (so it
 // doesn't go off as it's dropped), or when any shot hits it.
 // Homing, as the original's, run in fixed ticks of HOMING_TICK seconds:
@@ -433,6 +434,7 @@ export class Projectiles {
 		const fx = this.effects, im = p.impact;
 		const robot = target && !target.isShip ? target : null;
 		if (p.children) this._burst(p, at, enemies, ships);
+		if (!target && p.ship) enemies.noise(at, IMPACT_NOISE, p.ship, true); // (robots nearby turn to look)
 
 		// Its explosion, from the weapon's data: the wall-hit vclip, or the
 		// robot-hit one (a robot shows its own where it has one, unless the

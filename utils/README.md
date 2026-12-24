@@ -1,6 +1,6 @@
 # Descent 1 asset utilities
 
-These are Python 3 scripts that turn the original Descent 1 data files (DESCENT.PIG, DESCENT.HOG, mission .HOG files) into web-friendly assets: PNG, WAV, MIDI, glTF and JSON. They use only the standard library, so there is nothing to install.
+These are Python 3 scripts that turn the original Descent 1 data files (DESCENT.PIG, DESCENT.HOG, mission .HOG files) into web-friendly assets: PNG, WAV, MIDI, Ogg Vorbis, glTF and JSON. They use only the standard library. The one exception is `midi_to_ogg.py`, which also runs FluidSynth and FFmpeg.
 
 The game data lives in `F:\Downloads\Descent\d1x-rebirth\Data`. Input paths and output folders are relative to the current directory, so run the scripts from that folder:
 
@@ -10,6 +10,7 @@ python U:\utils\extract_pig.py                          # -> pig_data/
 python U:\utils\extract_hog.py                          # -> hog_files/ (*.rdl by default)
 python U:\utils\extract_hog.py CHET.HOG --all -o chet_hog
 python U:\utils\extract_hog_media.py                    # -> hog_data/
+python U:\utils\midi_to_ogg.py                          # hog_data/music/*.mid -> *.ogg
 ```
 
 Use `-h` on any script for its options. Each script's header docstring documents the binary format it reads.
@@ -59,11 +60,11 @@ It copies files out unchanged. By default it extracts levels (`.rdl`). Use `-e` 
 `python extract_hog_media.py [DESCENT.HOG] [-o hog_data]`
 
 - `screens/*.png`: every `.pcx` as an indexed PNG.
-- `music/*.mid`: every `.hmp` song converted to standard MIDI. MIDI CC110 marks the loop start and CC111 the loop end. `.hmq` files are skipped.
+- `music/*.mid`: every `.hmp` song converted to standard MIDI. The level songs (`gameNN.hmp`) are named `levelNN.mid`. There are 22 of them, so levels 23–27 reuse `level01`–`level05`; always take the song from `levels.json`. MIDI CC110 marks the loop start and CC111 the loop end. `.hmq` files are skipped.
 - `levels.json`: what goes with each level. It has the keys `levels`, `intro_briefing`, `ending_briefing`, `music` and `screens`. Levels are keyed "1" to "27", plus "-1" to "-3" for the secret levels:
 
 ```json
-"1": {"rdl": "level01.rdl", "music": "music/game01.mid",
+"1": {"rdl": "level01.rdl", "music": "music/level01.mid",
       "briefing": [{"screen": "screens/moon01.png", "message": 5, "text_box": [10, 10, 300, 170]}]}
 ```
 
@@ -73,8 +74,17 @@ It copies files out unchanged. By default it extracts levels (`.rdl`). Use `-e` 
 
 The game decides its music like this: `descent.sng` slots 0–4 are title, briefing, endlevel, endgame and credits. Level n plays slot `5 + (n-1) % 22`, and secret level -n plays slot `5 + n % 22`. Briefing screens come from a table compiled into the game (d1x-rebirth `titles.c`), so the script holds a copy of that table.
 
+## midi_to_ogg.py: music as Ogg Vorbis
+
+`python midi_to_ogg.py [hog_data/music] [-o OUTDIR] [-s SOUNDFONT] [-q 5]`
+
+It renders each `.mid` to an `.ogg` file of the same name, next to it (44.1 kHz stereo, Vorbis quality 5, peaks normalized to -1 dBFS). So `levels.json`'s `music/level01.mid` has a matching `music/level01.ogg`; just swap the extension.
+
+- The sound comes from the Roland SC-55 SoundFont by EmperorGrieferus, so it is close to, but not exactly, a real Sound Canvas.
+- Songs that loop carry `LOOPSTART` and `LOOPLENGTH` Vorbis comments, measured in samples. The audio itself plays once through. To loop like the game, play to `LOOPSTART + LOOPLENGTH`, then jump back to `LOOPSTART`. Songs without these tags loop from the start.
+- It needs FluidSynth, FFmpeg and a SoundFont, which aren't Python packages. They're installed on this PC, and the script's header says where each one comes from.
+
 ## Limits
 
 - `extract_hog_media.py` builds `levels.json` only for the original game's levels. A custom mission (e.g. CHET.HOG with CHET.MSN) sets its level order in its `.msn` file, and that file isn't read yet.
-- Songs come out as MIDI, not audio. Turning them into audio needs a synthesizer, such as FluidSynth with a SoundFont.
 - `.txb` briefing text is stored in Descent's scrambled text format and isn't decoded yet.
