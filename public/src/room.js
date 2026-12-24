@@ -207,6 +207,8 @@ export class Room {
 		enemies.passable = (seg, side) => !doors.blocksPassage(seg, side);
 		enemies.onReactorDestroyed = () => this._reactorDestroyed();
 		enemies.anarchy = this.rules === 'anarchy';
+		// (0/1: the lasers, out on the wings; Descent's +z forward is -z here, as Arsenal.setData)
+		enemies.shipGuns = pw.guns.slice(0, 2).map(p => new THREE.Vector3(p[0], p[1], -p[2]));
 		const matcens = new Matcens(level, enemies, env.effects, env.sfx, rand);
 		if (this.rules !== 'anarchy') doors.onMatcen = seg => matcens.trigger(seg);
 		doors.onExit = (ship, secret) => this._exit(ship, secret);

@@ -3,7 +3,8 @@
 // AI summary (numbers from gamedata.json). A robot not yet alerted waits at
 // home; one that sees the ship dodges its shots and shoots back. Otherwise
 // it acts on its behavior, the level's setting for it (rdl.js BEHAVIORS):
-//   still    holds its place (dodging shots, then back), turning to fight
+//   still    holds its place (dodging shots, then back), turning to fight;
+//            a melee one that sees the ship turns normal for good
 //   normal   sees the ship: keeps to circle_distance (ranged) or closes in
 //            (melee). Lost it: goes where it was last seen, heard or shot
 //            from, and gives up after FORGET_TIME
@@ -37,11 +38,13 @@ const _goal = new THREE.Vector3(), _face = new THREE.Vector3(), _side = new THRE
 const _helper = new THREE.Object3D();
 const _lit = new THREE.Color(), _tint = new THREE.Color();
 const _q = new THREE.Quaternion(), _box = new THREE.Box3();
+const _gp = new THREE.Vector3(); // (_clearTo's)
 const FWD = new THREE.Vector3(0, 0, 1);
 
-// What the data doesn't give a robot: how far it can see (sight). The rest
-// stand in for data a robot's entry leaves out (mass: the usual robot's).
-const ROBOT_BASE = { hp: 30, radius: 3, mass: 4, speed: 34, turn: 4, sight: 150, score: 100, keepDist: 45 };
+// Stand-ins for data a robot's entry leaves out (mass: the usual robot's).
+const ROBOT_BASE = { hp: 30, radius: 3, mass: 4, speed: 34, turn: 4, score: 100, keepDist: 45 };
+// How far a robot can see at difficulty `d` (the data doesn't say): 120 on trainee, 20 more a level.
+const sightAt = d => 120 + d * 20;
 
 // The robots' and the reactor's shots (weaponStats, after
 // loadRobotModels), at difficulty `d` (or all); room.js loads their sprites
@@ -62,7 +65,7 @@ const DEFAULT_FIRING = { fireDelay: [1.5, 2.5], burst: 1 };
 function robotDef(robotId, d) {
 	const id = Number(robotId), radius = dataModels[modelOf(id)]?.radius;
 	const data = dataById.get(id);
-	const def = { ...ROBOT_BASE, ...(radius > 0 && { radius }), ...data?.stats, ...data?.levels[d], ...firingById.get(id)?.[d] };
+	const def = { ...ROBOT_BASE, sight: sightAt(d), ...(radius > 0 && { radius }), ...data?.stats, ...data?.levels[d], ...firingById.get(id)?.[d] };
 	def.shot = shotsById.get(id)?.[d] || undefined; // none: melee
 	if (def.shot && !def.fireDelay) Object.assign(def, DEFAULT_FIRING);
 	return def;
@@ -407,6 +410,9 @@ export class Enemies {
 		this.headless = false;
 		// (p, out Color) -> the dynamic light at p, set by main.js (dynlight.js's lightAt).
 		this.lightAt = null;
+		// The ships' two laser guns, ship-relative (set by the room): robots see
+		// and shoot at a ship peeking round a corner by them (_clearTo).
+		this.shipGuns = [];
 	}
 
 	// `robotId`: the level's robot id (gamedata.json's robots table). From
@@ -553,7 +559,7 @@ export class Enemies {
 		});
 		e.fireTimer = 0.2; // look again soon if no gun can fire
 		if (best < 0) return;
-		e.gun = best - 1; // _shoot tries the next gun first: this one
+		e.gun = best; // (_shoot's active gun)
 		if (this._shoot(e, player, e.position.distanceTo(player.position))) e.fireTimer = (5 - this.difficulty) / 4;
 	}
 
@@ -783,13 +789,15 @@ export class Enemies {
 		const toP = _v.subVectors(player.position, e.position);
 		const dist = toP.length();
 		const dir = toP.divideScalar(dist || 1); // _v now = unit direction to player
-		let sees = player.alive && !player.cloaked && dist < def.sight && this.world.lineClear(e.position, player.position);
+		let sees = player.alive && !player.cloaked && dist < def.sight && !!this._clearTo(e.position, player);
 		if (sees && !e.alerted && def.fov !== undefined) sees = _u.copy(FWD).applyQuaternion(e.mesh.quaternion).dot(dir) > def.fov;
 
 		if (sees) {
 			if (e.alerted && e.sinceSeen > 1.5) e.warmup = 0.6 + this.rand() * 0.5; // reaction time, having lost it a while (_alert: not alerted)
 			if ((!e.alerted || e.sinceSeen > SEE_SOUND_AFTER) && def.seeSound) this.sfx.playFile(def.seeSound, e.position);
 			this._alert(e, player.position, player.segment, 0);
+			// A still melee robot could only watch: it comes after the ship from now on.
+			if (def.melee && e.behavior === 'still') e.behavior = 'normal';
 		} else {
 			e.sinceSeen += dt;
 			if (e.alerted && e.sinceSeen > FORGET_TIME) this._forget(e);
@@ -869,9 +877,8 @@ export class Enemies {
 			const aimDir = sees ? dir : _c.subVectors(e.lastKnown, e.position).normalize();
 			const facing = _u.copy(FWD).applyQuaternion(e.mesh.quaternion).dot(aimDir);
 			if (e.fireTimer <= 0 && facing > 0.92) {
-				// No gun with a clear line to the target: hold fire, look again shortly.
-				if (!this._shoot(e, player, sees ? dist : e.position.distanceTo(e.lastKnown), at)) e.fireTimer = 0.2;
-				else {
+				// (Not fired, the active gun blocked: the next is tried next tick.)
+				if (this._shoot(e, player, sees ? dist : e.position.distanceTo(e.lastKnown), at)) {
 					if (e.burstLeft <= 0) e.burstLeft = def.burst;
 					e.burstLeft--;
 					e.fireTimer = e.burstLeft > 0 ? (def.burstGap ?? 0.14) : def.fireDelay[0] + this.rand() * (def.fireDelay[1] - def.fireDelay[0]);
@@ -1167,26 +1174,34 @@ export class Enemies {
 		return e.velocity.lengthSq() > 4 ? _face.copy(e.position).add(e.velocity) : null;
 	}
 
-	// Fires one shot; false (nothing fired) if no gun can see the player, or
+	// A point of ship `s` with a clear line from `from`: its centre, else one
+	// of its laser guns (round a corner, its centre hidden); null if none.
+	_clearTo(from, s) {
+		if (this.world.lineClear(from, s.position)) return s.position;
+		for (const g of this.shipGuns) {
+			_gp.copy(g).applyQuaternion(s.quaternion).add(s.position);
+			if (this.world.lineClear(from, _gp)) return _gp;
+		}
+		return null;
+	}
+
+	// Fires one shot; false (nothing fired) if the active gun can't, or
 	// holdFire is set (room.js: the countdown's last seconds).
 	// `at`: shoot at this point instead (a cloaked ship's last noise).
 	_shoot(e, player, dist, at = null) {
 		if (this.holdFire) return false;
-		const target = at || player.position;
 		const s = e.def.shot;
 		const guns = e.mesh.userData.guns;
+		const target = at || player.position;
 		let muzzle;
 		if (guns?.length) {
-			// One gun per shot, taking turns, as the original robots do. A gun
-			// that's in a wall or can't see the player is skipped for the next.
-			let i = 0;
-			for (; i < guns.length; i++) {
-				const g = ((e.gun ?? -1) + 1 + i) % guns.length;
-				muzzle = guns[g].getWorldPosition(_u);
-				if (this.world.lineClear(e.position, muzzle) &&
-					this.world.lineClear(muzzle, target)) { e.gun = g; break; }
-			}
-			if (i === guns.length) return false;
+			// The guns take turns, one tried a tick: the active one (e.gun) fires
+			// if it's out of the walls with a clear line to the target, and
+			// either way the next is active.
+			const g = (e.gun ?? 0) % guns.length;
+			e.gun = (g + 1) % guns.length;
+			muzzle = guns[g].getWorldPosition(_u);
+			if (!this.world.lineClear(e.position, muzzle) || !this.world.lineClear(muzzle, target)) return false;
 		} else muzzle = _u.copy(FWD).applyQuaternion(e.mesh.quaternion).multiplyScalar(e.radius + 0.8).add(e.position);
 		// Partial lead: robots are good, not perfect.
 		const t = dist / s.speed;
@@ -1194,6 +1209,9 @@ export class Enemies {
 		const spread = at ? BLIND_SPREAD : 3;
 		aim.x += (this.rand() - 0.5) * spread; aim.y += (this.rand() - 0.5) * spread; aim.z += (this.rand() - 0.5) * spread;
 		const vel = aim.sub(muzzle).normalize().multiplyScalar(s.speed);
+		this.effects.flash(muzzle, s.color, 220, 0.1);
+		// A ship in no-clip (debug) isn't shot at: the gun only flashes, as if it fired.
+		if (player.noclip) return true;
 		this.projectiles.fire({
 			pos: muzzle, vel, owner: 'enemy', weapon: s.id, damage: s.damage, color: s.color, size: s.size, radius: s.radius,
 			life: s.life, clip: s.clip, splash: s.splash || 0,
@@ -1202,7 +1220,6 @@ export class Enemies {
 			model: shotModel(s),
 			invisible: s.render === 'none', impact: s.impact, light: s.light, children: s.children,
 		});
-		this.effects.flash(muzzle, s.color, 220, 0.1);
 		if (s.sound) this.sfx.playFile(s.sound, e.position);
 		return true;
 	}
