@@ -69,7 +69,8 @@ function worker() {
 // room has them: level, depth, between (levels: from the reactor's
 // destruction), endedAt (when the sector was over), over, countdown, status
 // (ship id -> what it's doing); ships: their ids, in the order they joined
-// (the first is the game's host: when it leaves, the next), members: every
+// (the first is the game's host: when it leaves, the next), played: every
+// ship it has had, gone or not (id -> { name, guid, stats }), members: every
 // player it has had (guid -> name: they may come back even once it's
 // closed), kicked: players its host removed (guids: never back), host: the
 // thread running it }; the pages in them: ship id -> { id, ws, game, busy,
@@ -103,12 +104,33 @@ const startable = g => !g.over && (!g.started || g.endedAt > 0 && Date.now() - g
 function tellRoom(g) {
 	const text = JSON.stringify({ room: { host: hostOf(g)?.id, rules: g.rules, next: g.next, policy: g.policy, password: g.password, max: g.max,
 		debug: !!g.debug, debugNow: !!g.debugNow, ...optsOf(g), killLimit: g.killLimit || '', forming: !g.started, ready: startable(g), countdown: g.countdown ?? null,
-		players: [...[...g.ships].map(id => ({ id, name: pages.get(id).name, player: pages.get(id).player })),
-			...Object.entries(g.bots ?? {}).map(([id, b]) => ({ id: Number(id), ...b, bot: true }))] // (TEMPORARY: the room's dummy ships, rooms.js)
-			.map(p => ({ ...p, status: g.status?.[p.id] ?? '', stats: g.stats?.[p.id] ?? null })) } });
+		players: [...g.ships].map(id => ({ id, name: pages.get(id).name, player: pages.get(id).player, status: g.status?.[id] ?? '', stats: g.stats?.[id] ?? null })),
+		final: g.over ? final(g) : null } });
 	if (text === g.told) return;
 	g.told = text;
 	for (const id of g.ships) pages.get(id).ws.send(text);
+}
+
+// Once the game's over: everyone who played in it, those who left too, with
+// their overall stats (rooms.js info, from totalKills on); a player who came
+// back (same guid) is one row, its ships' stats added up.
+function final(g) {
+	const rows = new Map();
+	for (const [id, { name, guid, stats }] of g.played) {
+		const row = rows.get(guid || id), add = (stats ?? [0, 0, 0, 0, 0, 0, 0]).slice(2);
+		if (!row) rows.set(guid || id, { name, stats: add });
+		else Object.assign(row, { name, stats: row.stats.map((v, i) => v + add[i]) });
+	}
+	return [...rows.values()];
+}
+// Then it stays open CLOSE_AFTER seconds for chat, with warnings in the feed,
+// and its pages are turned out.
+const CLOSE_AFTER = 300;
+function closing(g) {
+	const at = (secs, act) => setTimeout(() => games.get(g.id) === g && act(), secs * 1000);
+	at(CLOSE_AFTER - 60, () => announce(g, 'This game closes in 1 minute.'));
+	at(CLOSE_AFTER - 10, () => announce(g, 'Disconnection in 10 seconds.'));
+	at(CLOSE_AFTER, () => { for (const id of g.ships) pages.get(id).ws.close(); });
 }
 
 // A line for every page in game `g`'s feed (protocol.js say: chat, and what
@@ -148,9 +170,6 @@ function hosting(g, m) {
 		for (const [k, list] of Object.entries(CHOICES)) if (s[k] !== undefined && list.includes(Number(s[k]))) g[k] = Number(s[k]);
 		if (s.killLimit !== undefined) g.killLimit = Math.max(0, Math.min(9999, Math.floor(Number(s.killLimit)) || 0));
 		if (!g.started) g.max = Math.max(1, Math.min(Math.floor(Number(s.max ?? g.max)) || g.max, RULES[g.rules].ships));
-	} else if (m.kick !== undefined && g.bots?.[m.kick]) { // (TEMPORARY: a dummy ship, rooms.js)
-		g.host.send({ kickBot: { id: g.id, ship: Number(m.kick) } });
-		delete g.bots[m.kick];
 	} else if (m.kick !== undefined) {
 		const p = pages.get(m.kick);
 		if (!p || p.game !== g || p.id === hostOf(g).id) return;
@@ -186,6 +205,8 @@ function fromHost(m) {
 	} else if (m.info) {
 		const { id, next, ended, ...i } = m.info, g = games.get(id);
 		if (!g) return;
+		for (const [id, stats] of Object.entries(i.stats ?? {})) { const p = g.played.get(Number(id)); if (p) p.stats = stats; }
+		if (i.over && !g.over) closing(g);
 		if (i.level && i.level !== g.level) g.next = next ?? i.level; // (a new level: next, the one after it)
 		Object.assign(g, i, { over: !!(i.over || i.error) });
 		if (ended && !g.endedAt) setTimeout(() => tellRoom(g), NEXT_AFTER * 1000);
@@ -223,7 +244,7 @@ wss.on('connection', ws => {
 		const j = m.join;
 		if (!j) return;
 		const text = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
-		const name = cleanName(j.name) || 'Anonymous', guid = text(j.guid, 64), password = text(j.password, 40);
+		const name = cleanName(j.name) || 'Material Defender', guid = text(j.guid, 64), password = text(j.password, 40);
 		let g;
 		if (!j.new) {
 			g = games.get(j.game);
@@ -237,7 +258,7 @@ wss.on('connection', ws => {
 			const h = hosts.reduce((a, b) => b.games < a.games ? b : a), rules = Object.hasOwn(RULES, j.rules) ? j.rules : 'anarchy';
 			g = { id: newId(), rules, next: LEVEL.test(j.level) ? j.level : FIRST, policy: JOIN.includes(j.policy) ? j.policy : 'restricted',
 				password: password || PASSWORD(), max: RULES[rules].ships, difficulty: 1, reactorSafe: 5, timeLimit: 0, killLimit: 0, started: false, endedAt: 0, over: false,
-				ships: new Set(), members: new Map(), kicked: new Set(), host: h };
+				ships: new Set(), played: new Map(), members: new Map(), kicked: new Set(), host: h };
 			games.set(g.id, g);
 			log(`game ${g.id}: new, ${g.policy}, password ${g.password}`);
 			h.games++;
@@ -248,6 +269,7 @@ wss.on('connection', ws => {
 		page = { id: nextShip++, ws, game: g, busy: false, name, guid, player };
 		pages.set(page.id, page);
 		g.ships.add(page.id);
+		g.played.set(page.id, { name, guid, stats: null });
 		if (guid) g.members.set(guid, name);
 		ws.send(JSON.stringify({ joined: { id: page.id, game: g.id } }));
 		if (g.started) g.host.send({ join: { id: g.id, ship: page.id, player, name } });

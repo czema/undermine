@@ -74,11 +74,12 @@
 		/* The other ship in the crosshair: its pilot's name, just above it (main.js aimName). */
 		#aimName { position: fixed; top: calc(50% - 44px); left: 0; right: 0; text-align: center; font-size: 13px; letter-spacing: .1em; color: #ffd27a; text-shadow: 0 0 6px #000; pointer-events: none; white-space: pre; }
 		/* The scoreboard, while ` is held (main.js scoreboard). */
-		#scores { display: none; position: fixed; top: 22%; left: 50%; transform: translateX(-50%); padding: 12px 18px; background: rgba(4,14,22,.8); border: 1px solid rgba(120,220,255,.3); pointer-events: none; }
-		body.scores #scores { display: block; }
-		#scores table { border-collapse: collapse; }
-		#scores th { padding: 4px 14px; text-align: left; font-size: 11px; letter-spacing: .15em; opacity: .7; border-bottom: 1px solid rgba(120,220,255,.25); }
-		#scores td { padding: 5px 14px; color: #bfefff; white-space: pre; }
+		#scores, #final { display: none; position: fixed; top: 22%; left: 50%; transform: translateX(-50%); padding: 12px 18px; background: rgba(4,14,22,.8); border: 1px solid rgba(120,220,255,.3); pointer-events: none; }
+		body.scores #scores, body.final #final { display: block; }
+		body.final #message { top: 8%; } /* (ALL SECTORS CLEAR, above the table) */
+		#scores table, #final table { border-collapse: collapse; }
+		#scores th, #final th { padding: 4px 14px; text-align: left; font-size: 11px; letter-spacing: .15em; opacity: .7; border-bottom: 1px solid rgba(120,220,255,.25); }
+		#scores td, #final td { padding: 5px 14px; color: #bfefff; white-space: pre; }
 		#redout { position: fixed; inset: 0; background: #c00; opacity: 0; pointer-events: none; }
 		#fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; }
 		#pickupFlash { position: fixed; inset: 0; pointer-events: none; opacity: 0; }
@@ -187,6 +188,7 @@
 	<div id="message"></div>
 	<div id="killedBy"></div>
 	<div id="aimName"></div>
+	<div id="final"><table><thead><tr></tr></thead><tbody></tbody></table></div>
 	<div id="scores"><table class="list"><thead><tr><th>PLAYER</th><th>STATUS</th><th>K / D</th><th>OVERALL K / D</th></tr></thead><tbody></tbody></table></div>
 
 	<div class="panel" id="left-panel">
@@ -270,7 +272,6 @@
 				<tr class="dbg"><td>H</td><td>Show hitboxes</td></tr>
 				<tr class="dbg"><td>N</td><td>Fly through walls</td></tr>
 				<tr class="dbg"><td>L</td><td>Full loadout: every weapon, full ammo</td></tr>
-				<tr class="dbg"><td>B</td><td>Add a dummy ship (online)</td></tr>
 			</table>
 		</div>
 		<div id="settings" data-on="setup paused room" hidden>

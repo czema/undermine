@@ -115,13 +115,14 @@ export class Player {
 		// Set by the room (room.js): its id there, its sounds (Sfx; those
 		// without a place are its own), hud (its pilot's: message and flash)
 		// and keys (shared by the room's ships). score: points so far;
-		// kills (ships destroyed) and deaths, this level's and the room's.
+		// kills (ships destroyed) and deaths, this level's and the room's;
+		// robots destroyed and hostages rescued, the room's.
 		this.id = 0;
 		this.sfx = null;
 		this.hud = null;
 		this.keys = new Set();
 		this.score = 0;
-		this.kills = this.deaths = this.totalKills = this.totalDeaths = 0;
+		this.kills = this.deaths = this.totalKills = this.totalDeaths = this.robots = this.rescued = 0;
 		// Online, the page's own ship: it flies here ahead of the server, but
 		// only the server hurts it (net/online.js).
 		this.predicted = false;

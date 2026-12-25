@@ -648,7 +648,7 @@ export class Enemies {
 			// Its points go to the ship whose shot hit it last (or the one it was
 			// after); none in anarchy, where the score is ships destroyed (room.js).
 			const by = e.hitBy ?? e.target ?? this.ships[0];
-			if (by && !this.anarchy) by.score += e.def.score;
+			if (by && !this.anarchy) { by.score += e.def.score; by.robots++; }
 			// The last boss destroyed (a boss level has no reactor): as the reactor's destruction.
 			if (e.def.boss && !this.reactor && !this.list.some(o => o.def.boss && !o.dead)) this.onReactorDestroyed?.();
 		}

@@ -95,10 +95,7 @@ mission and level, who may join and the most players, and (the host's
 alone) DEBUG. The host sets them (the mode and the most players only
 before the game starts; debug from the next level on); the others see them. In a debug game everyone's
 debug keys work (the server takes no-clip and full loadout from no other),
-and DEBUG ROOM shows in the waiting room; B adds a dummy ship (for now: it
-wanders the mine from segment to segment, fires a flare at a closed door in
-its way, heads for the exit once the reactor's destroyed, and never shoots;
-the host can KICK it, and the sector doesn't wait for it). A new game forms
+and DEBUG ROOM shows in the waiting room. A new game forms
 there, restricted with a made-up password (shown to everyone in it), with
 the picks of the last game this browser hosted (mode, level, most players,
 debug, difficulty, anarchy's rules); the first time, anarchy on the mission
@@ -110,10 +107,15 @@ of the mine, lost in the countdown, or blown up with the mine goes back to
 the waiting room; the countdown shows there while ships are still in the
 mine. The next level is picked already, the one after in the mission; the
 host may pick another and starts it with NEXT LEVEL, 7 seconds or more after
-the sector's over. After a mission's last level the game is over.
+the sector's over. After a mission's last level the game is over: ALL
+SECTORS CLEAR, and a table of everyone who played in it (those who left
+too) with their score, robots destroyed, hostages rescued, kills and deaths
+(anarchy: kills and deaths). There's no going on: the players can chat, Esc
+leaves, and after 5 minutes (warned at 1 minute and 10 seconds) the game
+closes.
 
 - **Players:** each browser keeps a player id (made once) and a name
-  (Anonymous at first; changed on the foyer, with the pencil at the top
+  (Material Defender at first; changed on the foyer, with the pencil at the top
   right: up to 24 characters, any language's, emoji too; not unique). The first to join a game hosts it; when the host
   leaves, the next to have joined does, and a game with no players left is
   gone. The host can KICK a player, who can't come back (as that player id).
@@ -171,7 +173,7 @@ Both:
 - A robot goes after the ship that woke it, then a nearer one it sees, or the
   one that hit it.
 - The sector ends when every ship still flying is out of the mine (or lost in
-  the countdown), or the mine blows. Dummy ships don't count.
+  the countdown), or the mine blows.
 - There's no pause, and the automap doesn't stop the game.
 
 To run the server yourself, with Node.js 24:
@@ -317,12 +319,12 @@ The importer (`src/levelimport.js`) handles the rest:
 | 6 – 0 | Concussion, Homing, Proximity, Smart, Mega |
 | Tab | Automap (fly it with the same controls) |
 | Any key or click | Online: another ship, once destroyed (after 4 seconds) |
-| Esc | Pause (the ready screen); again, resume |
+| Esc | Pause (the ready screen); again, resume; online at the end, leave |
 | Pause | Pause; again, resume |
 | F2 / F3 | Offline: save the game in the browser (one save) / put it back, from any screen |
-| Enter | PLAY, on the setup and ready screens; play again after the last sector; online, chat (in the waiting room too) |
+| Enter | PLAY, on the setup and ready screens; play again after the last sector; online, chat (in the waiting room and at the end too) |
 | ` (hold) | Online: the scoreboard |
-| H / N / L / B | Debug, with the debug setting checked (online, in a debug game): hitboxes / no-clip / full loadout / (online) add a dummy ship. DEBUG shows beside the keys. |
+| H / N / L | Debug, with the debug setting checked (online, in a debug game): hitboxes / no-clip / full loadout. DEBUG shows beside the keys. |
 
 The exit autopilot rolls the ship level with the floor as it flies out.
 Each hostage on board when the ship exits the mine scores 20,000 points;
@@ -355,7 +357,7 @@ hostages are lost with the ship.
 | `src/net/protocol.js` | The messages between a page and the server, all in binary but the lobby's and the feed's: commands up, two to a message; snapshots down: what changed of the ship's own state, what changed in the room since the last one (positions in 16 bits across the level), and the events (sound file names and messages sent once, then by number). Robots over 250 units from the ship are sent an eighth as often. |
 | `src/net/mirror.js` | Online, the page's room kept as the server's from its snapshots, in the same lists the room keeps offline, so it's drawn the same way. Robots and the other ships are drawn 100 ms behind, between snapshots; shots fly on to the ship's own time, ahead of the server's: the page's own fired shots give way to the server's, and others' new ones ease in from the gun. |
 | `src/net/online.js` | The page's side of online play: the connection, the ship flown and its guns fired at once and corrected from snapshots, and the lag simulator. |
-| `server/main.js`, `server/rooms.js`, `server/env.js` | The game server (Node). `main.js`: WebSockets at `/play`, the lobby (the games: who hosts them, who may join), and for local development the game's files. `rooms.js`: the games' rooms, run by the clock in worker threads (one per core but the main one's; `WORKERS=0`: in the main one), each new game on the thread with fewest; their snapshots and the sector's end, the network diagnostics, and (for now) the dummy ships. `env.js` lets the game's modules run in Node: it maps `three`, and reads assets and PNGs (pngjs) from disk. |
+| `server/main.js`, `server/rooms.js`, `server/env.js` | The game server (Node). `main.js`: WebSockets at `/play`, the lobby (the games: who hosts them, who may join), and for local development the game's files. `rooms.js`: the games' rooms, run by the clock in worker threads (one per core but the main one's; `WORKERS=0`: in the main one), each new game on the thread with fewest; their snapshots and the sector's end. `env.js` lets the game's modules run in Node: it maps `three`, and reads assets and PNGs (pngjs) from disk. |
 
 ## Tests
 

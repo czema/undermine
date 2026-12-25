@@ -26,7 +26,8 @@ const params = new URLSearchParams(location.search);
 // ?debug, which checks it): the H, N and L keys and the console logs.
 // The player's name and guid (made once: the same player, next time; online
 // it lets a player back into a game it was in) are kept with them.
-const settings = { mission: 'descent', level: 0, difficulty: DEFAULT_DIFFICULTY, invertY: false, debug: false, name: 'Anonymous', ...JSON.parse(localStorage.getItem('undermine') || '{}') };
+const settings = { mission: 'descent', level: 0, difficulty: DEFAULT_DIFFICULTY, invertY: false, debug: false, name: 'Material Defender', ...JSON.parse(localStorage.getItem('undermine') || '{}') };
+if (settings.name === 'Anonymous') settings.name = 'Material Defender'; // (the old default, kept in players' browsers)
 if (params.has('debug')) settings.debug = true;
 settings.guid ||= crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 // Where the page is: its address after the # (setRoute). #online: in a game
@@ -509,8 +510,8 @@ function abort() {
 	else if (game.state === 'paused' || game.state === 'room') confirmEl.hidden = false;
 }
 addEventListener('keydown', e => {
-	// The end (all sectors clear): Enter leaves (online), or plays again.
-	if (game.state === 'complete' && e.code === 'Enter') { if (net) toFoyer(); else { setState('loading'); newRun(); } return; }
+	// The end (all sectors clear): offline Enter plays again; online Esc leaves (Enter is chat).
+	if (game.state === 'complete' && e.code === (net ? 'Escape' : 'Enter')) { if (net) toFoyer(); else { setState('loading'); newRun(); } return; }
 	// Pause: in a game, as Esc (the ready screen); there, again, as PLAY.
 	if (e.code === 'Pause') {
 		if ((game.state === 'paused' || game.state === 'title') && confirmEl.hidden) play();
@@ -584,7 +585,7 @@ async function restoreGame() {
 // (not on the pause screen, where Enter is PLAY); Enter sends the line, Esc
 // drops it. While it's open the keys type (input.js), the mouse still flies.
 const chatEl = document.getElementById('chatBox'), feedEl = document.getElementById('feed');
-const CHAT_ON = ['room', 'title', 'playing', 'dead', 'exiting', 'mineBlast'];
+const CHAT_ON = ['room', 'title', 'playing', 'dead', 'exiting', 'mineBlast', 'complete'];
 function chat(on) {
 	chatEl.hidden = !on;
 	feedEl.classList.toggle('typing', on);
@@ -738,6 +739,7 @@ for (const el of setEls) el.onchange = () => net.send({ set: { [el.dataset.set]:
 let roomNow = null;
 function showRoom(r) {
 	roomNow = r;
+	showFinal(r);
 	document.body.classList.toggle('debug', r.debugNow); // (the HUD's DEBUG, and the debug keys' help: the level playing's)
 	document.body.classList.toggle('debugNext', r.debug); // (DEBUG ROOM: the host's pick, from the next level)
 	// The address: an invite (#online&game=482915&password=ABC123).
@@ -839,7 +841,6 @@ function frame(now) {
 	if (!loading) { scoreboard(); aimName(); }
 	if (running && !loading) view(dt);
 	if (debugOn() && input.hit('KeyH')) hitboxes.visible = !hitboxes.visible;
-	if (net && debugOn() && input.hit('KeyB')) net.send({ bot: true }); // (TEMPORARY: a dummy ship, in a debug game: server/rooms.js)
 	if (!loading) hitboxes.update({ enemies, pickups, projectiles });
 	if (!loading) wallEffects?.updateSounds(player.position, running);
 	setCritical(room.counting); // the countdown's monitor frames
@@ -1065,7 +1066,26 @@ function allClear(score) {
 	setState('complete');
 	fadeEl.style.opacity = 0; // out of the black
 	redEl.style.opacity = 0;
-	hud.message(`ALL SECTORS CLEAR<small>Final score ${score} · Press ENTER to ${net ? 'leave' : 'play again'}</small>`);
+	hud.message(net ? 'ALL SECTORS CLEAR<small>Press ESC to leave</small>' : `ALL SECTORS CLEAR<small>Final score ${score} · Press ENTER to play again</small>`);
+	if (net) showFinal(roomNow);
+}
+
+// Online, the game over: everyone who played in it, gone or not, with their
+// overall stats (server/main.js final), best first. The game stays open a
+// while for chat (the server closes it).
+const finalEl = document.querySelector('#final table');
+function showFinal(r) {
+	if (game.state !== 'complete' || !r?.final) return;
+	const coop = r.rules === 'coop', rows = r.final.map(({ name, stats: [kills, deaths, score, robots, rescued] }) =>
+		coop ? [name, score, robots, rescued, kills, deaths] : [name, kills, deaths]);
+	document.body.classList.add('final');
+	finalEl.tHead.rows[0].replaceChildren(...(coop ? ['PLAYER', 'SCORE', 'ROBOTS', 'HOSTAGES', 'KILLS', 'DEATHS'] : ['PLAYER', 'KILLS', 'DEATHS'])
+		.map(text => Object.assign(document.createElement('th'), { textContent: text })));
+	finalEl.tBodies[0].replaceChildren();
+	for (const row of rows.sort((a, b) => b[1] - a[1])) {
+		const tr = finalEl.tBodies[0].insertRow();
+		for (const text of row) tr.insertCell().textContent = text;
+	}
 }
 
 // ---------------------------------------------------------------- exit

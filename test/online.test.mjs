@@ -153,7 +153,7 @@ await test('the second joins by the game number; a new game is another; the firs
 	assert.notEqual(w.game, pages[0].net.game);
 	const games = await new Online(SERVER).list();
 	assert.deepEqual(games.map(g => [g.id, g.rules, g.forming, g.ships, g.max, g.host, g.policy]),
-		[[pages[0].net.game, 'coop', false, 2, 4, 'Ann', 'open'], [w.game, 'coop', true, 1, 4, 'Anonymous', 'restricted']]);
+		[[pages[0].net.game, 'coop', false, 2, 4, 'Ann', 'open'], [w.game, 'coop', true, 1, 4, 'Material Defender', 'restricted']]);
 	other.close();
 	await sleep(200);
 	assert.ok(!rooms.has(w.game), 'the empty game is still open');

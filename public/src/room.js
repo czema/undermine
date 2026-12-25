@@ -601,6 +601,7 @@ export class Room {
 		ship.invuln = Infinity;
 		this.env.notice?.(`${this._name(ship)} made it out.`);
 		ship.score += ship.hostages * HOSTAGE_SCORE;
+		ship.rescued += ship.hostages;
 	}
 }
 

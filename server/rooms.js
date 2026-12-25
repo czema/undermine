@@ -10,10 +10,6 @@ import { parentPort, isMainThread } from 'node:worker_threads';
 const { Room, TICK } = await import('../public/src/room.js');
 const { readCommands, packYou, packRoom, writeSnapshot, sendArg, SNAPSHOT_EVERY, FAR, FAR_EVERY } = await import('../public/src/net/protocol.js');
 const { missionData, nextLevel, sectorOf } = await import('../public/src/data.js');
-const { Vector3 } = await import('three');
-const { faceAlong } = await import('../public/src/player.js');
-const { bfs, downhill, toExit } = await import('../public/src/levelutil.js');
-const { WALL_LOCKED, KEYS } = await import('../public/src/rdl.js');
 
 const END_HOLD = 7;       // seconds from the mission's last sector's end to the game's (the pages' ride out, or the blast)
 const LOAD_WAIT = 10;     // seconds a level waits for every page to have it, at most
@@ -80,21 +76,20 @@ const levelFor = (room, p) => ({ level: room.name, depth: room.depth, rules: roo
 // How the room is doing, for main.js: its level and sector, the level after
 // (next: null, the mission's last), between levels (from the reactor's
 // destruction), the sector over (ended), the game over, the countdown, and
-// what each ship is doing (status), and its kills and deaths (stats: this
-// level's, then the room's).
+// what each ship is doing (status), and its stats: kills and deaths (this
+// level's, then the room's), score, robots destroyed and hostages rescued.
 const status = (room, p) => !p.ready ? room.ended ? 'WAITING' : 'LOADING' : p.ship.exited ? 'OUT' : p.lost || room.mineBlown ? 'LOST'
 	: !p.ship.alive ? 'DEAD' : room.counting ? 'ESCAPING' : 'IN MINE';
 const info = room => post({ info: { id: room.key, level: room.name, depth: room.depth, next: room.next, between: room.counting || !!room.ended,
 	ended: !!room.ended, over: !!room.over, countdown: room.counting && !room.ended ? Math.max(0, Math.ceil(room.countdown)) : null,
 	status: Object.fromEntries([...room.pilots].map(([id, p]) => [id, status(room, p)])),
-	stats: Object.fromEntries([...room.pilots].map(([id, { ship: s }]) => [id, [s.kills, s.deaths, s.totalKills, s.totalDeaths]])),
-	bots: Object.fromEntries([...room.pilots].filter(([, p]) => p.bot).map(([id, p]) => [id, { name: p.name, player: p.start }])) } });
+	stats: Object.fromEntries([...room.pilots].map(([id, { ship: s }]) => [id, [s.kills, s.deaths, s.totalKills, s.totalDeaths, s.score, s.robots, s.rescued]])) } });
 
 // Level `name` into `room`: held (hold) until every page has it (and none
 // has yet: the last one's commands are dropped).
 async function start(room, name) {
 	Object.assign(room, { held: true, goAt: 0, loadBy: Infinity, endAt: null });
-	for (const p of room.pilots.values()) Object.assign(p, { ready: !!p.bot, events: [], to: -1, leaving: false, field: null });
+	for (const p of room.pilots.values()) Object.assign(p, { ready: false, events: [], to: -1, leaving: false, field: null });
 	room.next = await nextLevel(name);
 	await room.load(name, await sectorOf(name));
 	room.loadBy = Date.now() + LOAD_WAIT * 1000;
@@ -151,22 +146,11 @@ export function host(send) {
 				room.leave(ship);
 				ships.delete(ship);
 				log(`game ${id}: ship ${ship} left (${room.pilots.size} in it)`);
-				if ([...room.pilots.values()].some(p => !p.bot)) return; // (dummies don't keep it open)
-				for (const [bot, p] of room.pilots) if (p.bot) ships.delete(bot);
+				if (room.pilots.size) return;
 				rooms.delete(id);
 				live.delete(room);
 				log(`game ${id}: closed`);
 			}, () => rooms.delete(id));
-		} else if (msg.kickBot) { // (TEMPORARY: a dummy ship, its host's KICK)
-			const { id, ship } = msg.kickBot;
-			rooms.get(id).then(room => {
-				const p = room.pilots.get(ship);
-				if (!p?.bot) return;
-				room.leave(ship);
-				ships.delete(ship);
-				room.env.notice?.(`${p.name} was kicked.`);
-				info(room);
-			}, () => {});
 		} else if (msg.endLevel) {
 			rooms.get(msg.endLevel).then(room => {
 				if (room.byHost) return;
@@ -186,7 +170,6 @@ export function host(send) {
 					room.command(pilot, c);
 				}
 			}
-			else if (m.bot && room.debug && room.level) addBot(room);
 			else if (m.ready !== undefined && m.ready === room.name && room.level) {
 				// The page has the room's level: from its next snapshot, all of the room;
 				// once the room's counting down to run, or running, it's told when it runs.
@@ -205,7 +188,7 @@ export function host(send) {
 // carry one: protocol.js KINDS), which only a server up for 65,535 joins reaches.
 function endRoom(room, turned = null) {
 	const why = JSON.stringify({ error: 'Out of ship ids: the server needs restarting.' });
-	for (const p of room.pilots.values()) if (!p.bot) post({ to: p.id, data: why, close: true });
+	for (const p of room.pilots.values()) post({ to: p.id, data: why, close: true });
 	if (turned !== null) post({ to: turned, data: why, close: true });
 	log(`game ${room.key}: out of ship ids; ended`);
 }
@@ -220,7 +203,7 @@ let next = performance.now();
 	for (; next <= now; next += TICK * 1000) for (const room of live) {
 		if (!room.level || room.over) continue; // (loading the next level, or no more)
 		if (room.held) hold(room);
-		else { flyBots(room); room.step(); }
+		else room.step();
 		if (room.tick % SNAPSHOT_EVERY === 0) snapshot(room);
 		if (room.ended && !room.held) endSector(room);
 		if (room.tick % INFO_EVERY === 0) info(room);
@@ -228,89 +211,12 @@ let next = performance.now();
 	setTimeout(run, Math.max(0, next - performance.now()));
 })();
 
-// TEMPORARY: dummy ships, for something to look at. In a debug game, B
-// (main.js) adds one, with a made-up name: it picks a segment anywhere in
-// the mine that it can reach (through doors a ship can open), flies there
-// the shortest way, segment centre to segment centre, then picks another;
-// never
-// shooting but for a flare at a closed door in its way (to open it), and asks
-// for a new ship when it's destroyed; once the reactor's
-// destroyed, it heads for the exit (the shortest way). The sector doesn't
-// wait for dummies: they're out once every real ship is out (or lost, or
-// destroyed). Main.js lists them with the players (tellRoom, from info's
-// bots), and its host may kick one (kickBot); the room closes when only
-// dummies are left.
-const BOT_NAMES = ['Zork', 'Mungo', 'Pixel', 'Grub', 'Blip', 'Nox', 'Quark', 'Fizz', 'Dingo', 'Rook'];
-let nextBot = 32767; // (from half way: shots carry a ship's id in 16 bits, protocol.js KINDS)
-function addBot(room) {
-	const id = nextBot++;
-	if (id > 0xFFFF) { endRoom(room); return; }
-	const p = room.join(id);
-	if (!p) return;
-	const name = `${BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)]}-${Math.floor(Math.random() * 100)}`;
-	Object.assign(p, { bot: true, name, ready: true, sent: {}, events: [], busy: false, room, seq: 0, to: -1, stuck: 0, leaving: false, field: null });
-	ships.set(id, p);
-	room.env.notice?.(`${name} joined.`);
-}
-const _go = new Vector3(), _up = new Vector3(), STUCK = 600;
-// A new goal for dummy `p` in segment `here`: any segment it can reach, and the way there (bfs from it).
-function newGoal(room, p, here) {
-	const segs = room.level.segments, pass = (seg, k) => shipPass(room, seg, k), reach = bfs(segs, here, pass);
-	const far = [...reach.keys()].filter(i => reach[i] > 0);
-	p.goal = far.length ? far[Math.floor(Math.random() * far.length)] : here;
-	p.field = bfs(segs, p.goal, pass);
-}
-// Whether a ship can get through side k of segment `seg`: no door, or one
-// that's open or opening, or opens to a bump (not locked, and no key the room's ships
-// haven't got), or a blasted wall.
-function shipPass(room, seg, k) {
-	const d = room.doors._at(seg, k);
-	if (d?.def.type !== 'door') return !room.doors.blocksPassage(seg, k);
-	const held = KEYS.reduce((b, k) => room.keys?.has(k.name) ? b | k.bit : b, 0);
-	return d.state === 'open' || d.state === 'opening' || d.sides.every(x => !(x.def.flags & WALL_LOCKED && !d.unlocked) && !(x.def.keys & ~held));
-}
-// How far each segment is from the exit's, worked out once the reactor's destroyed (its doors open).
-const exitField = room => room.botExit?.level === room.level ? room.botExit.d : (room.botExit = { level: room.level,
-	d: toExit(room.level.segments, (seg, k) => shipPass(room, seg, k)) }).d;
-function flyBots(room) {
-	const real = [...room.pilots.values()].filter(o => !o.bot), out = o => o.ship.exited || o.lost;
-	const done = real.length && real.some(out) && real.every(o => out(o) || !o.ship.alive);
-	for (const p of room.pilots.values()) {
-		if (!p.bot) continue;
-		const s = p.ship, segs = room.level.segments;
-		if (done) s.exited = true;
-		if (s.exited) continue;
-		if (room.counting && !p.leaving) Object.assign(p, { leaving: true, to: -1 }); // (for the exit now)
-		// The next segment on the way to its goal (the exit, once it's leaving);
-		// at the goal, or stuck for STUCK ticks, another goal.
-		if (p.to < 0 || s.position.distanceTo(_go.fromArray(segs[p.to].center)) < 4 || ++p.stuck > STUCK) {
-			const here = s.segment >= 0 ? s.segment : 0, pass = k => shipPass(room, here, k);
-			if (p.leaving) p.field = exitField(room);
-			else if (!p.field || here === p.goal || p.stuck > STUCK) newGoal(room, p, here);
-			let k = downhill(segs, p.field, here, pass);
-			if (k < 0 && !p.leaving) { newGoal(room, p, here); k = downhill(segs, p.field, here, pass); } // (the way's shut: elsewhere)
-			p.to = k >= 0 ? segs[here].neighbors[k] : here;
-			p.stuck = 0;
-		}
-		// A closed door between it and the next segment: a flare at it, once a second at most (a hit opens it).
-		const at = s.segment >= 0 ? segs[s.segment].neighbors.indexOf(p.to) : -1, door = at >= 0 ? room.doors._at(s.segment, at) : null;
-		const flare = door?.def.type === 'door' && door.state === 'closed' && !(room.tick - p.flaredAt < 60) ? 1 : 0;
-		if (flare) p.flaredAt = room.tick;
-		_go.fromArray(segs[p.to].center).sub(s.position);
-		const q = s.quaternion.clone();
-		if (_go.lengthSq() > 1e-6) faceAlong(q, _go.negate(), _up.set(0, 1, 0).applyQuaternion(s.quaternion)); // (its nose, -z, at the centre)
-		room.command(p, { seq: ++p.seq, view: 0, q: q.toArray(), thrust: [0, 0, p.leaving ? -1 : -0.6], boost: false, fire: false, firePress: false, missile: false, missilePress: false,
-			bomb: false, flare, select: -1, noclip: false, loadout: false, waiting: false, respawn: !s.alive });
-	}
-}
-
 // A snapshot (protocol.js) to each page in `room` that has its level, except
 // one whose connection is backed up (what's changed goes in a later one).
 // Robots far from a page's ship are sent it less often.
 function snapshot(room) {
 	const packed = packRoom(room), n = room.tick / SNAPSHOT_EVERY;
 	for (const p of room.pilots.values()) {
-		if (p.bot) { p.events = []; continue; }
 		if (!p.ready || p.busy) continue;
 		const at = p.ship.position;
 		const hold = (kind, r) => kind === 'robots' && (r.id + n) % FAR_EVERY !== 0 && Math.hypot(r.d[0] - at.x, r.d[1] - at.y, r.d[2] - at.z) > FAR;
