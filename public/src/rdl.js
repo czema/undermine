@@ -36,8 +36,7 @@ export function parseRdl(buffer) {
 	const u16 = () => { const v = dv.getUint16(p, true); p += 2; return v; };
 	const fix = () => { const v = dv.getInt32(p, true); p += 4; return v / FIX; };
 
-	const mineVersion = u8();
-	if (mineVersion !== 0) throw new Error(`unsupported mine data version ${mineVersion}`);
+	u8(); // version: usually 0, but some editors wrote 7; the layout is the same
 	const numVerts = u16();
 	const numSegs = u16();
 
