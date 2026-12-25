@@ -1,6 +1,6 @@
 # Descent 1 asset utilities
 
-These are Python 3 scripts that turn the original Descent 1 data files (DESCENT.PIG, DESCENT.HOG, mission .HOG files) into web-friendly assets: PNG, WAV, MIDI, Ogg Vorbis, glTF and JSON. They use only the standard library. The one exception is `midi_to_ogg.py`, which also runs FluidSynth and FFmpeg.
+These are Python 3 scripts that turn the original Descent 1 data files (DESCENT.PIG, DESCENT.HOG, mission .HOG files) into web-friendly assets: PNG, WAV, MIDI, Ogg Vorbis, glTF and JSON. They use only the standard library. The exceptions are `midi_to_ogg.py`, which also runs FluidSynth and FFmpeg, and `fit_texture.py`, which needs Pillow.
 
 The game data lives in `F:\Downloads\Descent\d1x-rebirth\Data`. Input paths and output folders are relative to the current directory, so run the scripts from that folder:
 
@@ -83,6 +83,19 @@ It renders each `.mid` to an `.ogg` file of the same name, next to it (44.1 kHz 
 - The sound comes from the Roland SC-55 SoundFont by EmperorGrieferus, so it is close to, but not exactly, a real Sound Canvas.
 - Songs that loop carry `LOOPSTART` and `LOOPLENGTH` Vorbis comments, measured in samples. The audio itself plays once through. To loop like the game, play to `LOOPSTART + LOOPLENGTH`, then jump back to `LOOPSTART`. Songs without these tags loop from the start.
 - It needs FluidSynth, FFmpeg and a SoundFont, which aren't Python packages. They're installed on this PC, and the script's header says where each one comes from.
+
+## fit_texture.py: check and fix an HD replacement texture
+
+`python fit_texture.py NEW.png ORIGINAL.png [-o OUT.png] [--scale 4]`
+
+It takes an artist's replacement and the original it replaces (keep originals in `assets/textures/orig/`), and writes `NEW_fit.png`, ready to drop in under the original's name:
+
+- **Size:** exactly the original's size times `--scale` (64×64 becomes 256×256).
+- **Position:** the solid area (alpha 128 and up) is scaled and moved onto the original's. The game places textures by fractions of the image, so it must line up.
+- **Alpha:** 250–254 is snapped to 255 and 1–2 to 0. Hole textures (the original has alpha 1) keep exactly 0, 1 or 255, and their alpha isn't blended when scaled.
+- **Metadata:** colour profiles, text and content-credential chunks are dropped.
+
+It prints the new image's solid area, measured at the original's scale, next to the original's, so you can see what the artist got wrong. It warns when the shapes differ by more than 2%, because fitting then stretches the art. It needs Pillow (`pip install pillow`).
 
 ## Limits
 

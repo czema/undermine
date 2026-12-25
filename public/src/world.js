@@ -78,10 +78,11 @@ export function quadMesh(list, material, flat = null) {
 // headlight; explosions, shots and the like: dynlight.js) light dark
 // corners properly. One shader for all; what differs is in uniforms
 // (material.userData.u, so they can change: doors.js, walleffects.js):
-//   ovlMap, hasOvl  the overlay, drawn over the texture (where its alpha is
-//                   over half) in the same pass
-//   holes           (doors) overlay alpha 1 (supertransparent images only;
-//                   see toTexture) is a hole through both, and so are
+//   ovlMap, hasOvl  the overlay, blended over the texture by its alpha in
+//                   the same pass
+//   holes           (doors) the overlay's alpha is read as exact codes
+//                   instead: over half solid, 1 (supertransparent images
+//                   only; see toTexture) a hole through both, and so are
 //                   see-through texels of the texture itself (tmap1 doors)
 //   glow, ovlGlow   the light the texture and the overlay give off
 //                   (gamedata.json lighting): lit at least this much
@@ -107,20 +108,22 @@ uniform float glow, ovlGlow, mapLight;
 varying vec2 vOvlUv;`)
 			.replace('#include <map_fragment>', `
 	vec4 texel = texture2D( map, vMapUv );
-	bool onOvl = false;
+	float ovlA = 0.0;
 	if ( hasOvl ) {
 		vec4 o = texture2D( ovlMap, vOvlUv );
-		if ( o.a > 0.5 ) { texel = vec4( o.rgb, 1.0 ); onOvl = true; }
-		else if ( holes && o.a > 0.5 / 255.0 ) discard; // a hole
+		if ( !holes ) ovlA = o.a;
+		else if ( o.a > 0.5 ) ovlA = 1.0;
+		else if ( o.a > 0.5 / 255.0 ) discard; // a hole
+		texel = vec4( mix( texel.rgb, o.rgb, ovlA ), max( texel.a, ovlA ) );
 	}
 	if ( holes && texel.a < 0.5 ) discard;
 	diffuseColor *= vec4( texel.rgb, 1.0 );`)
 			.replace('#include <color_fragment>', '')
 			.replace('#include <aomap_fragment>', `
-	reflectedLight.indirectDiffuse += max( vColor.rgb, vec3( onOvl ? ovlGlow : glow ) ) * mapLight * diffuseColor.rgb;
-	if ( unlit && !onOvl ) {
-		reflectedLight.directDiffuse = vec3( 0.0 );
-		reflectedLight.indirectDiffuse = diffuseColor.rgb * vColor.rgb * mapLight;
+	reflectedLight.indirectDiffuse += max( vColor.rgb, vec3( mix( glow, ovlGlow, ovlA ) ) ) * mapLight * diffuseColor.rgb;
+	if ( unlit ) {
+		reflectedLight.directDiffuse *= ovlA;
+		reflectedLight.indirectDiffuse = mix( diffuseColor.rgb * vColor.rgb * mapLight, reflectedLight.indirectDiffuse, ovlA );
 	}
 	#include <aomap_fragment>`);
 		dynamicLights(shader); // explosions, shots, flares and glowing objects, per pixel (dynlight.js)

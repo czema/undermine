@@ -10,7 +10,9 @@ function toTexture(img, holes = false) {
 	const t = new THREE.Texture(img);
 	t.colorSpace = THREE.SRGBColorSpace;
 	t.wrapS = t.wrapT = THREE.RepeatWrapping;
-	t.magFilter = THREE.NearestFilter; // crunchy, retro-looking texels
+	// Crunchy, retro-looking texels for the original art; smooth for HD
+	// replacements (square and over 64: no original image is both).
+	t.magFilter = img.width === img.height && img.width > 64 && !holes ? THREE.LinearFilter : THREE.NearestFilter;
 	if (holes) { t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; }
 	else { t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 4; }
 	t.needsUpdate = true;
@@ -222,7 +224,7 @@ function bleed(img) {
 	g.drawImage(img, 0, 0);
 	const id = g.getImageData(0, 0, w, h), d = id.data;
 	let done = new Uint8Array(w * h), todo = 0;
-	for (let i = 0; i < w * h; i++) if (d[i * 4 + 3] >= 128) done[i] = 1; else todo++;
+	for (let i = 0; i < w * h; i++) if (d[i * 4 + 3] > 1) done[i] = 1; else todo++; // (1 is a hole code)
 	if (!todo) return img;
 	for (let changed = true; todo && changed;) {
 		changed = false;
