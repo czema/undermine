@@ -237,6 +237,7 @@ export class Projectiles {
 		if (opts.light > 0 && !opts.invisible) {
 			p.lightPower = BOLT_LIGHT * opts.light * (p.stick ? FLARE_LIGHT_SCALE : 1);
 			p.light = this.effects.track(p.object, BOLT_COLOR, p.lightPower, p.stick);
+			if (opts.model && p.splash) p.light.trail = 2 * p.radius; // a missile's, from its tail (trails.js)
 		}
 		this.list.push(p);
 		return p;

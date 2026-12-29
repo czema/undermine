@@ -6,6 +6,7 @@ import { gameData, levelData, missionList, missionData, levelTitle } from './dat
 import { Input } from './input.js';
 import { Sfx, SOUND_COUNTDOWN_0 } from './audio.js';
 import { Effects } from './effects.js';
+import { Trails } from './trails.js';
 import { DynamicLighting } from './dynlight.js';
 import { Player, thrustInput, boosting } from './player.js';
 import { PRIMARIES, SECONDARIES } from './weapons.js';
@@ -50,6 +51,9 @@ document.getElementById('container').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x020306);
+// The mine's haze: its colour, and how thick it is (at 100 units it hides
+// about a third, at 200 three quarters). The same in every level for now.
+scene.fog = new THREE.FogExp2(0x0b1424, 0.006);
 
 // Vertical field of view, in degrees: 90 degrees across on a 16:9 screen.
 const FOV = 58.72;
@@ -58,12 +62,15 @@ scene.add(camera);
 
 // Ambient for robots/pickups; walls also get their baked light on top.
 scene.add(new THREE.AmbientLight(0x8899aa, 0.35));
-// The headlight: a point light HEADLIGHT.back units behind the camera, so
-// it spreads wide and a wall right in front isn't washed out. `dead`: its
-// power once the ship is destroyed.
-const HEADLIGHT = { power: 1100, dead: 340, back: 10, range: 200 };
-const headlight = new THREE.PointLight(0xfff1dd, HEADLIGHT.power, HEADLIGHT.range, 2);
+// The headlight: a soft beam where the ship looks, brightest in the middle
+// and gone `angle` degrees off it. It starts HEADLIGHT.back units behind the
+// camera, so a wall right in front isn't washed out. `dead`: its power once
+// the ship is destroyed.
+const HEADLIGHT = { power: 700, dead: 220, back: 10, range: 200, angle: 36 };
+const headlight = new THREE.SpotLight(0xfff1dd, HEADLIGHT.power, HEADLIGHT.range, THREE.MathUtils.degToRad(HEADLIGHT.angle), 1, 2);
 headlight.position.set(0, 0.5, HEADLIGHT.back);
+headlight.target.position.set(0, 0.5, 0);
+camera.add(headlight.target);
 camera.add(headlight);
 // The other dynamic lights light the level per pixel, in its own shaders (dynlight.js).
 const dynamicLighting = new DynamicLighting();
@@ -80,6 +87,7 @@ const glow = loadGlowTexture();
 const input = new Input(renderer.domElement);
 const sfx = new Sfx();
 const effects = new Effects(scene, glow);
+const trails = new Trails(scene);
 effects.sfx = sfx; // explosion clips play their sounds
 const player = new Player();
 const hud = new Hud();
@@ -199,6 +207,7 @@ async function loadSector() {
 	sfx.stopAll(); // the last sector's sounds end with it
 	levelMusic = null;
 	mapLight.value = 1; // and its countdown's dimming (dimLights)
+	trails.clear();
 	// Offline it starts as soon as it's loaded (the ready screen if the
 	// mouse isn't held by then). Online the waiting room shows while it
 	// loads; then the ship waits at its start for the room's countdown (launch).
@@ -1393,6 +1402,7 @@ function readCommand() {
 function view(dt) {
 	sfx.listener = player.position;
 	effects.update(dt);
+	trails.update(dt, effects.tracked, camera);
 	// Light given off by robots (lighting) and powerups (light), from the data.
 	glowing = [];
 	// Only those in segments open to the ship's light anything: reached through

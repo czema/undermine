@@ -344,6 +344,7 @@ hostages are lost with the ship.
 | `src/enemies.js` | Robot models, AI, and pickups. Robots fight when they can see you. Otherwise each acts on its behaviour from the level (still, normal, run or station), finding its way along the segment graph. |
 | `src/robots.js`, `src/matcens.js` | What the robot data doesn't say (model facing, glow), and matcens. |
 | `src/effects.js` | Pooled sprites for sparks and explosions, and the lights of explosions, shots and flares. |
+| `src/trails.js` | Missiles' trails: a hot streak and smoke, for every shot drawn as a model that has splash damage. |
 | `src/dynlight.js` | Dynamic lighting: those lights and glowing robots and powerups, added per pixel in the walls' and doors' shaders (no three.js lights). |
 | `src/doors.js` | Doors, blastable, illusion and closed walls, and triggers (see Levels). |
 | `src/walleffects.js` | Monitors that can be shot out, and effect sounds (fans). |
