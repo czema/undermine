@@ -57,30 +57,50 @@ export class CollisionWorld {
 		this.off = new Uint8Array(n);
 		this.holed = new Uint8Array(n);
 		this.pass = new Uint8Array(n);
-		const cs = this.cs;
-		for (let t = 0; t < n; t++) {
-			const o = t * 9;
-			const ux = v[o + 3] - v[o], uy = v[o + 4] - v[o + 1], uz = v[o + 5] - v[o + 2];
-			const wx = v[o + 6] - v[o], wy = v[o + 7] - v[o + 1], wz = v[o + 8] - v[o + 2];
-			let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
-			const l = Math.hypot(nx, ny, nz) || 1;
-			this.tn[t * 3] = nx / l; this.tn[t * 3 + 1] = ny / l; this.tn[t * 3 + 2] = nz / l;
+		for (let t = 0; t < n; t++) { this._normal(t); this._bucket(t, v.subarray(t * 9, t * 9 + 9)); }
+	}
 
-			const x0 = Math.floor(Math.min(v[o], v[o + 3], v[o + 6]) / cs);
-			const x1 = Math.floor(Math.max(v[o], v[o + 3], v[o + 6]) / cs);
-			const y0 = Math.floor(Math.min(v[o + 1], v[o + 4], v[o + 7]) / cs);
-			const y1 = Math.floor(Math.max(v[o + 1], v[o + 4], v[o + 7]) / cs);
-			const z0 = Math.floor(Math.min(v[o + 2], v[o + 5], v[o + 8]) / cs);
-			const z1 = Math.floor(Math.max(v[o + 2], v[o + 5], v[o + 8]) / cs);
-			for (let x = x0; x <= x1; x++)
-				for (let y = y0; y <= y1; y++)
-					for (let z = z0; z <= z1; z++) {
-						const k = gkey(x, y, z);
-						let list = this.grid.get(k);
-						if (!list) this.grid.set(k, list = []);
-						list.push(t);
-					}
+	_normal(t) {
+		const v = this.tv, o = t * 9;
+		const ux = v[o + 3] - v[o], uy = v[o + 4] - v[o + 1], uz = v[o + 5] - v[o + 2];
+		const wx = v[o + 6] - v[o], wy = v[o + 7] - v[o + 1], wz = v[o + 8] - v[o + 2];
+		const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
+		const l = Math.hypot(nx, ny, nz) || 1;
+		this.tn[t * 3] = nx / l; this.tn[t * 3 + 1] = ny / l; this.tn[t * 3 + 2] = nz / l;
+	}
+
+	// Puts triangle t in the grid cells around `pts` (flat x, y, z).
+	_bucket(t, pts) {
+		const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+		pts.forEach((c, i) => { const g = Math.floor(c / this.cs); lo[i % 3] = Math.min(lo[i % 3], g); hi[i % 3] = Math.max(hi[i % 3], g); });
+		for (let x = lo[0]; x <= hi[0]; x++)
+			for (let y = lo[1]; y <= hi[1]; y++)
+				for (let z = lo[2]; z <= hi[2]; z++) {
+					const k = gkey(x, y, z);
+					let list = this.grid.get(k);
+					if (!list) this.grid.set(k, list = []);
+					list.push(t);
+				}
+	}
+
+	// Once built: one more triangle for each of `reach` (flat x, y, z:
+	// everywhere it will ever be), off until moveTriangle places it. Returns
+	// the first one's index. (rock.js)
+	grow(reach) {
+		const first = this.count, n = this.count += reach.length;
+		for (const [k, size] of [['tv', 9], ['tn', 3], ['stamp', 1], ['off', 1], ['holed', 1], ['pass', 1]]) {
+			const a = new this[k].constructor(n * size);
+			a.set(this[k]);
+			this[k] = a;
 		}
+		reach.forEach((pts, i) => { this.off[first + i] = 1; this._bucket(first + i, pts); });
+		return first;
+	}
+
+	moveTriangle(t, a, b, c) {
+		this.tv.set([...a, ...b, ...c], t * 9);
+		this.off[t] = 0;
+		this._normal(t);
 	}
 
 	_nextStamp() {
@@ -193,24 +213,25 @@ export class CollisionWorld {
 }
 
 // A level's collision (levelimport.js's level, its walls given their
-// textures' data: data.js playableLevel). Triangles 2i and 2i + 1 are
-// level.walls[i]; door triangles follow, and doors.js switches them on and
+// textures' data: data.js playableLevel). The walls' triangles are first (two
+// each, or two for each quad of a deformed one's patch: noise.js); door
+// triangles follow, and doors.js switches them on and
 // off (door.tris). wallOfTri(t): the wall triangle t is part of;
 // damageOf(tris): the worst damage of the walls among triangles `tris`, per
 // second of contact (lava).
 export function levelCollision(level) {
-	const collision = new CollisionWorld(10);
-	for (const w of level.walls) {
-		const c = w.corners;
+	const collision = new CollisionWorld(10), walls = []; // (each triangle's)
+	for (const w of level.walls) for (const { corners: c } of w.patch ?? [w]) {
 		collision.addTriangle(c[0], c[1], c[2]);
 		collision.addTriangle(c[0], c[2], c[3]);
+		walls.push(w, w);
 	}
 	for (const d of level.doors || []) {
 		const c = d.sides[0].corners;
 		d.tris = [collision.addTriangle(c[0], c[1], c[2]), collision.addTriangle(c[0], c[2], c[3])];
 	}
 	collision.build();
-	collision.wallOfTri = t => (t >= 0 && t < level.walls.length * 2 ? level.walls[t >> 1] : null);
+	collision.wallOfTri = t => walls[t] ?? null;
 	collision.damageOf = tris => tris.reduce((worst, t) => Math.max(worst, collision.wallOfTri(t)?.damage || 0), 0);
 	return collision;
 }

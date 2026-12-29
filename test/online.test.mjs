@@ -11,7 +11,7 @@
 // handover. (The game's rules themselves:
 // test/room.test.mjs.) The rooms run in this thread (WORKERS=0), to look in.
 import assert from 'node:assert/strict';
-process.env.PORT = '8091';
+process.env.PORT ??= '8091'; // (another, to run several at once)
 process.env.WORKERS = '0';
 await import('../server/main.js');
 const { rooms } = await import('../server/rooms.js');
@@ -29,12 +29,12 @@ async function test(name, fn) {
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(ok, secs = 20) {
-	for (const end = performance.now() + secs * 1000; !ok();) {
+	for (const end = performance.now() + secs * 1000; !await ok();) {
 		if (performance.now() > end) throw new Error(`waited ${secs} s`);
 		await sleep(25);
 	}
 }
-const SERVER = 'ws://127.0.0.1:8091/play';
+const SERVER = `ws://127.0.0.1:${process.env.PORT}/play`;
 const IDLE = { thrust: [0, 0, 0], boost: false, fire: false, firePress: false, missile: false, missilePress: false, flare: 0, bomb: false, select: -1 };
 
 // A page: its room (as a page online keeps it: filled from snapshots), its
@@ -61,12 +61,16 @@ async function page(lag, jitter, what) {
 	return pg;
 }
 
+// Waits below are for what's awaited (`until`), up to LONG: on a busy machine
+// it may take a while. Only what mustn't happen is given a set time.
+const LONG = 15;
 // The pages fly by the clock, as the browser does, for `secs`, or until
 // `until()`: each step, `cmd(step, page)` (none: still).
 async function fly(secs, cmd = () => ({}), until = () => false) {
 	const t0 = performance.now(), steps = Math.round(secs / TICK);
 	for (let done = 0; done < steps && !until();) {
 		await sleep(4);
+		if (process.env.LATE && !done) while (performance.now() - t0 < 3.5 * TICK * 1000); // (LATE=1: a late wake, three steps at once)
 		for (const p of pages) p.net.receive(p.ship, p.room.world, p.was, true);
 		for (const due = Math.min(steps, Math.floor((performance.now() - t0) / (TICK * 1000))); done < due; done++) {
 			for (const p of pages) {
@@ -155,8 +159,7 @@ await test('the second joins by the game number; a new game is another; the firs
 	assert.deepEqual(games.map(g => [g.id, g.rules, g.forming, g.ships, g.max, g.host, g.policy]),
 		[[pages[0].net.game, 'coop', false, 2, 4, 'Ann', 'open'], [w.game, 'coop', true, 1, 4, 'Material Defender', 'restricted']]);
 	other.close();
-	await sleep(200);
-	assert.ok(!rooms.has(w.game), 'the empty game is still open');
+	await until(() => !rooms.has(w.game)); // (the empty game closes)
 });
 
 const conns = [], at = async what => { const n = new Online(SERVER); n.onRoom = r => { n.lobby = r; }; conns.push(n); await n.join(what); return n; };
@@ -165,21 +168,18 @@ await test('join policies: closed refuses strangers once it starts; restricted t
 	const closed = await at({ new: true, policy: 'closed', name: 'Cy', guid: 'cy' });
 	await at({ game: closed.game, guid: 'early' });
 	closed.send({ start: true });
-	await sleep(200);
+	await until(() => rooms.has(closed.game));
 	await assert.rejects(at({ game: closed.game, guid: 'someone' }), /closed/);
 	const di = await at({ new: true, policy: 'restricted', password: 'pw', name: 'Di', guid: 'di' }), r = di.game;
 	await assert.rejects(at({ game: r, guid: 'x' }), /wrong password/);
 	const ed = await at({ game: r, password: 'pw', name: 'Ed', guid: 'ed' });
 	di.close();
-	await sleep(200);
-	assert.equal((await list()).find(g => g.id === r).host, 'Ed');
+	await until(async () => (await list()).find(g => g.id === r).host === 'Ed');
 	await at({ game: r, name: 'Di', guid: 'di' }); // (back without the password)
 	ed.close();
-	await sleep(200);
-	assert.equal((await list()).find(g => g.id === r).host, 'Di');
+	await until(async () => (await list()).find(g => g.id === r).host === 'Di');
 	for (const n of conns.splice(0)) n.close();
-	await sleep(200);
-	assert.ok(!(await list()).some(g => g.id === r || g.id === closed.game), 'an empty game is still listed');
+	await until(async () => !(await list()).some(g => g.id === r || g.id === closed.game)); // (nor are empty games listed)
 });
 
 await test('a new game is anarchy, restricted, with a made-up password; only its host sets its options; a player it removes can\'t come back', async () => {
@@ -221,21 +221,24 @@ await test('two ships join, at different starts', () => {
 });
 
 await test('each page has the room: its robots, pickups, doors and the other ship', async () => {
+	const e = server.enemies.list[0], off = p => p.net.mirror.robots.get(e.id)?.position.distanceTo(e.position) ?? Infinity;
 	await fly(0.5);
+	await fly(LONG, () => ({}), () => pages.every(p => off(p) < 1)); // (drawn a little behind: not while it's fast)
 	for (const p of pages) {
 		assert.deepEqual([...p.net.mirror.now.ships.keys()], pages.filter(q => q !== p).map(q => q.net.id));
 		assert.deepEqual(ids(p.room.enemies.list), ids(server.enemies.list));
 		assert.deepEqual(ids(p.room.pickups.list), ids(server.pickups.list));
 		assert.deepEqual(p.room.doors.list.map(d => d.state), server.doors.list.map(d => d.state));
-		const e = server.enemies.list[0], mine = p.net.mirror.robots.get(e.id);
-		assert.ok(mine.position.distanceTo(e.position) < 1, 'a robot far from where the server has it');
+		assert.ok(off(p) < 1, 'a robot far from where the server has it');
 	}
 });
 
 // The last commands' round trip (none sent meanwhile); then each page's
 // ship must be exactly where the server has it.
 async function settle() {
-	for (let i = 0; i < 60 && (i < 20 || pages.some(p => p.net.pending.length)); i++) {
+	// (Commands go in twos: an odd one last would wait for the next, and none is coming.)
+	for (const { net } of pages) if (net.outbox.length) { net._send(packCommands(net.outbox)); net.outbox = []; }
+	for (let i = 0; i < LONG * 40 && (i < 20 || pages.some(p => p.net.pending.length)); i++) {
 		await sleep(25);
 		for (const p of pages) p.net.receive(p.ship, p.room.world, p.was, true);
 	}
@@ -286,10 +289,10 @@ await test('a robot attacks both ships, after the nearer one it sees', async () 
 	for (const s of ships) Object.assign(s, { invuln: 0, shields: 200 });
 	put(ships[0], far);
 	server.enemies.noise(far, 1000, ships[0]);
-	await fly(8, () => ({}), () => pages[0].ship.shields < 200);
+	await fly(LONG, () => ({}), () => pages[0].ship.shields < 200);
 	assert.ok(pages[0].ship.shields < 200, 'the first ship isn\'t hit');
 	put(ships[1], near);
-	await fly(8, () => ({}), () => pages[1].ship.shields < 200 && e.target === ships[1]);
+	await fly(LONG, () => ({}), () => pages[1].ship.shields < 200 && e.target === ships[1]);
 	assert.equal(e.target, ships[1]);
 	assert.ok(pages[1].ship.shields < 200, 'the second ship isn\'t hit');
 	for (const s of ships) s.invuln = Infinity;
@@ -298,18 +301,18 @@ await test('a robot attacks both ships, after the nearer one it sees', async () 
 await test('one ship\'s key opens a door for the other; every page is told of it', async () => {
 	const door = server.doors.list[1], at = door.center.clone().addScaledVector(door.sides[0].normal, ships[1].radius + 0.2);
 	put(ships[1], at);
-	await fly(1);
+	await fly(LONG, () => ({}), () => /RED KEY REQUIRED/.test(pages[1].messages.join()));
 	assert.match(pages[1].messages.join(), /RED KEY REQUIRED/);
 	const key = server.pickups.list.find(p => p.kind === 'key' && p.key === 'red');
 	put(ships[0], key.object.position);
-	await fly(1);
+	await fly(LONG, () => ({}), () => pages.every(p => p.ship.keys.has('red') && p.messages.includes('RED KEY') && !p.room.pickups.list.some(q => q.id === key.id)));
 	for (const p of pages) {
 		assert.ok(p.ship.keys.has('red'), 'the key isn\'t on board');
 		assert.ok(p.messages.includes('RED KEY'), 'not told of the key');
 		assert.ok(!p.room.pickups.list.some(q => q.id === key.id), 'the key is still there');
 	}
 	put(ships[1], at);
-	await fly(1);
+	await fly(LONG, () => ({}), () => pages.every(p => ['opening', 'open'].includes(p.room.doors.list[1].state)));
 	for (const p of pages) assert.ok(['opening', 'open'].includes(p.room.doors.list[1].state), p.room.doors.list[1].state);
 });
 
@@ -318,14 +321,14 @@ await test('a destroyed ship counts a death and its killer a kill, and comes bac
 	Object.assign(ships[1], { invuln: 0 });
 	const was = [pages[0].ship.kills, p.ship.deaths];
 	ships[1].damage(1e6, true, ships[0]); // (by the other: friendly fire)
-	await fly(1);
+	await fly(LONG, () => ({}), () => !p.ship.alive && pages[0].ship.kills > was[0] && p.ship.deaths > was[1]);
 	assert.equal(p.ship.alive, false);
 	assert.deepEqual([pages[0].ship.kills, p.ship.deaths], [was[0] + 1, was[1] + 1], 'a kill and a death, on the pages');
 	await until(() => p.lobby.players.find(q => q.id === p.net.id).stats?.[3] === ships[1].totalDeaths);
 	assert.equal(Math.abs(pages[0].room.levelTime - Math.floor(server.levelTime)) <= 1, true, 'the level time, on the page');
 	await fly(4, () => ({}));
 	assert.equal(p.ship.alive, false, 'back unasked');
-	await fly(2, (i, q) => q === p ? { respawn: true } : {}, () => p.ship.alive);
+	await fly(LONG, (i, q) => q === p ? { respawn: true } : {}, () => p.ship.alive);
 	assert.equal(p.ship.alive, true);
 	// What it spewed, flying, as the server has it on both pages (eased to it: about).
 	for (const q of pages) {
@@ -342,7 +345,7 @@ await test('the host ends the level (NEXT LEVEL): the reactor goes, and both pag
 	await fly(0.5);
 	assert.equal(server.counting, false);
 	host.net.send({ endLevel: true });
-	await fly(0.5);
+	await fly(LONG, () => ({}), () => server.counting && pages.every(p => p.room.counting && p.room.byHost));
 	assert.ok(server.counting && pages.every(p => p.room.counting && p.room.byHost));
 });
 
@@ -351,13 +354,13 @@ await test('both out of the mine: 7 s on, the host starts the next level, and bo
 	await fly(0.5);
 	assert.equal(pages[0].room.ended, null);
 	server._exit(ships[1]);
-	await fly(0.5);
+	await fly(LONG, () => ({}), () => pages.every(p => p.room.ended));
 	for (const p of pages) assert.equal(p.room.ended, 'exit');
 	assert.equal(first.lobby.next, 'descent/level02');
 	first.net.send({ start: true }); // (too soon)
 	await fly(1);
 	assert.equal(server.name, 'descent/level01');
-	await fly(10, () => ({}), () => first.lobby.ready);
+	await fly(LONG, () => ({}), () => first.lobby.ready);
 	assert.deepEqual(first.lobby.players.map(p => p.status), ['OUT', 'OUT']);
 	pages.forEach(p => { p.go = null; });
 	first.net.send({ start: true });

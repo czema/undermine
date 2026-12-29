@@ -34,6 +34,7 @@ import { Projectiles, Arsenal, playerWeaponIds, weaponStats, VOLATILE_CLIP, PRIM
 import { Enemies, Pickups, robotShots, dropPowerups, explosionClips, loadRobotModels, weaponModel, FIREBALL_CLIP } from './enemies.js';
 import { Doors } from './doors.js';
 import { WallEffects } from './walleffects.js';
+import { Rocks } from './rock.js';
 import { Matcens, MORPH_CLIP, PLAYER_HIT_CLIP } from './matcens.js';
 import { DEFAULT_DIFFICULTY } from './robots.js';
 import { KEYS } from './rdl.js';
@@ -179,6 +180,7 @@ export class Room {
 			Doors.create(level, world, named, gd, env.sfx, env.effects),
 			WallEffects.create(level, world, env.effects, env.sfx),
 		]);
+		const rocks = this.solo ? new Rocks(level, world, named, env) : null; // (blastable segments)
 		const rand = mulberry32(this.seed + depth);
 		const projectiles = new Projectiles(env.scene, world, env.effects, env.sfx, env.glow);
 		projectiles.rand = rand;
@@ -188,7 +190,7 @@ export class Room {
 		};
 		projectiles.onWallHit = (tri, p, at) => {
 			const door = doors.shot(tri, p, at);
-			if (!door) wallEffects.shot(tri, at); // monitors and the like
+			if (!door) { wallEffects.shot(tri, at); rocks?.shot(tri, p, at); } // (monitors and the like, and rock)
 			return door;
 		};
 		await robotsLoaded;
@@ -204,7 +206,7 @@ export class Room {
 		const enemies = new Enemies(env.scene, world, level, projectiles, env.effects, env.sfx, pickups, rand);
 		enemies.difficulty = this.difficulty;
 		enemies.headless = !!env.headless;
-		enemies.passable = (seg, side) => !doors.blocksPassage(seg, side);
+		enemies.passable = (seg, side) => !doors.blocksPassage(seg, side) && !rocks?.blocks(seg, side);
 		enemies.onReactorDestroyed = () => this._reactorDestroyed();
 		enemies.anarchy = this.rules === 'anarchy';
 		// (0/1: the lasers, out on the wings; Descent's +z forward is -z here, as Arsenal.setData)
@@ -212,7 +214,7 @@ export class Room {
 		const matcens = new Matcens(level, enemies, env.effects, env.sfx, rand);
 		if (this.rules !== 'anarchy') doors.onMatcen = seg => matcens.trigger(seg);
 		doors.onExit = (ship, secret) => this._exit(ship, secret);
-		Object.assign(this, { level, world, doors, wallEffects, rand, projectiles, pickups, enemies, matcens });
+		Object.assign(this, { level, world, doors, wallEffects, rocks, rand, projectiles, pickups, enemies, matcens });
 		this.keys = new Set(this.rules === 'anarchy' ? KEYS.map(k => k.name) : []); // (keys are per sector, and shared)
 		this.countdown = 0;
 		this.counting = false;
@@ -355,6 +357,7 @@ export class Room {
 			this.matcens.update(dt, ships);
 			this.projectiles.update(dt, ships, this.enemies);
 			this.doors.update(dt, ships, this.enemies);
+			this.rocks?.update(dt);
 			this.pickups.update(dt, ships, (ship, kind, label, item, flash) => this._picked(ship, kind, label, item, flash));
 			this._countdown(ships);
 			this._deaths();

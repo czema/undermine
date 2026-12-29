@@ -160,7 +160,7 @@ export class Automap {
 
 	// Colours and shown flags from what's been seen.
 	_refresh() {
-		const seen = this.seen;
+		const segs = this.level.segments, seen = { has: s => this.seen.has(s) && !segs[s].rock }; // (not what's still full of rock: rock.js)
 		this.edges.forEach((e, i) => {
 			let look = null;
 			for (const f of e.faces) if (seen.has(f.seg) && (!look || f.look.rank > look.rank)) look = f.look;

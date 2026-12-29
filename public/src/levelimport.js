@@ -8,6 +8,7 @@
 //
 // Pure JS so it can be tested in node.
 import { bfs, triNormal, centroid } from './levelutil.js';
+import { SEG_BLAST } from './rdl.js';
 
 // Wall types drawn and handled by doors.js rather than as static walls.
 const SPECIAL_WALLS = new Set(['door', 'blastable', 'illusion', 'closed']);
@@ -83,6 +84,9 @@ export function importLevel(data) {
 			}
 			if (s.neighbors[k] >= 0) {
 				const rec = recs.get(`${s.id}:${k}`);
+				// On a blastable segment's openings an illusion (or an invisible wall) is only a mark: its texture says what opens it (rock.js).
+				const blast = [s, segments[s.neighbors[k]]].filter(x => x.special === SEG_BLAST);
+				if (blast.length && ['illusion', 'open'].includes(rec?.type)) { for (const x of blast) (x.marks ??= []).push(side.texture); return; }
 				if (rec && SPECIAL_WALLS.has(rec.type) && uvs) doorSides.set(`${s.id}:${k}`, {
 					segment: s.id, dir: k, corners, uvs, light, texture: side.texture,
 					overlay: side.overlay, overlayRot: side.overlayRot || 0,
@@ -91,7 +95,7 @@ export function importLevel(data) {
 				return;
 			}
 			// Material: light panels (brig* textures) are drawn unlit.
-			const wall = { segment: s.id, dir: k, corners, uvs, light, material: /^brig([0-9_#]|$)/.test(side.texture || '') ? 'light' : 'wall', texture: side.texture };
+			const wall = { segment: s.id, dir: k, corners, uvs, light, material: /^brig([0-9_#]|$)/.test(side.texture || '') ? 'light' : 'wall', texture: side.texture, noise: side.noise };
 			// The mine's exit (the end of the exit corridor) is drawn black.
 			if (side.exit) { wall.material = 'exit'; wall.texture = null; walls.push(wall); return; }
 			if (side.overlay && uvs) { wall.overlay = side.overlay; wall.overlayRot = side.overlayRot || 0; }

@@ -47,6 +47,7 @@ export function saveRoom(room, pilot) {
 		usedTriggers: [...doors.usedTriggers],
 		matcens: matcens.list.map(m => plain(m, ['center'])),
 		walls: level.walls.flatMap((w, i) => w.destroyed ? [i] : []),
+		rocks: room.rocks?.save(),
 	};
 }
 
@@ -63,6 +64,8 @@ export function restoreRoom(room, pilot, save) {
 	s.quaternion.fromArray(quaternion);
 	Object.assign(pilot.arsenal, save.arsenal, { charge: -1 });
 	s.charging = false;
+
+	room.rocks?.restore(save.rocks ?? []);
 
 	// The level's robots out, and the saved ones in (the reactor's kept as it
 	// is, or left a wreck if it was destroyed).

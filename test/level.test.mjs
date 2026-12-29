@@ -1,4 +1,4 @@
-// Run with: node test/level.test.mjs  (checks every assets/missions/descent/*.rdl)
+// Run with: node test/level.test.mjs [FILE.rdl ...]  (without files: every assets/missions/descent/*.rdl)
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { parseRdl, rdlToLevel } from '../public/src/rdl.js';
@@ -42,9 +42,9 @@ test('collision triangles can be switched off and back on', () => {
 	assert.equal(w.resolveSphere({ x: 0, y: 0, z: 29 }, 2, null), 1);
 });
 
-const files = fs.readdirSync(url('../public/assets/missions/descent/')).filter(f => f.endsWith('.rdl')).sort();
+const files = process.argv.length > 2 ? process.argv.slice(2) : fs.readdirSync(url('../public/assets/missions/descent/')).filter(f => f.endsWith('.rdl')).sort();
 for (const file of files) {
-	const rdl = parseRdl(fs.readFileSync(url(`../public/assets/missions/descent/${file}`)));
+	const rdl = parseRdl(fs.readFileSync(process.argv.length > 2 ? file : url(`../public/assets/missions/descent/${file}`)));
 	const data = rdlToLevel(rdl, file, nameFor);
 	const level = importLevel(data);
 	const world = new CollisionWorld(10);

@@ -1,6 +1,6 @@
 # Descent 1 asset utilities
 
-These are Python 3 scripts that turn the original Descent 1 data files (DESCENT.PIG, DESCENT.HOG, mission .HOG files) into web-friendly assets: PNG, WAV, MIDI, Ogg Vorbis, glTF and JSON. They use only the standard library. The exceptions are `midi_to_ogg.py`, which also runs FluidSynth and FFmpeg, and `fit_texture.py`, which needs Pillow.
+These are Python 3 scripts that turn the original Descent 1 data files (DESCENT.PIG, DESCENT.HOG, mission .HOG files) into web-friendly assets: PNG, WAV, MIDI, Ogg Vorbis, glTF and JSON. They use only the standard library. The exceptions are `midi_to_ogg.py`, which also runs FluidSynth and FFmpeg, `fit_texture.py`, which needs Pillow, and `make_rock.py` and `make_slabs.py`, which need Pillow and NumPy.
 
 The game data lives in `F:\Downloads\Descent\d1x-rebirth\Data`. Input paths and output folders are relative to the current directory, so run the scripts from that folder:
 
@@ -96,6 +96,28 @@ It takes an artist's replacement and the original it replaces (keep originals in
 - **Metadata:** colour profiles, text and content-credential chunks are dropped.
 
 It prints the new image's solid area, measured at the original's scale, next to the original's, so you can see what the artist got wrong. It warns when the shapes differ by more than 2%, because fitting then stretches the art. It needs Pillow (`pip install pillow`).
+
+## make_rock.py: a rock texture and its normal map
+
+`python make_rock.py OUT_DIR NAME [--seed 7] [--size 256] [--strength 1.0] [--mean 123] [--spread 15.7] [--plain] [--shine 0.1]`
+
+It makes a tiling grey rock, `NAME.png`, and its normal map, `NAME_n.png`, from the same height field. `--strength` is how deep the relief is; `--mean` and `--spread` are the picture's brightness and contrast (the defaults match the original rock001), and `--plain` leaves the cracks and hollows to the normal map. The game's rock001 is `--seed 2 --plain --spread 5`.
+
+The game loads a normal map only for the textures named in `NORMAL_MAPS` (`public/src/textures.js`), from `<name>_n.png` beside the texture. Green is up the image (OpenGL style). Alpha is how matte the surface is: 255, or no alpha, for no highlight from the headlight; lower is shinier (`--shine` sets it), but not below 2.
+
+## make_slabs.py: ceil015 and its normal map
+
+`python make_slabs.py OUT_DIR NAME [--slope 50] [--groove 0.6] [--seed 1] [--shine 0.4]`
+
+It makes the slab floor `ceil015` as plain stone with darker grout, and a normal map with the grooves, which sit where the original's are drawn. `--slope` is how steep their sides are, `--groove` how bright the grout is next to the slabs. The game's is the defaults.
+
+## undermine/: the new game's levels
+
+Node programs. `node utils/undermine/level01.mjs` makes `missions/undermine/level01.rdl` from `descent/level01` and a list of tunnels of blastable rock (`TUNNELS`: from and to, as the `segment/side` no-clip shows in red; the rock; powerups inside). Each is a Bezier curve from the one wall to the other. It starts from the original every time, so changes made to the file in an editor are lost.
+
+## levelgen/: new levels from parts of the original ones
+
+A Node program, not Python. See [levelgen/README.md](levelgen/README.md).
 
 ## Limits
 

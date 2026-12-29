@@ -46,16 +46,16 @@ export function buildWorld(level, named = new Map(), collision = levelCollision(
 // (and the overlay's, turned by overlayRot) and baked light, the level's
 // per-corner light (`flat`: this, at every corner).
 export function quadMesh(list, material, flat = null) {
-	const pos = [], nrm = [], uv = [], ovlUv = [], col = [], idx = [];
-	for (const w of list) {
-		const n = faceNormal(w.corners), base = pos.length / 3;
+	const pos = [], nrm = [], face = [], uv = [], ovlUv = [], col = [], idx = [];
+	for (const w of list.flatMap(w => w.patch ?? w)) { // (deformed: noise.js)
+		const n = w.face ?? faceNormal(w.corners), base = pos.length / 3;
 		for (let i = 0; i < 4; i++) {
 			// Level texture coordinates. Their V runs down the image (v = 0 is
 			// the top row) but three.js flips images on load (flipY), putting
 			// v = 0 at the bottom, so convert. Untextured sides have none.
 			const t = w.uvs ? w.uvs[i] : [0, 0], [ou, ov] = rotateOverlayUv(t, w.overlayRot);
 			const L = flat ?? (w.light ? w.light[i] : 0) + AMBIENT * 0.5;
-			pos.push(...w.corners[i]); nrm.push(...n); uv.push(t[0], 1 - t[1]); ovlUv.push(ou, 1 - ov);
+			pos.push(...w.corners[i]); nrm.push(...w.normals?.[i] ?? n); face.push(...n); uv.push(t[0], 1 - t[1]); ovlUv.push(ou, 1 - ov);
 			col.push(L, L, flat ?? L * 1.05);
 		}
 		idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
@@ -63,6 +63,7 @@ export function quadMesh(list, material, flat = null) {
 	const geo = new THREE.BufferGeometry();
 	geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
 	geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+	geo.setAttribute('face', new THREE.Float32BufferAttribute(face, 3));
 	geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
 	geo.setAttribute('ovlUv', new THREE.Float32BufferAttribute(ovlUv, 2));
 	geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
@@ -90,7 +91,7 @@ export function quadMesh(list, material, flat = null) {
 //                   vertex colour; its overlay is lit as usual
 // All of the level's own light (baked and glow) is scaled by mapLight.
 export function levelMaterial(map, ovl = null, { glow = 0, ovlGlow = 0, holes = false, unlit = false } = {}) {
-	const m = new THREE.MeshLambertMaterial({ map: map || untextured(), vertexColors: true });
+	const m = new THREE.MeshLambertMaterial({ map: map || untextured(), normalMap: map?.userData.normalMap ?? null, vertexColors: true });
 	const u = m.userData.u = {
 		ovlMap: { value: ovl }, hasOvl: { value: !!ovl }, holes: { value: holes }, unlit: { value: unlit },
 		glow: { value: Math.min(1, glow || 0) }, ovlGlow: { value: Math.min(1, ovlGlow || 0) },
@@ -98,8 +99,8 @@ export function levelMaterial(map, ovl = null, { glow = 0, ovlGlow = 0, holes = 
 	m.onBeforeCompile = shader => {
 		Object.assign(shader.uniforms, u, { mapLight });
 		shader.vertexShader = shader.vertexShader
-			.replace('#include <uv_pars_vertex>', '#include <uv_pars_vertex>\nattribute vec2 ovlUv;\nvarying vec2 vOvlUv;')
-			.replace('#include <uv_vertex>', '#include <uv_vertex>\nvOvlUv = ovlUv;');
+			.replace('#include <uv_pars_vertex>', '#include <uv_pars_vertex>\nattribute vec2 ovlUv;\nattribute vec3 face;\nvarying vec2 vOvlUv;\nvarying vec3 vFace;')
+			.replace('#include <uv_vertex>', '#include <uv_vertex>\nvOvlUv = ovlUv;\nvFace = normalMatrix * face;');
 		shader.fragmentShader = shader.fragmentShader
 			.replace('#include <map_pars_fragment>', `#include <map_pars_fragment>
 uniform sampler2D ovlMap;
@@ -119,6 +120,18 @@ varying vec2 vOvlUv;`)
 	if ( holes && texel.a < 0.5 ) discard;
 	diffuseColor *= vec4( texel.rgb, 1.0 );`)
 			.replace('#include <color_fragment>', '')
+			// (the wall's bumps don't show through its overlay)
+			.replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n#ifdef USE_NORMALMAP\nnormal = normalize( mix( normal, nonPerturbedNormal, ovlA ) );\n#endif\n')
+			// The headlight's highlight, by the normal map's alpha (255 matte, less
+			// is shinier: stronger and sharper). Not the moving lights': theirs
+			// would slide over the walls. (directLight: the headlight, the only one.)
+			.replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+	#ifdef USE_NORMALMAP
+		float shine = 1.0 - texture2D( normalMap, vNormalMapUv ).a;
+		float facing = saturate( dot( normal, normalize( directLight.direction + geometryViewDir ) ) );
+		reflectedLight.directSpecular += directLight.color * ( 0.125 * shine * pow( facing, 8.0 + 40.0 * shine ) * ( 1.0 - ovlA ) );
+	#endif`)
+			.replace('vec3 outgoingLight = reflectedLight.directDiffuse', 'vec3 outgoingLight = reflectedLight.directSpecular + reflectedLight.directDiffuse')
 			.replace('#include <aomap_fragment>', `
 	reflectedLight.indirectDiffuse += max( vColor.rgb, vec3( mix( glow, ovlGlow, ovlA ) ) ) * mapLight * diffuseColor.rgb;
 	if ( unlit ) {

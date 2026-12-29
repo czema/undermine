@@ -6,8 +6,10 @@
 // uniforms (up to MAX_LIGHTS, the nearest the camera). The falloff is
 // three.js's point lights', from a soft core (SOFT), and, as the original,
 // by distance only, not angle. Faces with the light more than BEHIND behind
-// them take none. The sum rolls off toward CEILING (compress()), keeping its
-// colour, so walls don't wash out.
+// them take none. Only bumps (a normal map's, or a deformed wall's:
+// noise.js) go by angle, against the flat face's: brighter leaning
+// toward the light, darker leaning away. The sum rolls off toward CEILING
+// (compress()), keeping its colour, so walls don't wash out.
 // Models (robots, the reactor) take one value for the whole model, the light
 // where they are (lightAt; enemies.js), as the original did.
 import * as THREE from 'three';
@@ -22,6 +24,10 @@ const SOFT = 4;
 // A light this far behind a face's plane (units) still lights it: shots and
 // flares sit on the wall they hit.
 const BEHIND = 0.5;
+// How much bumps show in these lights (1: fully). As a light
+// flies past, each bump's bright side changes over; much more than this and
+// the texture seems to be dragged along.
+const BUMP = 0.4;
 // The most dynamic light a surface takes, as a share of its own colour
 // (1: as bright again as the texture itself), approached smoothly: light
 // well under it is as it was.
@@ -38,7 +44,7 @@ const uniforms = {
 
 // For the walls' and doors' Lambert materials, in onBeforeCompile: adds the
 // dynamic lights as direct light, worked out per pixel from the shader's
-// own view-space position and (unit) normal.
+// own view-space position and (unit) normals: the face's, and the bumps'.
 export function dynamicLights(shader) {
 	Object.assign(shader.uniforms, uniforms);
 	shader.fragmentShader = shader.fragmentShader
@@ -46,7 +52,8 @@ export function dynamicLights(shader) {
 uniform int dynCount;
 uniform vec4 dynPos[${MAX_LIGHTS}];
 uniform vec4 dynCol[${MAX_LIGHTS}];
-vec3 dynamicLight(vec3 p, vec3 n) {
+varying vec3 vFace; // (the flat face's normal: world.js)
+vec3 dynamicLight(vec3 p, vec3 n, vec3 bump) {
 	vec3 sum = vec3(0.0);
 	for (int i = 0; i < dynCount; i++) {
 		// No square roots or pow: t² = d² / reach², and the falloff
@@ -55,7 +62,9 @@ vec3 dynamicLight(vec3 p, vec3 n) {
 		float d2 = dot(L, L), t2 = d2 * dynPos[i].w;
 		if (t2 >= 1.0 || dot(L, n) < -${BEHIND.toFixed(2)}) continue;
 		float w = 1.0 - t2 * t2, s2 = d2 + ${(SOFT * SOFT).toFixed(1)};
-		sum += dynCol[i].rgb * (w * w * (dynCol[i].w > 1.5 ? 1.0 / s2 : inversesqrt(s2)));
+		vec3 light = dynCol[i].rgb * (w * w * (dynCol[i].w > 1.5 ? 1.0 / s2 : inversesqrt(s2)));
+		light *= max(0.0, 1.0 + ${BUMP.toFixed(2)} * dot(L, bump - n) * inversesqrt(max(d2, 1e-4)));
+		sum += light;
 	}
 	// The roll-off (compress()), on its brightness: in units of the
 	// surface's own colour (BRDF_Lambert divides by pi).
@@ -63,7 +72,7 @@ vec3 dynamicLight(vec3 p, vec3 n) {
 	if (x > 1e-4) sum *= ${CEILING.toFixed(3)} * (1.0 - exp(-x / ${CEILING.toFixed(3)})) / x;
 	return sum;
 }`)
-		.replace('#include <lights_fragment_begin>', '#include <lights_fragment_begin>\nreflectedLight.directDiffuse += dynamicLight( geometryPosition, geometryNormal ) * BRDF_Lambert( material.diffuseColor );');
+		.replace('#include <lights_fragment_begin>', '#include <lights_fragment_begin>\nreflectedLight.directDiffuse += dynamicLight( geometryPosition, normalize( vFace ) * faceDirection, geometryNormal ) * BRDF_Lambert( material.diffuseColor );');
 	if (!shader.fragmentShader.includes('+= dynamicLight(')) console.warn('dynlight: shader not patched (three.js changed?)');
 }
 

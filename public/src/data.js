@@ -3,6 +3,7 @@
 // (setAssetReader). No DOM and no three.js, so it loads anywhere.
 import { parseRdl, rdlToLevel } from './rdl.js';
 import { importLevel } from './levelimport.js';
+import { deform } from './noise.js';
 
 export const ASSETS = 'assets/';
 
@@ -38,7 +39,8 @@ export function gameData() {
 //   destroyed_*   shooting it out (see walleffects.js)
 //   sound         a sound looping where it is on a wall (walleffects.js)
 // From the texture: lighting (the light it gives off; world.js draws it at
-// least that bright), damage, and volatile (or flags bit 1).
+// least that bright), damage, volatile (or flags bit 1), and noise, which
+// deforms its walls ({ amplitude, frequency }: noise.js).
 // Each entry also gets a name: its file without folder, ".png" or a trailing
 // "_0" (rock014, arw01). Levels refer to textures by these names.
 const has = x => x !== undefined && x !== null;
@@ -52,7 +54,7 @@ function entryFiles(v, data) {
 	const crit = ef && has(ef.crit_effect) ? effects[ef.crit_effect] : null;
 	return {
 		files, fps: anim.frame_time > 0 ? 1 / anim.frame_time : 0,
-		lighting: v.lighting ?? 0, damage: v.damage ?? 0, volatile: !!v.volatile || !!(v.flags & 1),
+		lighting: v.lighting ?? 0, damage: v.damage ?? 0, volatile: !!v.volatile || !!(v.flags & 1), noise: v.noise ?? null,
 		crit: crit?.frames?.length ? { files: crit.frames, fps: crit.frame_time > 0 ? 1 / crit.frame_time : 0 } : null,
 		sound: ef?.sound || null,
 		// Shot out: the explosion (a vclip, this big), then the destroyed
@@ -176,6 +178,9 @@ export async function playableLevel(data) {
 		w.volatile = !!(t?.volatile || o?.volatile);
 		if (o?.destroy) w.destroy = o.destroy;
 	}
+	// (A side's own noise, from the level, goes before its texture's: null for none.)
+	for (const w of level.walls) if (w.noise === undefined) w.noise = byName.get(w.texture)?.noise ?? null;
+	deform(level);
 	for (const d of level.doors) d.sound = d.sides.map(s => s.sound).find(Boolean) || null;
 	return level;
 }

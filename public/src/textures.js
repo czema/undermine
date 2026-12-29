@@ -88,6 +88,15 @@ async function loadFrames(name, files) {
 	return frames;
 }
 
+// Level textures with a normal map, <name>_n.png beside them (green is up the
+// image; alpha is how matte it is, 255 with none: at least 2, see bleed).
+// levelMaterial (world.js) finds it in the texture's userData.
+const NORMAL_MAPS = new Set(['rock001', 'ceil015']);
+async function loadNormalMap(name) {
+	const img = await loadImage(`${ASSETS}textures/${name}_n.png`).catch(err => { console.warn(err.message); return null; });
+	return img && Object.assign(toTexture(img), { colorSpace: THREE.NoColorSpace, magFilter: THREE.LinearFilter }); // (directions, not colours)
+}
+
 async function loadNamed(name) {
 	const entry = (await textureTable()).byName.get(name);
 	if (entry) {
@@ -95,6 +104,7 @@ async function loadNamed(name) {
 		if (!frames.length) return null;
 		const holes = await holesIn();
 		const tex = toTexture(frames[0], entry.files.some(f => holes.has(f)));
+		if (NORMAL_MAPS.has(name)) tex.userData.normalMap = await loadNormalMap(name);
 		// Its countdown frames, if they match its size.
 		let crit = entry.crit && await loadFrames(name, entry.crit.files);
 		if (crit && !(crit.length && crit[0].width === frames[0].width && crit[0].height === frames[0].height)) {

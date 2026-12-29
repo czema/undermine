@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { toExit, downhill, centroid } from './levelutil.js';
+import { toExit, downhill, centroid, faceNormal } from './levelutil.js';
 import { buildWorld, mapLight } from './world.js';
 import { loadGlowTexture, loadNamedTextures, updateAnimatedTextures, setCritical, trackAnimatedIn, animationFrames } from './textures.js';
 import { gameData, levelData, missionList, missionData, levelTitle } from './data.js';
@@ -18,6 +18,7 @@ import { Hud } from './hud.js';
 import { Hitboxes } from './hitboxes.js';
 import { Automap } from './automap.js';
 import { MATCEN_LIGHT } from './matcens.js';
+import { rockKinds } from './rock.js';
 import { saveRoom, restoreRoom, toJSON, fromJSON } from './savegame.js';
 
 const params = new URLSearchParams(location.search);
@@ -223,6 +224,7 @@ async function loadSector() {
 			const named = await loadNamedTextures([
 				...lvl.walls.flatMap(w => [w.texture, w.overlay]),
 				...lvl.doors.flatMap(d => d.sides.flatMap(s => [s.texture, s.overlay])),
+				...[...rockKinds(lvl).values()].map(k => k.texture),
 			].filter(Boolean));
 			if (debugOn() && named.size) console.info('level texture files:', [...named.keys()].join(', '));
 			const built = buildWorld(lvl, named);
@@ -243,6 +245,10 @@ async function loadSector() {
 	if (automap) { setAutomap(false); automap.dispose(); }
 	automap = new Automap(level, doors, glow);
 	levelMeshes.add(doors.group);
+	if (room.rocks) {
+		levelMeshes.add(room.rocks.group);
+		room.rocks.onOpen = () => { automap.changed = true; };
+	}
 	scene.add(levelMeshes);
 	game.enemies = enemies;
 	game.arsenal = net ? net.arsenal : pilot.arsenal;
@@ -1213,7 +1219,7 @@ function fadeExit(run, dt) {
 }
 
 // The walk both of the next two make: out from segment `from` through
-// openings that don't block sight (Doors.blocksSight), into neighbour `n`
+// openings that don't block sight (Doors.blocksSight, Rocks.blocksSight), into neighbour `n`
 // (through side `k` of `s`) wherever enter(s, k, n) says to. enter keeps
 // its own record of where it's been, and may enter a segment again.
 function walkSegments(from, enter) {
@@ -1221,7 +1227,7 @@ function walkSegments(from, enter) {
 	for (let steps = 0; queue.length && steps < 20000; steps++) {
 		const s = queue.shift();
 		segs[s].neighbors.forEach((n, k) => {
-			if (n >= 0 && !doors.blocksSight(s, k) && enter(s, k, n)) queue.push(n);
+			if (n >= 0 && !doors.blocksSight(s, k) && !room.rocks?.blocksSight(s, k) && enter(s, k, n)) queue.push(n);
 		});
 	}
 }
@@ -1314,21 +1320,29 @@ function logWhere() {
 	console.log(`segment ${player.segment} at (${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}) rotation (${deg(r.x)}, ${deg(r.y)}, ${deg(r.z)})`);
 }
 
-// Debug: each segment's number, a sprite at its centre (built the first
-// time no-clip is on in a level).
+// Debug: each segment's number, a sprite at its centre, and smaller, in red,
+// segment/side by each of its walls and doors (built the first time no-clip
+// is on in a level).
 function segmentLabels() {
 	const g = new THREE.Group();
-	for (const s of level.segments) {
+	const label = (text, color, at, height) => {
 		const c = document.createElement('canvas');
 		c.width = 128; c.height = 64;
 		const x = c.getContext('2d');
-		x.font = 'bold 44px monospace'; x.textAlign = 'center'; x.textBaseline = 'middle';
-		x.lineWidth = 6; x.strokeStyle = '#000'; x.strokeText(s.id, 64, 32);
-		x.fillStyle = '#ff0'; x.fillText(s.id, 64, 32);
-		const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, fog: false }));
-		sp.position.set(...s.center);
-		sp.scale.set(6, 3, 1);
+		x.font = 'bold 40px monospace'; x.textAlign = 'center'; x.textBaseline = 'middle';
+		x.lineWidth = 6; x.strokeStyle = '#000'; x.strokeText(text, 64, 32);
+		x.fillStyle = color; x.fillText(text, 64, 32);
+		const map = new THREE.CanvasTexture(c);
+		map.colorSpace = THREE.SRGBColorSpace;
+		const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, fog: false }));
+		sp.position.set(...at);
+		sp.scale.set(height * 2, height, 1);
 		g.add(sp);
+	};
+	for (const s of level.segments) label(s.id, '#ff0', s.center, 3);
+	for (const w of [...level.walls, ...level.doors.flatMap(d => d.sides)]) {
+		const n = faceNormal(w.corners); // (a little out from the wall)
+		label(`${w.segment}/${w.dir}`, '#f00', centroid(w.corners).map((x, i) => x + n[i] * 1.2), 1.6);
 	}
 	scene.add(g);
 	return g;
