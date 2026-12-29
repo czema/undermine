@@ -25,6 +25,7 @@ async function open(rocks) {
 		return { world: levelCollision(level), named: new Map() };
 	});
 	const pilot = room.join(0, new Player());
+	pilot.ship.quad = true;
 	for (const e of [...room.enemies.list]) if (!e.reactor) { room.enemies.list.splice(room.enemies.list.indexOf(e), 1); room.enemies.remove(e); }
 	return { room, pilot, seg: id => room.level.segments[id] };
 }
@@ -40,9 +41,10 @@ const worn = r => r ? r.worn.reduce((a, b) => a + b) : 1;
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a}, not ${b}`);
 
 const LASER = 0, VULCAN = 11, SPREADFIRE = 12, PLASMA = 13, FUSION = 14;
-for (const [name, texture, id, n] of [['laser', 'rock187', LASER, 6], ['spreadfire', 'rock187', SPREADFIRE, 3], ['vulcan', 'rock177', VULCAN, 20], ['plasma', 'rock254', PLASMA, 6], ['fusion', 'rock131', FUSION, 2]]) {
+for (const [name, texture, id, n] of [['laser', 'rock187', LASER, 9], ['quad laser', 'rock187', LASER, 6], ['spreadfire', 'rock187', SPREADFIRE, 6], ['vulcan', 'rock177', VULCAN, 20], ['plasma', 'rock254', PLASMA, 6], ['fusion', 'rock131', FUSION, 2]]) {
 	await test(`${name}: ${n} bolts open its rock, and nothing else does`, async () => {
 		const { room, pilot, seg } = await open({ 1: texture });
+		pilot.ship.quad = name === 'quad laser';
 		for (const other of [LASER, VULCAN, SPREADFIRE, PLASMA, FUSION, 8]) if (other !== id && !(texture === 'rock187' && [LASER, SPREADFIRE].includes(other))) fire(room, pilot, other, 0, 1);
 		near(worn(seg(1).rock), 0);
 		for (let i = 1; i < n; i++) { fire(room, pilot, id, 0, 1); near(worn(seg(1).rock), i / n); }

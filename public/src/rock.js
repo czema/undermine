@@ -17,10 +17,11 @@ import { quadMesh, levelMaterial } from './world.js';
 import { SEG_BLAST, SIDE_VERTS } from './rdl.js';
 
 const LASERS = n => ({ 0: n, 1: n, 2: n, 3: n });
+const QUAD = 1.5; // (a quad laser's bolts open this much more each)
 const SPREADFIRE = 12, VULCAN = 11, PLASMA = 13, FUSION = 14; // (gamedata.json weapon ids)
 // By texture: what a bolt of each weapon opens of it, and its dust's colour.
 export const ROCK = {
-	rock187: { bolts: { ...LASERS(1 / 6), [SPREADFIRE]: 1 / 3 }, dust: 0xffa030 },
+	rock187: { bolts: { ...LASERS(1 / 9), [SPREADFIRE]: 1 / 6 }, dust: 0xffa030 },
 	rock177: { bolts: { [VULCAN]: 1 / 20 }, dust: 0x8090c0 }, // (a second's fire)
 	rock254: { bolts: { [PLASMA]: 1 / 6 }, dust: 0x90a060 },
 	rock131: { bolts: { [FUSION]: 1 / 2 }, dust: 0xa088b0 }, // and as much of the one beyond
@@ -139,7 +140,7 @@ export class Rocks {
 			const n = r.bolts[FUSION] && this._beyond(r.seg, k, p.vel);
 			if (n?.rock?.bolts[FUSION] && !hits.has(n.rock)) hits.set(n.rock, n.neighbors.indexOf(r.seg.id));
 		}
-		for (const [r, k] of hits) if (r.bolts[p.weapon]) this._wear(r, k, r.bolts[p.weapon]);
+		for (const [r, k] of hits) if (r.bolts[p.weapon]) this._wear(r, k, r.bolts[p.weapon] * (p.weapon in LASERS() && p.ship?.quad ? QUAD : 1));
 	}
 
 	// The segment a bolt going along `vel` comes to through `seg`, in by side `k`.
