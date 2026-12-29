@@ -8,8 +8,8 @@
 // by distance only, not angle. Faces with the light more than BEHIND behind
 // them take none. Only bumps (a normal map's, or a deformed wall's:
 // noise.js) go by angle, against the flat face's: brighter leaning
-// toward the light, darker leaning away. The sum rolls off toward CEILING
-// (compress()), keeping its colour, so walls don't wash out.
+// toward the light, darker leaning away. The sum rolls off toward CEILING,
+// keeping its colour; what's too bright for the screen, bloom.js eases in.
 // Models (robots, the reactor) take one value for the whole model, the light
 // where they are (lightAt; enemies.js), as the original did.
 import * as THREE from 'three';
@@ -30,8 +30,9 @@ const BEHIND = 0.5;
 const BUMP = 0.4;
 // The most dynamic light a surface takes, as a share of its own colour
 // (1: as bright again as the texture itself), approached smoothly: light
-// well under it is as it was.
-const CEILING = 0.95;
+// well under it is as it was. Models' is lower: they're lit all over by one
+// value, and would go flat.
+const CEILING = 5, MODEL_CEILING = 0.95;
 
 // Shared by every patched material: the lights' position (in view space,
 // as the shader works) and 1 / reach², colour (times power) and decay (1 or
@@ -66,7 +67,7 @@ vec3 dynamicLight(vec3 p, vec3 n, vec3 bump) {
 		light *= max(0.0, 1.0 + ${BUMP.toFixed(2)} * dot(L, bump - n) * inversesqrt(max(d2, 1e-4)));
 		sum += light;
 	}
-	// The roll-off (compress()), on its brightness: in units of the
+	// The roll-off (as compress()), on its brightness: in units of the
 	// surface's own colour (BRDF_Lambert divides by pi).
 	float x = max(max(sum.r, sum.g), sum.b) / PI;
 	if (x > 1e-4) sum *= ${CEILING.toFixed(3)} * (1.0 - exp(-x / ${CEILING.toFixed(3)})) / x;
@@ -118,7 +119,7 @@ export class DynamicLighting {
 	// The light at `p` (this frame's lights), into `out` (a THREE.Color), as
 	// a surface facing it would take it in: for lighting a model as a whole.
 	// Not its own light: one given with this same position object. Rolled
-	// off as the walls' light is.
+	// off as the walls' light is, toward MODEL_CEILING.
 	lightAt(p, out) {
 		out.setRGB(0, 0, 0);
 		for (const L of this.src) {
@@ -158,11 +159,11 @@ function falloff(d, range, decay) {
 	return w * w / Math.max(Math.pow(d * d + SOFT * SOFT, decay / 2), 0.01);
 }
 
-// The roll-off, as the shader's: light `c` (in units of a surface's own
-// colour) scaled so its brightest channel x becomes CEILING * (1 - e^(-x / CEILING)):
-// about x while small, never past CEILING. The colour stays.
+// Models' roll-off: light `c` (in units of a surface's own
+// colour) scaled so its brightest channel x becomes MODEL_CEILING * (1 - e^(-x / MODEL_CEILING)):
+// about x while small, never past it. The colour stays.
 function compress(c) {
 	const x = Math.max(c.r, c.g, c.b);
-	if (x > 1e-4) c.multiplyScalar(CEILING * (1 - Math.exp(-x / CEILING)) / x);
+	if (x > 1e-4) c.multiplyScalar(MODEL_CEILING * (1 - Math.exp(-x / MODEL_CEILING)) / x);
 	return c;
 }

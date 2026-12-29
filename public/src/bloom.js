@@ -1,6 +1,7 @@
 // Bloom: light spilling over from what glows. The scene is drawn off screen
 // with each pixel's glow in its alpha, over 1 (1: none), then what glows is
-// blurred at several sizes and added to the picture.
+// blurred at several sizes and added to the picture. Colours can be brighter
+// than the screen shows (over 1): the last pass eases them in (tone mapping).
 // What glows: anything drawn with additive blending, by its alpha; materials
 // given to glows(); and the level's light-giving textures (world.js).
 import * as THREE from 'three';
@@ -8,6 +9,7 @@ import * as THREE from 'three';
 const STRENGTH = 1.1; // how bright the spill is (while playing: game.bloom.strength.value)
 const SPREAD = 0.85; // each wider blur's brightness, of the one before
 const SIZES = 5; // blurs, each half the size of the one before; the first is a quarter of the screen's
+const KNEE = 0.94; // colours up to this bright are shown as they are; brighter ones ease toward 1
 
 // Material `m` made to glow, by `glow` (0 to 1). It looks the same otherwise.
 export function glows(m, glow = 1) {
@@ -41,11 +43,17 @@ void main() { gl_FragColor = vec4( 0.25 * ( lit( tap( -1.0, -1.0 ) ) + lit( tap(
 		// (Added to the blur before: SPREAD.)
 		this.up = pass(`void main() { gl_FragColor = vec4( ${SPREAD.toFixed(2)} * ( 0.25 * tap( 0.0, 0.0 ) + 0.125 * ( tap( -1.0, 0.0 ) + tap( 1.0, 0.0 ) + tap( 0.0, -1.0 ) + tap( 0.0, 1.0 ) )
 	+ 0.0625 * ( tap( -1.0, -1.0 ) + tap( 1.0, -1.0 ) + tap( -1.0, 1.0 ) + tap( 1.0, 1.0 ) ) ).rgb, 1.0 ); }`, { blending: THREE.AdditiveBlending, transparent: true });
-		// (Added as light on light: it never goes past white.)
+		// The blur is added as light on light (alone, it never goes past white).
+		// Then the tone mapping, by the brightest channel, so the colour stays,
+		// but whiter the further over. It works on the colours as they're kept:
+		// turning them into linear light and back took ten times as long.
 		this.show = pass(`void main() {
-	vec3 c = clamp( tap( 0.0, 0.0 ).rgb, 0.0, 1.0 ), b = clamp( texture2D( blur, at ).rgb * strength, 0.0, 1.0 );
-	gl_FragColor = vec4( c + b - c * b, 1.0 );
-}`);
+	vec3 c = max( tap( 0.0, 0.0 ).rgb, 0.0 ), b = clamp( texture2D( blur, at ).rgb * strength, 0.0, 1.0 );
+	c += b * max( 1.0 - c, 0.0 );
+	float peak = max( max( c.r, c.g ), c.b ), over = max( peak - KNEE, 0.0 );
+	float shown = min( peak, KNEE ) + ( 1.0 - KNEE ) * over / ( over + 1.0 - KNEE );
+	gl_FragColor = vec4( mix( c * shown / max( peak, 1e-4 ), vec3( shown ), over / ( over + 6.0 ) ), 1.0 );
+}`.replaceAll('KNEE', KNEE.toFixed(2)));
 		this.quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)));
 		this.quad.frustumCulled = false;
 		this.stage = new THREE.Scene().add(this.quad);

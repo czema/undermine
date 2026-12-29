@@ -345,7 +345,7 @@ hostages are lost with the ship.
 | `src/robots.js`, `src/matcens.js` | What the robot data doesn't say (model facing, glow), and matcens. |
 | `src/effects.js` | Pooled sprites for sparks and explosions, and the lights of explosions, shots and flares. |
 | `src/trails.js` | Missiles' trails: a hot streak and smoke, for every shot drawn as a model that has splash damage. |
-| `src/bloom.js` | Bloom: light spilling over from shots, explosions, trails and the level's lights. Each pixel's glow is in the off-screen picture's alpha; `glows()` marks a material. |
+| `src/bloom.js` | Bloom: light spilling over from shots, explosions, trails and the level's lights. Each pixel's glow is in the off-screen picture's alpha; `glows()` marks a material. Its last pass tone maps what's brighter than the screen shows. |
 | `src/dynlight.js` | Dynamic lighting: those lights and glowing robots and powerups, added per pixel in the walls' and doors' shaders (no three.js lights). |
 | `src/doors.js` | Doors, blastable, illusion and closed walls, and triggers (see Levels). |
 | `src/walleffects.js` | Monitors that can be shot out, and effect sounds (fans). |
