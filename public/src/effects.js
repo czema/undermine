@@ -3,6 +3,7 @@
 // { position, color, intensity, distance, decay } (dynamicLights()):
 // dynlight.js lights the level with them, per pixel.
 import * as THREE from 'three';
+import { glows } from './bloom.js';
 
 const POOL = 400;
 const FLASH_RANGE = 70;
@@ -103,6 +104,7 @@ export class Effects {
 		const c = this.clips.get(id);
 		if (!c) return false;
 		const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: c.frames[0], transparent: true, depthWrite: false, fog: true }));
+		if (c.light > 0) glows(s.material, 0.7);
 		spriteSize(s, c.frames[0], size);
 		s.position.copy(pos);
 		this.scene.add(s);

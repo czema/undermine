@@ -6,6 +6,7 @@ import { faceNormal } from './levelutil.js';
 import { dynamicLights } from './dynlight.js';
 
 const AMBIENT = 0.07;
+const GLOW = 0.6; // how much a texture that gives off full light blooms
 // The level's own light (baked, and textures' glow), all of it scaled by
 // this: walls' and doors' shaders share the uniform (1: as built; the
 // self-destruct dims it, main.js).
@@ -138,7 +139,14 @@ varying vec2 vOvlUv;`)
 		reflectedLight.directDiffuse *= ovlA;
 		reflectedLight.indirectDiffuse = mix( diffuseColor.rgb * vColor.rgb * mapLight, reflectedLight.indirectDiffuse, ovlA );
 	}
-	#include <aomap_fragment>`);
+	#include <aomap_fragment>`)
+			// Its bloom (bloom.js), in the alpha: the bright parts of a texture that gives off light.
+			.replace('#include <fog_fragment>', `#include <fog_fragment>
+	float shines = mix( unlit ? max( vColor.r, glow ) : glow, ovlGlow, ovlA ) * mapLight;
+	gl_FragColor.a = 1.0 + ${GLOW.toFixed(2)} * shines * smoothstep( 0.35, 0.9, max( max( texel.r, texel.g ), texel.b ) );
+	#ifdef USE_FOG
+		gl_FragColor.a -= ( gl_FragColor.a - 1.0 ) * fogFactor;
+	#endif`);
 		dynamicLights(shader); // explosions, shots, flares and glowing objects, per pixel (dynlight.js)
 	};
 	m.customProgramCacheKey = () => 'level';

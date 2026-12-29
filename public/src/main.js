@@ -7,6 +7,7 @@ import { Input } from './input.js';
 import { Sfx, SOUND_COUNTDOWN_0 } from './audio.js';
 import { Effects } from './effects.js';
 import { Trails } from './trails.js';
+import { Bloom } from './bloom.js';
 import { DynamicLighting } from './dynlight.js';
 import { Player, thrustInput, boosting } from './player.js';
 import { PRIMARIES, SECONDARIES } from './weapons.js';
@@ -44,7 +45,8 @@ let otherShip = null; // player_ship's model: the other ships online, and the pa
 let wreck = null;     // (that, for the page's own)
 
 // ---------------------------------------------------------------- renderer
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: !net && settings.debug });
+// (No antialiasing, here or in bloom.js: it halved the frame rate on integrated graphics.)
+const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: !net && settings.debug });
 renderer.setPixelRatio(Number(params.get('px')) || Math.min(devicePixelRatio, 1.5)); // ?px=1: force a pixel ratio
 renderer.setSize(innerWidth, innerHeight);
 document.getElementById('container').appendChild(renderer.domElement);
@@ -52,8 +54,8 @@ document.getElementById('container').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x020306);
 // The mine's haze: its colour, and how thick it is (at 100 units it hides
-// about a third, at 200 three quarters). The same in every level for now.
-scene.fog = new THREE.FogExp2(0x0b1424, 0.006);
+// about a fifth, at 200 just over half). The same in every level for now.
+scene.fog = new THREE.FogExp2(0x0b1424, 0.0045);
 
 // Vertical field of view, in degrees: 90 degrees across on a 16:9 screen.
 const FOV = 58.72;
@@ -88,6 +90,8 @@ const input = new Input(renderer.domElement);
 const sfx = new Sfx();
 const effects = new Effects(scene, glow);
 const trails = new Trails(scene);
+const bloom = new Bloom(renderer);
+const draw = () => bloom.render(scene, camera);
 effects.sfx = sfx; // explosion clips play their sounds
 const player = new Player();
 const hud = new Hud();
@@ -168,9 +172,9 @@ async function warmShaders(shots) {
 	try {
 		await renderer.compileAsync(scene, camera);
 		// And drawn once, nothing culled: three.js checks each shader on its first
-		// use, which waits for it too. (To the screen: off screen uses other shaders.)
+		// use, which waits for it too. (Bloom's off-screen picture uses the same shaders as the screen.)
 		scene.traverse(o => { if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; } });
-		renderer.render(scene, camera);
+		draw();
 	} finally {
 		for (const o of culled) o.frustumCulled = true;
 		scene.remove(extras);
@@ -867,7 +871,7 @@ function frame(now) {
 	else if (automap?.active) automap.render(renderer);
 	else {
 		dynamicLighting.update(effects.dynamicLights(), glowing, OBJECT_LIGHT_RANGE, camera);
-		renderer.render(scene, camera);
+		draw();
 	}
 	input.endFrame();
 }
@@ -1459,7 +1463,7 @@ frame();
 // Handy for poking at things from the dev console.
 Object.defineProperties(game, {
 	level: { get: () => level }, world: { get: () => world }, doors: { get: () => doors },
-	scene: { value: scene }, renderer: { value: renderer }, headlight: { value: Object.assign(HEADLIGHT, { light: headlight }) }, hitboxes: { value: hitboxes }, automap: { get: () => automap },
+	scene: { value: scene }, renderer: { value: renderer }, bloom: { value: bloom }, headlight: { value: Object.assign(HEADLIGHT, { light: headlight }) }, hitboxes: { value: hitboxes }, automap: { get: () => automap },
 	setAutomap: { value: setAutomap }, sfx: { value: sfx }, wallEffects: { get: () => wallEffects }, pickups: { get: () => pickups }, matcens: { get: () => matcens }, dynamicLighting: { value: dynamicLighting },
 	settings: { value: settings },
 	start: { value: () => { testing = true; setState('loading'); newRun(); } }, // offline, the level picked (settings), with no pointer lock (automated tests)

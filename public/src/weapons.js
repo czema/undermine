@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { atDifficulty, DEFAULT_DIFFICULTY } from './robots.js';
 import { trackAnimated } from './textures.js';
+import { glows } from './bloom.js';
 import { ROBOT, dragRate } from './player.js';
 import { PLAYER_HIT_CLIP, PLAYER_HIT_SIZE } from './matcens.js';
 
@@ -178,12 +179,13 @@ export class Projectiles {
 		return m;
 	}
 
-	_clipMat(id) {
+	_clipMat(id, glow = true) {
 		const tex = this.clips.get(id);
 		if (!tex) return null;
 		let m = this.materials.get(tex);
 		if (!m) {
 			m = new THREE.SpriteMaterial({ map: tex, depthWrite: false, transparent: true });
+			if (glow) glows(m);
 			trackAnimated(m); // (a looping clip)
 			this.materials.set(tex, m);
 		}
@@ -224,7 +226,7 @@ export class Projectiles {
 			p.object.add(m);
 		} else if (!opts.invisible) {
 			const hasClip = opts.clip !== undefined && opts.clip !== null;
-			const glow = new THREE.Sprite((hasClip && this._clipMat(opts.clip)) || this._spriteMat(opts.color));
+			const glow = new THREE.Sprite((hasClip && this._clipMat(opts.clip, !opts.proximity)) || this._spriteMat(opts.color));
 			glow.scale.setScalar(opts.size ?? 2);
 			p.object.add(glow);
 		}

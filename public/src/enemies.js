@@ -25,6 +25,7 @@ import * as THREE from 'three';
 import { bfs, downhill, centroid, powerupKind, clock } from './levelutil.js';
 import { loadGltf } from './gltf.js';
 import { trackAnimated } from './textures.js';
+import { glows } from './bloom.js';
 import { gameData, ASSETS } from './data.js';
 import { PRIMARIES, SECONDARIES, LASER_LEVELS, VULCAN_MAX, VULCAN_PICKUP, ROBOT_CHILDREN, weaponStats } from './weapons.js';
 import { MODEL_DEFAULTS, DIFFICULTIES, DEFAULT_DIFFICULTY, atDifficulty } from './robots.js';
@@ -302,6 +303,8 @@ async function loadWeaponModel(wid, ids) {
 		o.material = new THREE.MeshBasicMaterial({ color: m.color, map: m.map || null, transparent: true,
 			blending: THREE.AdditiveBlending, depthWrite: false, fog: true });
 	});
+	// Bolts and flares glow; missiles don't (their trails do).
+	if (!((await gameData()).weapons[wid].damage_radius > 0)) g.traverse(o => { if (o.isMesh && !o.material.transparent) glows(o.material); });
 	weaponModels.set(wid, g);
 }
 

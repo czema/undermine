@@ -18,7 +18,7 @@ export class Trails {
 	constructor(scene) {
 		this.streaks = []; // { light, points: [{ p, age }] }, the last where it's burning
 		this.smoke = []; // { p, vel, age, turn }
-		this.streak = batch(scene, MAX_STREAK * 4, 3, { blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide }, 1);
+		this.streak = batch(scene, MAX_STREAK * 4, 4, { blending: THREE.AdditiveBlending, fog: false, side: THREE.DoubleSide }, 1);
 		this.puffs = batch(scene, MAX_SMOKE * 4, 4, { map: smokeTexture() }, -1);
 	}
 
@@ -56,9 +56,10 @@ export class Trails {
 				const k = age / STREAK_LIFE;
 				along.subVectors(points[Math.min(i + 1, points.length - 1)].p, points[Math.max(i - 1, 0)].p);
 				out.subVectors(eye, p).cross(along).normalize().multiplyScalar(STREAK_WIDTH * (1 - 0.6 * k));
-				c.lerpColors(HOT, COOL, Math.min(1, k * 1.5)).multiplyScalar((1 - k) ** 2 * THREE.MathUtils.smoothstep(p.distanceTo(eye), ...NEAR));
+				const dim = (1 - k) ** 2 * THREE.MathUtils.smoothstep(p.distanceTo(eye), ...NEAR);
+				c.lerpColors(HOT, COOL, Math.min(1, k * 1.5));
 				if (i) for (let j = 0; j < 3; j++) b.quad(b.n - 4 + j, b.n - 3 + j, b.n + 1 + j, b.n + j);
-				for (const [x, bright] of ACROSS) b.point(p.x + out.x * x, p.y + out.y * x, p.z + out.z * x, c.r * bright, c.g * bright, c.b * bright);
+				for (const [x, bright] of ACROSS) b.point(p.x + out.x * x, p.y + out.y * x, p.z + out.z * x, c.r, c.g, c.b, bright * dim);
 			});
 		}
 		b.end();
