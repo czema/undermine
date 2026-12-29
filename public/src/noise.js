@@ -31,23 +31,30 @@ export function simplex(x, y, z) {
 	const a = x - i + t, b = y - j + t, c = z - k + t;
 	// The corners of the simplex it's in: steps along the axes, the largest first.
 	const X = a >= b, Y = b >= c, Z = a >= c;
-	const steps = [[0, 0, 0], [+(X && Z), +(!X && Y), +(!Z && !Y)], [+(X || Z), +(!X || Y), +(!Z || !Y)], [1, 1, 1]];
-	let sum = 0;
-	steps.forEach(([p, q, r], n) => {
+	const corner = (p, q, r, n) => {
 		const u = a - p + n / 6, v = b - q + n / 6, w = c - r + n / 6, f = 0.5 - u * u - v * v - w * w;
-		if (f <= 0) return;
+		if (f <= 0) return 0;
 		const g = GRAD[perm(i + p + perm(j + q + perm(k + r))) % 12];
-		sum += f * f * f * f * (g[0] * u + g[1] * v + g[2] * w);
-	});
-	return 76 * sum;
+		return f * f * f * f * (g[0] * u + g[1] * v + g[2] * w);
+	};
+	return 76 * (corner(0, 0, 0, 0) + corner(+(X && Z), +(!X && Y), +(!Z && !Y), 1) + corner(+(X || Z), +(!X || Y), +(!Z || !Y), 2) + corner(1, 1, 1, 3));
 }
 
 const lerp = (a, b, t) => a + (b - a) * t;
-const across = (c, u, v) => c[0].map((_, i) => lerp(lerp(c[0][i], c[1][i], u), lerp(c[3][i], c[2][i], u), v)); // (between four corners)
+const mix = (a, b, c, d, u, v) => lerp(lerp(a, b, u), lerp(d, c, u), v); // (between four corners)
+const across = ([a, b, c, d], u, v) => [mix(a[0], b[0], c[0], d[0], u, v), mix(a[1], b[1], c[1], d[1], u, v), mix(a[2], b[2], c[2], d[2], u, v)];
 const ease = (from, to, x) => { const t = Math.min(1, x / EASE); return from + (to - from) * t * t * (3 - 2 * t); };
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const unit = n => { const l = Math.max(0.3, Math.sqrt(dot(n, n))); return n.map(x => x / l); }; // (shorter where walls all but cancel out)
-const key = p => p.map(x => Math.round(x * 100)).join(',');
+const unit = n => { const l = Math.max(0.3, Math.sqrt(dot(n, n))); return [n[0] / l, n[1] / l, n[2] / l]; }; // (shorter where walls all but cancel out)
+const key = p => `${Math.round(p[0] * 100)},${Math.round(p[1] * 100)},${Math.round(p[2] * 100)}`;
+
+// The normal at a point: of the `sides` there, those near enough to facing as `face` does.
+function normal(sides, face) {
+	const n = [0, 0, 0];
+	for (const s of sides) if (dot(s.face, face) > SMOOTH) for (let a = 0; a < 3; a++) n[a] += s.sum[a];
+	const l = Math.sqrt(dot(n, n)) || 1;
+	return [n[0] / l, n[1] / l, n[2] / l];
+}
 
 // Gives each wall of `level` with noise its `patch`: quads as walls are, with
 // `normals` at their corners and `face`, the flat wall's normal.
@@ -75,41 +82,42 @@ export function deform(level) {
 		}
 	}
 	for (const [k, n] of outs) outs.set(k, unit(n));
-	const points = new Map(); // key -> { p: where it is now, sides: [{ face, sum: its triangles' normals there }] }
+	const quads = []; // [each patch's quad, its grid points]
+	const points = new Map(); // (those on walls' edges, which others may share) key -> { p: where it is now, sides: [{ face, sum: its triangles' normals there }] }
 	for (const w of noisy) {
 		const { amplitude: height, frequency } = w.noise, c = w.corners, face = faceNormal(c), grid = [];
 		const ends = c.map(p => corners.get(key(p))), sides = c.map((p, i) => edges.get(edge(p, c[(i + 1) % 4])));
+		const ways = c.map(p => outs.get(key(p))), halves = c.map(p => room.get(key(p)));
 		for (let j = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++) {
-			const u = i / GRID, v = j / GRID, p = across(c, u, v), k = p.map(x => Math.round(x * 1000)).join(',');
-			if (!points.has(k)) {
+			const u = i / GRID, v = j / GRID, p = across(c, u, v), k = i % GRID && j % GRID ? null : key(p);
+			let point = k && points.get(k);
+			if (!point) {
 				// The least of what each edge allows: along it (t), then away from it (d).
-				const h = Math.min(height, ...[[u, v], [v, 1 - u], [1 - u, 1 - v], [1 - v, u]].map(([t, d], e) =>
-					ease(Math.min(ease(ends[e], sides[e], t), ease(ends[(e + 1) % 4], sides[e], 1 - t)), height, d)));
-				const [x, y, z] = p.map(a => a * frequency);
-				const out = unit(across(c.map(p => outs.get(key(p))), u, v)), [half] = across(c.map(p => [room.get(key(p))]), u, v), most = Math.max(0, half - SHIP);
-				const by = [[71, 13, 37], [29, 97, 53], [43, 61, 17]].map(([a, b, c]) => h * SIDEWAYS * simplex(x + a, y + b, z + c));
-				const far = h * OUT * simplex(...p.map((x, i) => (x - out[i] * half * TOGETHER) * frequency)) + dot(by, out), to = far < 0 ? far * most / (most - far) : far; // (in: less and less, never past the room there is)
-				points.set(k, { p: h ? p.map((x, i) => x + by[i] + out[i] * (to - dot(by, out))) : p, sides: [] });
+				const least = (e, t, d) => ease(Math.min(ease(ends[e], sides[e], t), ease(ends[(e + 1) % 4], sides[e], 1 - t)), height, d);
+				const h = Math.min(height, least(0, u, v), least(1, v, 1 - u), least(2, 1 - u, 1 - v), least(3, 1 - v, u));
+				point = { p, sides: [] };
+				if (h) {
+					const x = p[0] * frequency, y = p[1] * frequency, z = p[2] * frequency;
+					const out = unit(across(ways, u, v)), half = mix(...halves, u, v), most = Math.max(0, half - SHIP), back = half * TOGETHER * frequency;
+					const by = [simplex(x + 71, y + 13, z + 37), simplex(x + 29, y + 97, z + 53), simplex(x + 43, y + 61, z + 17)];
+					const any = h * SIDEWAYS, along = any * dot(by, out);
+					const far = h * OUT * simplex(x - out[0] * back, y - out[1] * back, z - out[2] * back) + along, to = (far < 0 ? far * most / (most - far) : far) - along; // (in: less and less, never past the room there is)
+					point.p = [p[0] + any * by[0] + out[0] * to, p[1] + any * by[1] + out[1] * to, p[2] + any * by[2] + out[2] * to];
+				}
+				if (k) points.set(k, point);
 			}
-			const side = { face, sum: [0, 0, 0] }, point = points.get(k);
+			const side = { face, sum: [0, 0, 0] };
 			point.sides.push(side);
-			grid.push({ u, v, point, side });
+			grid.push({ point, side, normal: null, uv: w.uvs && [0, 1].map(a => mix(w.uvs[0][a], w.uvs[1][a], w.uvs[2][a], w.uvs[3][a], u, v)), light: w.light && mix(...w.light, u, v) });
 		}
 		w.patch = [];
 		for (let j = 0; j < GRID; j++) for (let i = 0; i < GRID; i++) {
 			const at = j * (GRID + 1) + i, g = [at, at + 1, at + GRID + 2, at + GRID + 1].map(n => grid[n]);
-			const quad = { corners: g.map(q => q.point.p), face, overlayRot: w.overlayRot, g };
-			quad.uvs = w.uvs && g.map(q => across(w.uvs, q.u, q.v));
-			quad.light = w.light && g.map(q => across(w.light.map(l => [l]), q.u, q.v)[0]);
-			for (const t of [[0, 1, 2], [0, 2, 3]]) { const n = triNormal(...t.map(x => quad.corners[x])); for (const x of t) g[x].side.sum.forEach((_, a, sum) => { sum[a] += n[a]; }); }
+			const quad = { corners: g.map(q => q.point.p), face, overlayRot: w.overlayRot, uvs: w.uvs && g.map(q => q.uv), light: w.light && g.map(q => q.light), normals: null };
+			for (const t of [[0, 1, 2], [0, 2, 3]]) { const n = triNormal(quad.corners[t[0]], quad.corners[t[1]], quad.corners[t[2]]); for (const x of t) for (let a = 0; a < 3; a++) g[x].side.sum[a] += n[a]; }
 			w.patch.push(quad);
+			quads.push([quad, g]);
 		}
 	}
-	for (const w of noisy) for (const quad of w.patch) {
-		quad.normals = quad.g.map(({ point }) => {
-			const n = [0, 1, 2].map(a => point.sides.reduce((sum, s) => sum + (dot(s.face, quad.face) > SMOOTH ? s.sum[a] : 0), 0)), l = Math.sqrt(dot(n, n)) || 1;
-			return n.map(x => x / l);
-		});
-		delete quad.g;
-	}
+	for (const [quad, g] of quads) quad.normals = g.map(q => q.normal ??= normal(q.point.sides, quad.face));
 }
