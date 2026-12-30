@@ -841,7 +841,7 @@ function frame(now) {
 		for (tickTime += dt; tickTime >= TICK && !loading; tickTime -= TICK) {
 			shipWas.copy(player.position);
 			time += TICK;
-			const cmd = flying ? readCommand() : { ...IDLE, noclip, god, waiting: game.state === 'title' };
+			const cmd = flying ? readCommand() : { ...IDLE, noclip, god: god && debugOn(), waiting: game.state === 'title' };
 			// Online the step is the ship's flight and its guns, sent as
 			// they're flown; the server's room does the rest. None on the ride
 			// out or in the blast (the page moves the ship then; the room doesn't).
@@ -1115,20 +1115,23 @@ function showFinal(r) {
 // ---------------------------------------------------------------- exit
 // Flying through the exit door (its exit trigger) hands the ship to the
 // autopilot, which flies a smooth curve through the corridor's openings to
-// the mine's exit side, with explosions following it. A third of
-// the segments along, the view goes outside: a camera flies ahead of the ship,
-// looking back at it (exitCamera), and the sector ends, the screen faded to
-// black, as that camera gets to the last segment.
+// the mine's exit side, with explosions following it round the walls. A third
+// of the segments along, the view goes outside: a camera flies ahead of the
+// ship, looking back at it (exitCamera), and stops at the last segment's
+// opening. The ship closes in on it, and the sector ends, the screen faded to
+// black, as the ship gets there.
 const EXIT_SPEED = 50;    // units/s, the ship and (after EYE_FAST) the camera
 const EYE_AHEAD = 7;      // the camera starts this far ahead of the ship (units)
 const EYE_FAST = 2, EYE_FAST_SPEED = 62.5; // and draws ahead for this many seconds, at this speed
 const EYE_OFFSET = 0.25;  // it passes openings this much of their width right of centre
-const EXIT_BLAST_BACK = 60; // the explosions are this far behind the ship (units): nearer, its engines seem on fire
-const EXIT_FADE = 0.5;    // seconds to fade to black
+const EXIT_BLAST_BACK = 10; // the explosions go off once the ship is this far past them (units)
+const EXIT_BLAST_SIZE = 8, EXIT_BLAST_OUT = 4; // their size, and how far off the wall they are
+const EXIT_BLAST_REACH = 25; // where there's no wall this near (a side tunnel's opening), this far out instead
+const EXIT_FADE = 0.75;   // seconds to fade to black
 const EXIT_HOLD = 4;     // seconds held black before the next level loads
-const EXIT_OFFSET = 0.25; // openings passed off-centre by up to this much of their size
-const EXIT_LOOK = 18;     // the ship faces the curve this far ahead (units)
-const EXIT_LEVEL = 2;     // seconds to roll level with the floor (about)
+const EXIT_OFFSET = 0.15; // openings passed off-centre by up to this much of their size
+const EXIT_LOOK = 20;     // the ship faces the curve this far ahead (units)
+const EXIT_LEVEL = 3;     // seconds to roll level with the floor (about)
 let exitRun = null;
 
 // Segments from `from` to the one with the exit side, by fewest segments.
@@ -1168,7 +1171,13 @@ function startExit() {
 	const mid = new THREE.Vector3(...level.segments[last].center);
 	points.push(end.lerp(mid, 0.4));
 	const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal');
-	exitRun = { curve, length: curve.getLength(), s: 0, path, reached: -1, fade: -1, up: new THREE.Vector3(0, 1, 0).applyQuaternion(player.quaternion) };
+	// How far along the ship enters the last segment (its opening is the last point but one).
+	const lengths = curve.getLengths((points.length - 1) * 20), lastAt = lengths[(points.length - 2) * 20];
+	// The explosions: how far along each is, two a segment (entering it and half-way),
+	// from the second on (the first, by the exit door, is often very short).
+	const blasts = [];
+	for (let i = 1; i + 2 < points.length; i++) blasts.push(lengths[i * 20], (lengths[i * 20] + lengths[(i + 1) * 20]) / 2);
+	exitRun = { curve, length: curve.getLength(), lastAt, blasts, blown: 0, s: 0, path, reached: -1, fade: -1, up: new THREE.Vector3(0, 1, 0).applyQuaternion(player.quaternion) };
 }
 
 // The floor's up under the ship: the inward normal of its segment's side
@@ -1191,7 +1200,7 @@ function floorUp(out) {
 }
 
 // The camera outside: its curve from just ahead of the ship to the last
-// segment's opening. No curve (the fade starts at once) if it's there already.
+// segment's opening. None if it's there already.
 function exitCamera(run) {
 	const start = run.curve.getPointAt(Math.min(1, (run.s + EYE_AHEAD) / run.length));
 	const points = [start], from = start.clone(), turn = new THREE.Quaternion();
@@ -1205,9 +1214,19 @@ function exitCamera(run) {
 		const across = seg.sideCorners[k].map(c => right.x * c[0] + right.y * c[1] + right.z * c[2]);
 		points.push(at.addScaledVector(right, (Math.max(...across) - Math.min(...across)) * EYE_OFFSET));
 	}
-	if (points.length < 2) { run.fade = 0; return; }
+	if (points.length < 2) return;
 	const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal');
 	run.eye = { curve, length: curve.getLength(), s: 0, t: 0, position: start.clone(), was: start.clone() };
+}
+
+// Where the ride's explosion number `i` goes: on a wall of the corridor,
+// each a quarter turn on from the last (top, left, bottom, right, as the ship
+// flies), so they spiral along behind it.
+function exitBlastAt(run, i) {
+	const u = run.blasts[i] / run.length, at = run.curve.getPointAt(u), fwd = run.curve.getTangentAt(u);
+	const out = run.up.clone().addScaledVector(fwd, -run.up.dot(fwd)).normalize().applyAxisAngle(fwd, -i * Math.PI / 2);
+	const hit = world.raycast(at.x, at.y, at.z, out.x, out.y, out.z, EXIT_BLAST_REACH);
+	return at.addScaledVector(out, Math.max(0, (hit ? hit.t : EXIT_BLAST_REACH) - EXIT_BLAST_OUT));
 }
 
 const _exitM = new THREE.Matrix4(), _exitQ = new THREE.Quaternion(), _exitUp = new THREE.Vector3(), _exitAt = new THREE.Vector3();
@@ -1232,15 +1251,13 @@ function flyExit(dt) {
 	// How far along the path the ship has got.
 	const n = run.path.length;
 	const at = run.path.indexOf(player.segment, Math.max(0, run.reached));
-	while (at > run.reached) {
-		run.reached++;
-		// An explosion for each segment, in the corridor well behind the ship.
-		if (run.s > EXIT_BLAST_BACK) {
-			const blast = run.curve.getPointAt((run.s - EXIT_BLAST_BACK) / run.length);
-			effects.playClip(0, blast, 14);
-			effects.flash(blast, 0xffaa66, 6000, 0.6);
-			sfx.play('bigExplode');
-		}
+	if (at > run.reached) run.reached = at;
+	// The explosions, on the walls just behind the ship.
+	for (; run.s - EXIT_BLAST_BACK >= run.blasts[run.blown]; run.blown++) {
+		const blast = exitBlastAt(run, run.blown);
+		effects.playClip(0, blast, EXIT_BLAST_SIZE);
+		effects.flash(blast, 0xffaa66, 6000, 0.6);
+		if (run.blown % 2 === 0) sfx.play('bigExplode'); // (once a segment: both is too much)
 	}
 	const eye = run.eye;
 	if (eye) {
@@ -1248,11 +1265,9 @@ function flyExit(dt) {
 		eye.s = Math.min(eye.length, eye.s + (eye.t < EYE_FAST ? EYE_FAST_SPEED : EXIT_SPEED) * dt);
 		eye.t += dt;
 		eye.curve.getPointAt(eye.s / eye.length, eye.position);
-		// Black as the camera gets to the last segment.
-		if (run.fade < 0 && eye.length - eye.s <= EXIT_FADE * EXIT_SPEED) run.fade = 0;
 	} else if (run.fade < 0 && run.reached >= Math.floor(n / 3)) exitCamera(run);
-	// (The end of the ride, should the ship have lost its path.)
-	if (run.fade < 0 && run.s >= run.length) run.fade = 0;
+	// Black as the ship gets to the last segment.
+	if (run.fade < 0 && run.lastAt - run.s <= EXIT_FADE * EXIT_SPEED) run.fade = 0;
 	if (run.fade >= 0) fadeExit(run, dt);
 }
 
@@ -1438,7 +1453,7 @@ function readCommand() {
 		flare: clicked & 2 ? 2 : hit('KeyG') || hit('Numpad5') ? 1 : 0,
 		bomb: hit('NumLock'),
 		select: WEAPON_KEYS.findLastIndex(hit),
-		noclip, god, loadout: debugOn() && hit('KeyL'),
+		noclip, god: god && debugOn(), loadout: debugOn() && hit('KeyL'),
 		respawn: game.state === 'dead' && dead.back,
 	};
 	input.endTick();

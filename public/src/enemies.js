@@ -703,7 +703,7 @@ export class Enemies {
 			for (const m of parts) {
 				const c = m.clone();
 				c.position.sub(mid);
-				c.material = m.material.clone();
+				c.material = trackAnimated(m.material.clone());
 				hull.push(c.material);
 				piece.add(c);
 			}
@@ -1326,6 +1326,8 @@ export function cloakModel(obj, amount, time, hit = false) {
 		m.o.material = m.fade;
 		m.fade.opacity = 1 + (c.from - 1) * amount;
 		m.fade.emissive?.copy(m.own.emissive); // (lit, and hit flashes, on its own: _animate)
+		m.fade.map = m.own.map; // (and animated textures' frames)
+		if (m.own.emissiveMap) m.fade.emissiveMap = m.own.emissiveMap;
 	}
 }
 // Bosses: seconds fighting, fading out (and in) and unseen after teleporting;

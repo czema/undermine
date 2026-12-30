@@ -329,8 +329,8 @@ The importer (`src/levelimport.js`) handles the rest:
 The exit autopilot rolls the ship level with the floor as it flies out. A
 third of the way along the exit tunnel (in segments) the view goes outside,
 to a camera flying ahead of the ship and looking back at it; the sector ends
-as that camera gets to the last segment. Explosions follow the ship
-along the tunnel.
+as the ship gets to the last segment. Explosions follow the ship along the
+tunnel, two a segment, spiralling round the walls.
 Each hostage on board when the ship exits the mine scores 20,000 points;
 hostages are lost with the ship.
 
