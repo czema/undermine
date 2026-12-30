@@ -123,5 +123,5 @@ overlapping or isolated segments are known glitches in the levels, not
 errors. Then open the game; the mission and its levels appear on the
 offline setup screen.
 
-Browsers keep assets for 90 days (public\web.config). After you replace a
-file, press Ctrl+F5 to see the new one.
+Browsers keep assets for 90 days (public\web.config), except the levels and
+gamedata.json. After you replace another file, press Ctrl+F5 to see the new one.
