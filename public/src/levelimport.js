@@ -71,10 +71,18 @@ export function importLevel(data) {
 			const fc = centroid(corners);
 			const toC = [s.center[0] - fc[0], s.center[1] - fc[1], s.center[2] - fc[2]];
 			if (n[0] * toC[0] + n[1] * toC[1] + n[2] * toC[2] < 0) {
-				// Flip the winding but keep corner 0 first, so the quad is still
-				// split along the 0-2 diagonal it was authored (and textured) with.
 				const flip = a => a && [a[0], a[3], a[2], a[1]];
 				corners = flip(corners); uvs = flip(uvs); light = flip(light);
+			}
+			// Quads are split along their 0-2 diagonal. A warped wall that would
+			// bulge into the segment that way starts at the next corner, to be
+			// split along the other, as in the original (tight spots stay passable).
+			if (s.neighbors[k] < 0) {
+				const [p, q, r, t] = corners, m = triNormal(p, q, r);
+				if (m[0] * (t[0] - p[0]) + m[1] * (t[1] - p[1]) + m[2] * (t[2] - p[2]) < 0) {
+					const turn = a => a && [a[1], a[2], a[3], a[0]];
+					corners = turn(corners); uvs = turn(uvs); light = turn(light);
+				}
 			}
 			// Two triangle planes per side; a warped side is then handled exactly.
 			for (const tri of [[0, 1, 2], [0, 2, 3]]) {
