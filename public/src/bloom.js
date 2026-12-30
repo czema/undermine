@@ -4,6 +4,8 @@
 // than the screen shows (over 1): the last pass eases them in (tone mapping).
 // What glows: anything drawn with additive blending, by its alpha; materials
 // given to glows(); and the level's light-giving textures (world.js).
+// Robots' lights (glowmask.js) have theirs under 1 instead, past the limit
+// that keeps piled up explosions from hiding the view.
 import * as THREE from 'three';
 import { Haze } from './haze.js';
 
@@ -40,7 +42,7 @@ export class Bloom {
 			fragmentShader: `uniform sampler2D from, blur;\nuniform vec2 texel;\nuniform float strength;\nvarying vec2 at;\nvec4 tap( float x, float y ) { return texture2D( from, at + vec2( x, y ) * texel ); }\n${fragment}`,
 			depthTest: false, depthWrite: false, blending: THREE.NoBlending, ...more,
 		});
-		this.pick = pass(`vec3 lit( vec4 c ) { return clamp( c.rgb, 0.0, 1.0 ) * clamp( c.a - 1.0, 0.0, 1.5 ); }
+		this.pick = pass(`vec3 lit( vec4 c ) { return clamp( c.rgb, 0.0, 1.0 ) * max( min( c.a - 1.0, 1.5 ), 1.0 - c.a ); }
 void main() { gl_FragColor = vec4( 0.25 * ( lit( tap( -1.0, -1.0 ) ) + lit( tap( 1.0, -1.0 ) ) + lit( tap( -1.0, 1.0 ) ) + lit( tap( 1.0, 1.0 ) ) ), 1.0 ); }`);
 		this.down = pass(`void main() { gl_FragColor = 0.5 * tap( 0.0, 0.0 ) + 0.125 * ( tap( -1.0, -1.0 ) + tap( 1.0, -1.0 ) + tap( -1.0, 1.0 ) + tap( 1.0, 1.0 ) ); }`);
 		// (Added to the blur before: SPREAD.)

@@ -91,6 +91,9 @@ function loadModel(n, glow = MODEL_DEFAULTS.glow) {
 		async g => {
 			const maps = new Map();
 			g.traverse(o => { if (o.isMesh && o.material.map) maps.set(o.material.map, o.material.name); });
+			// Those with lights are smoothed far off (their other frames and mask
+			// copy it): texels that come and go make the lights' spill shimmer.
+			for (const [map, name] of maps) if (GLOW_MASKS.has(name)) Object.assign(map, { minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true });
 			await Promise.all([...maps].map(([map, name]) => animateModelTexture(map, `textures/${name}.png`)));
 			return new THREE.Group().add(prepModel(g, glow));
 		}).catch(err => { console.warn(`model ${n}: ${err.message}`); return null; })
@@ -1449,7 +1452,7 @@ export class Pickups {
 		if (!this.spriteMats.has(clip.tex)) this.spriteMats.set(clip.tex, trackAnimated(inFront(new THREE.SpriteMaterial({ map: clip.tex, transparent: true, alphaTest: 0.5 }))));
 		let s;
 		if (up) {
-			if (!this.standMats.has(clip.tex)) this.standMats.set(clip.tex, trackAnimated(inFront(new THREE.MeshBasicMaterial({ map: clip.tex, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide }))));
+			if (!this.standMats.has(clip.tex)) this.standMats.set(clip.tex, trackAnimated(inFront(new THREE.MeshBasicMaterial({ map: clip.tex, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide, forceSinglePass: true }))));
 			s = new THREE.Mesh(STAND_PLANE, this.standMats.get(clip.tex));
 		} else s = new THREE.Sprite(this.spriteMats.get(clip.tex));
 		const r = size ?? clip.size;

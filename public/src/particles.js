@@ -1,6 +1,7 @@
-// Explosions, sparks and hits as particles that glow. Each is written once,
-// when it's born, and moved, sized and coloured by its shader from its age,
-// so all of them are one draw call and cost the CPU nothing while they live.
+// Explosions, sparks and hits as particles that glow, and smoke, which
+// doesn't: theirs and missiles'. Each is written once, when it's born, and
+// moved, sized and coloured by its shader from its age, so all of them are
+// two draw calls and cost the CPU nothing while they live.
 //
 // What they cost is the screen they cover, layer on layer: fire comes in few,
 // large puffs, fewer when blasts already fill the view (_crowd), and a puff
@@ -8,12 +9,12 @@
 import * as THREE from 'three';
 import { glows } from './bloom.js';
 
-const MAX = 6000; // particles; past it, the oldest make way
+const MAX = 6000, MAX_SMOKE = 700; // particles, puffs of smoke; past it, the oldest make way
 const FLOATS = 16;
-const SPARK = 0, PUFF = 1, RING = 2, EMBER = 3, SMOKE = 4;
+const SPARK = 0, PUFF = 1, RING = 2, EMBER = 3, SMOKE = 4, TRAIL = 5; // (TRAIL: a missile's smoke)
 const PUFFS = 10, SPARKS = 110, EMBERS = 7, SMOKES = 4; // the most in a blast
 const DABS = 26; // in an ember's trail
-const FIRE = 0xff7a1e, ORANGE = 0xff8418, VIOLET = 0xe050f0, GREEN = 0x38e838, GREY = 0xa8a6a6, BLUE = 0x6868ff;
+const FIRE = 0xff7a1e, ORANGE = 0xff8418, VIOLET = 0xe050f0, GREEN = 0x38e838, GREY = 0x868585, BLUE = 0x6868ff;
 
 // The vclips drawn as particles instead: their colour, and how much fire,
 // sparks and shockwave (1: as a robot's explosion). The others stay sprites.
@@ -30,26 +31,29 @@ const between = (a, b) => a + Math.random() * (b - a);
 
 export class Particles {
 	constructor(scene) {
-		const geo = this.geo = new THREE.InstancedBufferGeometry();
-		geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
-		geo.setIndex([0, 1, 2, 0, 2, 3]);
-		this.data = new THREE.InstancedInterleavedBuffer(new Float32Array(MAX * FLOATS), FLOATS).setUsage(THREE.DynamicDrawUsage);
-		['at', 'go', 'form', 'look'].forEach((name, i) => geo.setAttribute(name, new THREE.InterleavedBufferAttribute(this.data, 4, i * 4)));
 		this.time = { value: 0 };
-		const mesh = new THREE.Mesh(geo, glows(new THREE.ShaderMaterial({
-			uniforms: { fogColor: { value: new THREE.Color() }, fogNear: { value: 0 }, fogFar: { value: 0 }, time: this.time, height: { value: 1 }, noise: { value: noiseTexture() } },
-			vertexShader: VERTEX, fragmentShader: FRAGMENT, transparent: true, depthWrite: false, fog: true,
-		}), 0.3)); // (little: it adds up, layer on layer)
-		mesh.frustumCulled = false;
-		mesh.renderOrder = 1; // (over powerups)
-		mesh.onBeforeRender = renderer => { mesh.material.uniforms.height.value = renderer.getDrawingBufferSize(_size).y; };
-		scene.add(mesh);
+		const uniforms = { fogColor: { value: new THREE.Color() }, fogNear: { value: 0 }, fogFar: { value: 0 }, time: this.time, height: { value: 1 }, noise: { value: noiseTexture() } };
+		this.pools = [false, true].map(smoke => { // (what glows, and smoke)
+			const geo = new THREE.InstancedBufferGeometry(), max = smoke ? MAX_SMOKE : MAX;
+			geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
+			geo.setIndex([0, 1, 2, 0, 2, 3]);
+			const data = new THREE.InstancedInterleavedBuffer(new Float32Array(max * FLOATS), FLOATS).setUsage(THREE.DynamicDrawUsage);
+			['at', 'go', 'form', 'look'].forEach((name, i) => geo.setAttribute(name, new THREE.InterleavedBufferAttribute(data, 4, i * 4)));
+			const m = new THREE.ShaderMaterial({ uniforms, defines: { SMOKY: smoke }, vertexShader: VERTEX, fragmentShader: FRAGMENT, transparent: true, depthWrite: false, fog: true });
+			const mesh = new THREE.Mesh(geo, smoke ? m : glows(m, 0.3)); // (little: it adds up, layer on layer)
+			mesh.frustumCulled = false;
+			mesh.renderOrder = smoke ? -1 : 1; // (smoke under shots and powerups, so it hides none; the rest over them)
+			mesh.onBeforeRender = renderer => { uniforms.height.value = renderer.getDrawingBufferSize(_size).y; };
+			scene.add(mesh);
+			return { geo, data, max, next: 0 };
+		});
 		this.eye = new THREE.Vector3();
 		this.clear();
 	}
 
 	clear() {
-		this.time.value = this.next = this.until = this.geo.instanceCount = 0;
+		this.time.value = this.until = 0;
+		for (const b of this.pools) b.next = b.geo.instanceCount = 0;
 		this.blasts = []; // { at, size, until }
 	}
 
@@ -64,15 +68,18 @@ export class Particles {
 	// sizes: from, to (units, half its width). drag: how fast it slows (1/s).
 	// wait: seconds until it shows.
 	add(kind, pos, vel, color, life, from, to, drag, wait = 0) {
-		const now = this.time.value + wait;
+		const now = this.time.value + wait, b = this.pools[+(kind >= SMOKE)];
 		_c.set(color).convertLinearToSRGB(); // (the picture's colours: bloom.js)
-		this.data.array.set([pos.x, pos.y, pos.z, now, vel.x, vel.y, vel.z, life, from, to, drag, kind, _c.r, _c.g, _c.b, Math.random()], this.next * FLOATS);
-		this.data.addUpdateRange(this.next * FLOATS, FLOATS);
-		this.data.needsUpdate = true;
-		this.next = (this.next + 1) % MAX;
-		this.geo.instanceCount = Math.max(this.geo.instanceCount, this.next || MAX);
+		b.data.array.set([pos.x, pos.y, pos.z, now, vel.x, vel.y, vel.z, life, from, to, drag, kind, _c.r, _c.g, _c.b, Math.random()], b.next * FLOATS);
+		b.data.addUpdateRange(b.next * FLOATS, FLOATS);
+		b.data.needsUpdate = true;
+		b.next = (b.next + 1) % b.max;
+		b.geo.instanceCount = Math.max(b.geo.instanceCount, b.next || b.max);
 		this.until = Math.max(this.until, now + life);
 	}
+
+	// A puff of the smoke a missile leaves (trails.js).
+	trail(pos) { this.add(TRAIL, pos, _v.randomDirection().multiplyScalar(1.2), 0x7c828e, 1.8, 0.8, 3, 0); }
 
 	// Sparks flying up to `reach` units, most of them far less; off a wall, given its normal.
 	sparks(pos, normal, color, count, reach, size, life) {
@@ -102,7 +109,6 @@ export class Particles {
 	burst(id, pos, size, life) {
 		const [color, fire, sparks, ring] = BURSTS[id], crowd = Math.max(1, (0.4 + this._crowd(pos, size, life)) ** 1.5); // (1: room for all of it)
 		if (ring) this.add(RING, pos, _v.set(0, 0, 0), color, life, size * 0.1, size, 0);
-		// (Before the fire, so it's drawn behind it.)
 		if (fire === 1 && size >= 5) for (let i = Math.round(SMOKES / crowd); i > 0; i--) {
 			_v.randomDirection();
 			_at.copy(pos).addScaledVector(_v, size * 0.2);
@@ -154,6 +160,11 @@ void main() {
 	}
 	vAt = position.xy;
 	vLook = vec4( look.rgb, k );
+	if ( vKind == ${TRAIL} ) { // lit by the missile at first; none by the camera, where it would cover the view
+		vLook.rgb = mix( vec3( 0.82, 0.53, 0.31 ), look.rgb, min( 4.0 * k, 1.0 ) );
+		vFade = 0.75 * smoothstep( 10.0, 35.0, length( mvPosition.xyz ) );
+	}
+	if ( vKind >= ${SMOKE} ) vFade *= 0.6 * smoothstep( 0.0, 0.12, k ) * ( 1.0 - k );
 	vec2 along = vec2( 1.0, 0.0 );
 	float longer = 0.0;
 	if ( streak ) { // drawn out the way it flies, as seen
@@ -171,7 +182,7 @@ void main() {
 	// Its depth is as if nearer by its size, so walls it's on don't cut it off in a line.
 	vec4 nearer = projectionMatrix * vec4( mvPosition.xy, mvPosition.z + min( r, -0.5 * mvPosition.z ), 1.0 );
 	gl_Position.z = nearer.z / nearer.w * gl_Position.w;
-	if ( k < 0.0 || k >= 1.0 || vFade <= 0.0 ) gl_Position = vec4( 0.0, 0.0, 2.0, 1.0 ); // not there: outside the picture
+	if ( k < 0.0 || k >= 1.0 || vFade < 0.03 ) gl_Position = vec4( 0.0, 0.0, 2.0, 1.0 ); // not there, or too faint to see (such smoke by the camera cost 1 ms): outside the picture
 	#include <fog_vertex>
 }`;
 
@@ -185,15 +196,16 @@ flat varying int vKind;
 void main() {
 	float d = length( vAt ), k = vLook.w, heat, a;
 	if ( d >= 1.0 ) discard;
+#ifdef SMOKY
+	bool soft = vKind == ${TRAIL}; // (so its puffs join up)
+	float body = ( soft ? 2.0 : 3.0 ) * ( texture2D( noise, vNoise + 0.04 * k ).r - 0.5 ) + 0.9 - d * d;
+	gl_FragColor = vec4( vLook.rgb, vFade * smoothstep( 0.0, 0.8, body ) * smoothstep( 1.0, soft ? 0.3 : 0.6, d ) );
+#else
 	if ( vKind == ${PUFF} ) {
 		// Burns out from its edges and its thin parts, through red to soot.
 		float body = 3.2 * ( texture2D( noise, vNoise + 0.06 * k ).r - 0.5 ) + 0.9 - 0.9 * d * d - 0.9 * k * k;
 		a = smoothstep( 0.0, 0.4, body ) * smoothstep( 1.0, 0.7, d ) * smoothstep( 1.0, 0.6, k );
 		heat = ( 0.2 + body ) * ( 1.0 - k ) * ( 1.0 - 0.7 * k );
-	} else if ( vKind == ${SMOKE} ) {
-		float body = 3.0 * ( texture2D( noise, vNoise + 0.04 * k ).r - 0.5 ) + 0.9 - d * d;
-		a = 0.6 * smoothstep( 0.0, 0.8, body ) * smoothstep( 1.0, 0.6, d ) * smoothstep( 0.0, 0.12, k ) * ( 1.0 - k );
-		heat = 0.5;
 	} else if ( vKind == ${RING} ) {
 		a = smoothstep( 0.7, 0.93, d ) * smoothstep( 1.0, 0.93, d ) * ( 1.0 - k );
 		heat = 0.75;
@@ -205,6 +217,7 @@ void main() {
 	if ( a * vFade < 0.01 ) discard;
 	// (Never over 1: the tone mapping would turn orange pink.)
 	gl_FragColor = vec4( mix( vLook.rgb * min( heat * 1.6, 1.0 ), mix( vLook.rgb, vec3( 1.0 ), vec3( 0.95, 0.75, 0.5 ) ), smoothstep( 0.5, 1.2, heat ) ), a * vFade );
+#endif
 	#include <fog_fragment>
 }`;
 

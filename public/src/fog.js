@@ -20,7 +20,13 @@ const NEAR = 6; // segments from an entrance it's looked for in (not through the
 
 // Its two numbers go to the shaders as those of three.js's linear fog: near
 // is most, far is density.
-THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace('smoothstep( fogNear, fogFar, vFogDepth )', 'fogNear * ( 1.0 - exp( - fogFar * vFogDepth ) )');
+// And it goes by true distance, not three.js's depth straight ahead, or a
+// wall's fog would change as the view turns.
+for (const [chunk, from, to] of [
+	['fog_pars_vertex', 'float vFogDepth', 'vec3 vFogAt'], ['fog_pars_fragment', 'float vFogDepth', 'vec3 vFogAt'],
+	['fog_vertex', 'vFogDepth = - mvPosition.z', 'vFogAt = mvPosition.xyz'],
+	['fog_fragment', 'smoothstep( fogNear, fogFar, vFogDepth )', 'fogNear * ( 1.0 - exp( - fogFar * length( vFogAt ) ) )'],
+]) THREE.ShaderChunk[chunk] = THREE.ShaderChunk[chunk].replace(from, to);
 
 export class LevelFog {
 	constructor() {

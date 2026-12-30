@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { ASSETS } from './data.js';
 
 const THROUGH = 0.85; // how much of the fog they get through
-const BLOOM = 1; // how much they spill over
+const BLOOM = 2; // how much they spill over (1: as a shot does; they're so small that it hardly showed)
 
 const masks = new Map(); // texture name -> its mask
 
@@ -42,8 +42,8 @@ export class MaskedMaterial extends THREE.MeshLambertMaterial {
 			.replace('#include <fog_fragment>', `vec3 clear = gl_FragColor.rgb;
 	#include <fog_fragment>
 	gl_FragColor.rgb = mix( gl_FragColor.rgb, clear, light * ${THROUGH.toFixed(2)} );
-	#ifdef OPAQUE // (alpha over 1 is bloom's; a cloaking boss's is how see-through it is)
-		gl_FragColor.a = 1.0 + ${BLOOM.toFixed(2)} * light;
+	#ifdef OPAQUE // (alpha under 1 is bloom's; a cloaking boss's is how see-through it is)
+		gl_FragColor.a = 1.0 - ${BLOOM.toFixed(2)} * light;
 	#endif`);
 	}
 }

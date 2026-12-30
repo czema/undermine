@@ -90,7 +90,7 @@ const glow = loadGlowTexture();
 const input = new Input(renderer.domElement);
 const sfx = new Sfx();
 const effects = new Effects(scene);
-const trails = new Trails(scene);
+const trails = new Trails(scene, effects.particles);
 const bloom = new Bloom(renderer);
 const draw = () => bloom.render(scene, camera);
 effects.sfx = sfx; // explosion clips play their sounds

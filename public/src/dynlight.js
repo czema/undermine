@@ -58,17 +58,15 @@ uniform vec4 dynPos[${MAX_LIGHTS}];
 uniform vec4 dynCol[${MAX_LIGHTS}];
 varying vec3 vFace; // (the flat face's normal: world.js)
 vec3 dynamicLight(vec3 p, vec3 n, vec3 bump) {
-	vec3 sum = vec3(0.0);
+	vec3 sum = vec3(0.0), lean = ${BUMP.toFixed(2)} * (bump - n);
 	for (int i = 0; i < dynCount; i++) {
-		// No square roots or pow: t² = d² / reach², and the falloff
-		// 1 / (d² + SOFT²)^(decay / 2) for decay 2 or 1.
+		// One square root a light, as each costs every pixel: r = 1 / sqrt(d² + SOFT²)
+		// does for the falloff, r^decay, and the bumps. t² = d² / reach².
 		vec3 L = dynPos[i].xyz - p;
 		float d2 = dot(L, L), t2 = d2 * dynPos[i].w;
 		if (t2 >= 1.0 || dot(L, n) < -${BEHIND.toFixed(2)}) continue;
-		float w = 1.0 - t2 * t2, s2 = d2 + ${(SOFT * SOFT).toFixed(1)};
-		vec3 light = dynCol[i].rgb * (w * w * (dynCol[i].w > 1.5 ? 1.0 / s2 : inversesqrt(s2)));
-		light *= max(0.0, 1.0 + ${BUMP.toFixed(2)} * dot(L, bump - n) * inversesqrt(max(d2, 1e-4)));
-		sum += light;
+		float w = 1.0 - t2 * t2, r = inversesqrt(d2 + ${(SOFT * SOFT).toFixed(1)});
+		sum += dynCol[i].rgb * (w * w * (dynCol[i].w > 1.5 ? r * r : r) * max(0.0, 1.0 + dot(L, lean) * r));
 	}
 	// The roll-off (as compress()), on its brightness: in units of the
 	// surface's own colour (BRDF_Lambert divides by pi).
