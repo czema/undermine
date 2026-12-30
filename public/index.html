@@ -159,6 +159,10 @@
 		body.dead #crosshair, body.dead #lock, body.dead #aimName, body.menu #aimName, body.rear #aimName, body.automap #aimName, body.menu #scores { display: none !important; }
 		/* Rear view (holding R: main.js): no HUD. */
 		body.rear #crosshair, body.rear #lock, body.rear #top, body.rear #corner, body.rear .panel, body.rear #powers, body.rear #countdown, body.rear #message { display: none; }
+		/* On the way out, seen from outside (main.js placeCamera): no HUD, and black bars, the message in the top one. */
+		body.letterbox #crosshair, body.letterbox #lock, body.letterbox #top, body.letterbox #corner, body.letterbox .panel, body.letterbox #powers, body.letterbox #countdown, body.letterbox .powerGlow { display: none; }
+		body.letterbox #container::after { content: ''; position: fixed; inset: 0; border: solid #000; border-width: 12vh 0; pointer-events: none; }
+		body.letterbox #message { top: 2.5vh; }
 		body.automap #crosshair, body.automap #lock, body.automap #top, body.automap #corner, body.automap .panel, body.automap #powers,
 		body.automap #countdown, body.automap #message, body.automap #pickupFlash, body.automap #fusionTint, body.automap .powerGlow, body.automap #hurt { display: none; }
 	</style>

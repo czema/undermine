@@ -84,6 +84,12 @@ It renders each `.mid` to an `.ogg` file of the same name, next to it (44.1 kHz 
 - Songs that loop carry `LOOPSTART` and `LOOPLENGTH` Vorbis comments, measured in samples. The audio itself plays once through. To loop like the game, play to `LOOPSTART + LOOPLENGTH`, then jump back to `LOOPSTART`. Songs without these tags loop from the start.
 - It needs FluidSynth, FFmpeg and a SoundFont, which aren't Python packages. They're installed on this PC, and the script's header says where each one comes from.
 
+## make_glow_mask.py: robots' lights
+
+`python make_glow_mask.py [--only red|green|blue] TEXTURE.png [...]`
+
+Writes `TEXTURE_e.png` beside each texture that has lights (pixels of nearly pure colour; on robots painted pure red, say which with `--only green`): white where it glows, black elsewhere. An animation (`NAME_0.png`) gets one mask for all its frames. Repaint it by hand where it's wrong; running this again overwrites it. List the texture in `GLOW_MASKS` (`public/src/robots.js`) for the game to use it. Needs Pillow.
+
 ## fit_texture.py: check and fix an HD replacement texture
 
 `python fit_texture.py NEW.png ORIGINAL.png [-o OUT.png] [--scale 4]`

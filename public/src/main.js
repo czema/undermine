@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { toExit, downhill, centroid, faceNormal } from './levelutil.js';
 import { buildWorld, mapLight } from './world.js';
 import { buildDecals } from './decals.js';
+import { LevelFog } from './fog.js';
 import { loadGlowTexture, loadNamedTextures, updateAnimatedTextures, setCritical, trackAnimatedIn, animationFrames } from './textures.js';
 import { gameData, levelData, missionList, missionData, levelTitle } from './data.js';
 import { Input } from './input.js';
@@ -54,15 +55,8 @@ document.getElementById('container').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x020306);
-// The mine's haze: its colour, and how fast it thickens. It starts right at the
-// eye, as real fog does (three.js's own is clear up close), but never hides
-// more than FOG_MOST: an eighth at 20 units, a quarter at 50, near half from 150.
-// The same in every level for now.
-const FOG_MOST = 0.5;
-scene.fog = new THREE.FogExp2(0x131f30, 0.015);
-THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace('1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth )',
-	`${FOG_MOST.toFixed(2)} * ( 1.0 - exp( - fogDensity * vFogDepth ) )`);
-const fogAt = d => FOG_MOST * (1 - Math.exp(-scene.fog.density * d)); // (the same, for haze.js)
+const levelFog = new LevelFog(); // the mine's haze
+scene.fog = levelFog.fog;
 
 // Vertical field of view, in degrees: 90 degrees across on a 16:9 screen.
 const FOV = 58.72;
@@ -251,6 +245,7 @@ async function loadSector() {
 			const built = buildWorld(lvl, named);
 			levelMeshes = built.meshes;
 			levelMeshes.add(await buildDecals(lvl));
+			await levelFog.load(lvl);
 			return { world: built.collision, named };
 		});
 	} catch (err) {
@@ -380,6 +375,7 @@ function setState(s) {
 		adminEl.querySelector('button').disabled = room.counting || !!room.ended; // (the level already ending)
 	}
 	document.body.classList.toggle('menu', MENUS.includes(s)); // (no HUD)
+	document.body.classList.remove('letterbox'); // (placeCamera's)
 	document.body.classList.toggle('launching', s === 'title'); // (the view dimmed, as the pause screen dims it)
 }
 
@@ -1119,10 +1115,16 @@ function showFinal(r) {
 // ---------------------------------------------------------------- exit
 // Flying through the exit door (its exit trigger) hands the ship to the
 // autopilot, which flies a smooth curve through the corridor's openings to
-// the mine's exit side, while the last segments explode and the screen fades.
-const EXIT_BLASTS = 7;    // the last this many segments each explode
-const EXIT_FADE_AT = 4;   // the fade to black starts on entering this segment from the end
-const EXIT_FADE = 1.2;    // seconds to fade to black
+// the mine's exit side, with explosions following it. A third of
+// the segments along, the view goes outside: a camera flies ahead of the ship,
+// looking back at it (exitCamera), and the sector ends, the screen faded to
+// black, as that camera gets to the last segment.
+const EXIT_SPEED = 50;    // units/s, the ship and (after EYE_FAST) the camera
+const EYE_AHEAD = 7;      // the camera starts this far ahead of the ship (units)
+const EYE_FAST = 2, EYE_FAST_SPEED = 62.5; // and draws ahead for this many seconds, at this speed
+const EYE_OFFSET = 0.25;  // it passes openings this much of their width right of centre
+const EXIT_BLAST_BACK = 60; // the explosions are this far behind the ship (units): nearer, its engines seem on fire
+const EXIT_FADE = 0.5;    // seconds to fade to black
 const EXIT_HOLD = 4;     // seconds held black before the next level loads
 const EXIT_OFFSET = 0.25; // openings passed off-centre by up to this much of their size
 const EXIT_LOOK = 18;     // the ship faces the curve this far ahead (units)
@@ -1188,12 +1190,32 @@ function floorUp(out) {
 	return best > -Infinity ? out : out.copy(exitRun.up);
 }
 
+// The camera outside: its curve from just ahead of the ship to the last
+// segment's opening. No curve (the fade starts at once) if it's there already.
+function exitCamera(run) {
+	const start = run.curve.getPointAt(Math.min(1, (run.s + EYE_AHEAD) / run.length));
+	const points = [start], from = start.clone(), turn = new THREE.Quaternion();
+	const fwd = player.forward(new THREE.Vector3()), right = new THREE.Vector3(1, 0, 0).applyQuaternion(player.quaternion);
+	for (let i = Math.max(run.reached, run.path.indexOf(level.trackSegment(player.segment, start.x, start.y, start.z))); i + 1 < run.path.length; i++) {
+		const seg = level.segments[run.path[i]], k = seg.neighbors.indexOf(run.path[i + 1]);
+		const at = sideCenter(run.path[i], k), dir = at.clone().sub(from).normalize();
+		right.applyQuaternion(turn.setFromUnitVectors(fwd, dir)); // (turning with the corridor, never rolling)
+		fwd.copy(dir);
+		from.copy(at);
+		const across = seg.sideCorners[k].map(c => right.x * c[0] + right.y * c[1] + right.z * c[2]);
+		points.push(at.addScaledVector(right, (Math.max(...across) - Math.min(...across)) * EYE_OFFSET));
+	}
+	if (points.length < 2) { run.fade = 0; return; }
+	const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal');
+	run.eye = { curve, length: curve.getLength(), s: 0, t: 0, position: start.clone(), was: start.clone() };
+}
+
 const _exitM = new THREE.Matrix4(), _exitQ = new THREE.Quaternion(), _exitUp = new THREE.Vector3(), _exitAt = new THREE.Vector3();
 function flyExit(dt) {
 	const run = exitRun;
 	if (!run.curve) { player.velocity.set(0, 0, 0); return fadeExit(run, dt); }
-	// Along the curve at the ship's top speed, facing a point a little further on.
-	run.s = Math.min(run.length, run.s + player.thrust / player.drag * dt);
+	// Along the curve, facing a point a little further on.
+	run.s = Math.min(run.length, run.s + EXIT_SPEED * dt);
 	// Out in the grace seconds: the red goes.
 	if (Number(redEl.style.opacity) > 0) redEl.style.opacity = Math.max(0, Number(redEl.style.opacity) - dt / EXIT_FADE);
 	run.curve.getPointAt(run.s / run.length, player.position);
@@ -1212,16 +1234,25 @@ function flyExit(dt) {
 	const at = run.path.indexOf(player.segment, Math.max(0, run.reached));
 	while (at > run.reached) {
 		run.reached++;
-		// One explosion in each of the last EXIT_BLASTS segments, ahead of the ship.
-		if (run.reached >= n - EXIT_BLASTS) {
-			const fwd = player.forward(new THREE.Vector3());
-			effects.playClip(0, player.position.clone().addScaledVector(fwd, 10), 14);
-			effects.flash(player.position, 0xffaa66, 6000, 0.6);
+		// An explosion for each segment, in the corridor well behind the ship.
+		if (run.s > EXIT_BLAST_BACK) {
+			const blast = run.curve.getPointAt((run.s - EXIT_BLAST_BACK) / run.length);
+			effects.playClip(0, blast, 14);
+			effects.flash(blast, 0xffaa66, 6000, 0.6);
 			sfx.play('bigExplode');
 		}
 	}
-	// Fade from the EXIT_FADE_AT-from-last segment (or the end of the ride).
-	if (run.fade < 0 && (run.reached >= n - EXIT_FADE_AT || run.s >= run.length)) run.fade = 0;
+	const eye = run.eye;
+	if (eye) {
+		eye.was.copy(eye.position);
+		eye.s = Math.min(eye.length, eye.s + (eye.t < EYE_FAST ? EYE_FAST_SPEED : EXIT_SPEED) * dt);
+		eye.t += dt;
+		eye.curve.getPointAt(eye.s / eye.length, eye.position);
+		// Black as the camera gets to the last segment.
+		if (run.fade < 0 && eye.length - eye.s <= EXIT_FADE * EXIT_SPEED) run.fade = 0;
+	} else if (run.fade < 0 && run.reached >= Math.floor(n / 3)) exitCamera(run);
+	// (The end of the ride, should the ship have lost its path.)
+	if (run.fade < 0 && run.s >= run.length) run.fade = 0;
 	if (run.fade >= 0) fadeExit(run, dt);
 }
 
@@ -1418,7 +1449,8 @@ function readCommand() {
 // what's drawn, the HUD.
 function view(dt) {
 	sfx.listener = player.position;
-	effects.update(dt, camera.position);
+	levelFog.update(camera.position);
+	effects.update(dt, camera.position, room.world);
 	trails.update(dt, effects.tracked, camera);
 	// Light given off by robots (lighting) and powerups (light), from the data.
 	glowing = [];
@@ -1445,9 +1477,9 @@ function view(dt) {
 	// Lights just out of sight still light the haze: around a corner, not behind a door.
 	const lit = vis && new Set(vis);
 	if (vis) for (const s of vis) walkOnce(s, n => lit.add(n));
-	bloom.haze.update(dt, effects.dynamicLights(), lit, level, camera, fogAt);
+	bloom.haze.update(dt, effects.dynamicLights(), lit, level, camera, levelFog.at);
 
-	headlight.intensity = player.alive ? HEADLIGHT.power : HEADLIGHT.dead; // dims only once the ship is destroyed
+	headlight.intensity = player.alive && !exitRun?.eye ? HEADLIGHT.power : HEADLIGHT.dead; // dimmed in the views from outside: destroyed, or on the way out
 	hud.update(dt, game);
 }
 
@@ -1455,7 +1487,7 @@ function view(dt) {
 // now (its turning is each frame: controls). Online, less what the server
 // corrected lately (easing out: Online.receive).
 // Destroyed, it's seen from outside instead (deathView): drawn there until
-// it blows up.
+// it blows up. So it is on the way out (exitCamera), between black bars.
 function placeCamera() {
 	camera.position.lerpVectors(shipWas, player.position, tickTime / TICK);
 	if (net) camera.position.add(net.correction);
@@ -1466,6 +1498,18 @@ function placeCamera() {
 		const near = Math.min(DEATH_VIEW_NEAR + player.radius, dead.far), out = Math.min(1, (time - dead.at) / SHIP_DYING);
 		camera.position.copy(dead.from).addScaledVector(dead.dir, near + (dead.far - near) * out);
 		camera.lookAt(wreck.position);
+		return;
+	}
+	const eye = game.state === 'exiting' && wreck ? exitRun?.eye : null;
+	document.body.classList.toggle('letterbox', !!eye);
+	if (eye) {
+		wreck.position.copy(camera.position);
+		wreck.quaternion.copy(player.quaternion).multiply(TURN);
+		wreck.visible = true;
+		camera.position.lerpVectors(eye.was, eye.position, tickTime / TICK);
+		camera.up.copy(exitRun.up);
+		camera.lookAt(wreck.position);
+		camera.up.set(0, 1, 0);
 		return;
 	}
 	// Holding R looks back (and hides the HUD: body.rear) while flying.

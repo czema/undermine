@@ -24,11 +24,12 @@
 import * as THREE from 'three';
 import { bfs, downhill, centroid, powerupKind, clock } from './levelutil.js';
 import { loadGltf } from './gltf.js';
-import { trackAnimated } from './textures.js';
+import { trackAnimated, animateModelTexture } from './textures.js';
 import { glows } from './bloom.js';
+import { MaskedMaterial } from './glowmask.js';
 import { gameData, ASSETS } from './data.js';
 import { PRIMARIES, SECONDARIES, LASER_LEVELS, VULCAN_MAX, VULCAN_PICKUP, ROBOT_CHILDREN, weaponStats } from './weapons.js';
-import { MODEL_DEFAULTS, DIFFICULTIES, DEFAULT_DIFFICULTY, atDifficulty } from './robots.js';
+import { MODEL_DEFAULTS, GLOW_MASKS, DIFFICULTIES, DEFAULT_DIFFICULTY, atDifficulty } from './robots.js';
 import { lavaBurn, dragRate, faceAlong, ROBOT, CLOAK_RAMP } from './player.js';
 import { spriteSize } from './effects.js';
 import { slide } from './collision.js';
@@ -87,8 +88,12 @@ const loaded = new Map(); // the same, once loaded
 function loadModel(n, glow = MODEL_DEFAULTS.glow) {
 	const key = `${n}:${glow}`;
 	if (!models.has(key)) models.set(key, loadGltf(`models/model_${pad2(n)}.gltf`).then(
-		g => new THREE.Group().add(prepModel(g, glow)),
-		err => { console.warn(`model ${n}: ${err.message}`); return null; })
+		async g => {
+			const maps = new Map();
+			g.traverse(o => { if (o.isMesh && o.material.map) maps.set(o.material.map, o.material.name); });
+			await Promise.all([...maps].map(([map, name]) => animateModelTexture(map, `textures/${name}.png`)));
+			return new THREE.Group().add(prepModel(g, glow));
+		}).catch(err => { console.warn(`model ${n}: ${err.message}`); return null; })
 		.then(t => { loaded.set(key, t); return t; }));
 	return models.get(key);
 }
@@ -152,11 +157,13 @@ function robotFiring(robot, d) {
 	return { fireDelay: [wait * 0.9, wait * 1.1], burst: Math.max(1, count | 0), burstGap: Math.min(0.125, wait / 2) };
 }
 
-// Prepares a loaded model: facing (MODEL_DEFAULTS) and self-lighting.
+// Prepares a loaded model: facing (MODEL_DEFAULTS), self-lighting,
+// and its lights (GLOW_MASKS).
 function prepModel(g, glow) {
 	g.rotation.y = MODEL_DEFAULTS.turn;
 	g.traverse(o => {
 		if (!o.isMesh) return;
+		if (o.material.map && GLOW_MASKS.has(o.material.name)) o.material = MaskedMaterial.from(o.material);
 		const mat = o.material;
 		if (mat.map) { mat.emissiveMap = mat.map; mat.emissive.setScalar(glow); }
 		else mat.emissive.copy(mat.color).multiplyScalar(glow);
@@ -329,7 +336,7 @@ function addGuns(mesh, guns) {
 // A copy of a loaded model with its own materials (hit flashes are per robot).
 function fromTemplate(t) {
 	const g = t.clone(true), hull = [];
-	g.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); hull.push(o.material); } });
+	g.traverse(o => { if (o.isMesh) { o.material = trackAnimated(o.material.clone()); hull.push(o.material); } });
 	g.userData = { hull, hullGlow: hull.map(m => m.emissive.clone()) };
 	return g;
 }

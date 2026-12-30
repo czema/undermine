@@ -10,6 +10,11 @@
 //   glow   self-lighting, 0-1: how much of its own colour it shows unlit
 export const MODEL_DEFAULTS = { turn: Math.PI, glow: 0.5 };
 
+// Robot textures with a mask of their lights (eyes and the like) beside them,
+// <name>_e.png: white glows, seen through fog (glowmask.js). From
+// utils/make_glow_mask.py, or painted.
+export const GLOW_MASKS = new Set(['rbot021', 'rbot032', 'rbot037', 'rbot049', 'rbot053', 'eye01_0', 'eye02_0', 'glow02_0', 'glow04']);
+
 // The difficulties: which column of the data's per-difficulty values
 // (robot speed, turning, fire timing, weapon speed and damage; not shield or
 // fire_power, which aren't used)

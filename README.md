@@ -210,7 +210,7 @@ URL Rewrite, and Application Request Routing with its proxy turned on.
 
 | Path | Contents |
 |---|---|
-| `assets/missions/` | Missions: `list.txt`, and a folder each with its `.msn` and levels (`.rdl`) |
+| `assets/missions/` | Missions: `list.txt`, and a folder each with its `.msn` and levels (`.rdl`, and `.json` for a level's fog: `src/fog.js`) |
 | `assets/textures/` | Every PIG image as PNG (walls, sprites, HUD, cockpits) |
 | `assets/sounds/` | Sounds as WAV |
 | `assets/models/` | Models as glTF (`model_NN.gltf`); they load images from `../textures/`, so keep the folders side by side |
@@ -326,7 +326,11 @@ The importer (`src/levelimport.js`) handles the rest:
 | ` (hold) | Online: the scoreboard |
 | H / N / L / I | Debug, with the debug setting checked (online, in a debug game): hitboxes / no-clip / full loadout / invulnerable. DEBUG shows beside the keys. |
 
-The exit autopilot rolls the ship level with the floor as it flies out.
+The exit autopilot rolls the ship level with the floor as it flies out. A
+third of the way along the exit tunnel (in segments) the view goes outside,
+to a camera flying ahead of the ship and looking back at it; the sector ends
+as that camera gets to the last segment. Explosions follow the ship
+along the tunnel.
 Each hostage on board when the ship exits the mine scores 20,000 points;
 hostages are lost with the ship.
 
@@ -344,9 +348,11 @@ hostages are lost with the ship.
 | `src/enemies.js` | Robot models, AI, and pickups. Robots fight when they can see you. Otherwise each acts on its behaviour from the level (still, normal, run or station), finding its way along the segment graph. |
 | `src/robots.js`, `src/matcens.js` | What the robot data doesn't say (model facing, glow), and matcens. |
 | `src/effects.js` | Plays explosions and sparks, and has the lights of explosions, shots and flares. |
-| `src/particles.js` | Explosions, hits and sparks as glowing particles, moved and coloured by their shader. `BURSTS` lists the vclips drawn this way; the others stay sprites. |
+| `src/particles.js` | Explosions, hits and sparks as glowing particles, moved and coloured by their shader. Big blasts also throw embers, whose crackling trails stop at walls. `BURSTS` lists the vclips drawn this way; the others stay sprites. |
 | `src/trails.js` | Missiles' trails: a hot streak and smoke, for every shot drawn as a model that has splash damage. |
 | `src/haze.js` | The haze lit by shots, explosions and flares, drawn at a quarter size into bloom's glow. |
+| `src/fog.js` | A level's own fog, from a JSON file beside its `.rdl` (`undermine/level01.json`; levels without one have the usual fog): `"fog": { "color": "#131f30", "density": 0.015, "most": 0.5 }` for the whole level (how fast it thickens with distance, and how much it hides far away, 1 being everything), and `"regions"`, each with its `fog` and its `entrances`, as `"segment/side"`: the side to pass through, of the segment before it. The region is everything they lead into, so every way in must be listed (the console says if one is missing). The whole view has the fog of where the camera is, so put entrances where a winding tunnel hides each side from the other. |
+| `src/glowmask.js` | Robots' lights (eyes and the like), from a mask beside their texture: `rbot032_e.png`, white where it glows (one for all of an animation's frames: what's dark in a frame doesn't). Those pixels are at full brightness, bloom, and show through most of the fog. `GLOW_MASKS` in `src/robots.js` lists the textures that have one; `utils/make_glow_mask.py` makes a first version. |
 | `src/bloom.js` | Bloom: light spilling over from shots, explosions, trails and the level's lights. Each pixel's glow is in the off-screen picture's alpha; `glows()` marks a material. Its last pass tone maps what's brighter than the screen shows. |
 | `src/dynlight.js` | Dynamic lighting: those lights and glowing robots and powerups, added per pixel in the walls' and doors' shaders (no three.js lights). |
 | `src/doors.js` | Doors, blastable, illusion and closed walls, and triggers (see Levels). |

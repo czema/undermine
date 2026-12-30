@@ -86,9 +86,9 @@ export class Effects {
 		return true;
 	}
 
-	// eye: where the camera is.
-	update(dt, eye) {
-		this.particles.update(dt, eye);
+	// eye: where the camera is. world: the level's collision.
+	update(dt, eye, world) {
+		this.particles.update(dt, eye, world);
 		for (let i = this.playing.length - 1; i >= 0; i--) {
 			const p = this.playing[i];
 			p.t += dt;

@@ -58,7 +58,7 @@ const animatedByTex = new Map();
 function addAnimated(a) {
 	const like = img => {
 		const t = new THREE.Texture(img);
-		for (const k of ['colorSpace', 'wrapS', 'wrapT', 'magFilter', 'minFilter', 'generateMipmaps', 'anisotropy', 'aspect']) t[k] = a.tex[k];
+		for (const k of ['flipY', 'colorSpace', 'wrapS', 'wrapT', 'magFilter', 'minFilter', 'generateMipmaps', 'anisotropy', 'aspect']) t[k] = a.tex[k];
 		t.needsUpdate = true;
 		return t;
 	};
@@ -137,6 +137,15 @@ export function loadSpriteClip(frames, frameTime) {
 	return clipCache.get(key);
 }
 
+// A model's texture `tex` (its first frame) animated, if gamedata.json has an
+// effect starting with its file (eye01_0.png: robots' eyes).
+export async function animateModelTexture(tex, file) {
+	const ef = Object.values((await gameData()).effects ?? {}).find(e => e.frames?.length > 1 && e.frames[0] === file);
+	if (!ef || animatedByTex.has(tex)) return;
+	const frames = await loadFrames(file, ef.frames);
+	if (frames.length > 1) addAnimated({ tex, frames, fps: ef.frame_time > 0 ? 1 / ef.frame_time : ANIM_FPS });
+}
+
 // One animation frame as its own texture (door and wall frames, which are
 // switched by the game rather than by time). Null if it can't be loaded.
 const frameCache = new Map();
@@ -184,6 +193,7 @@ export function trackAnimated(material) {
 		holder[key] = a.shown;
 	};
 	if (material.map) take(material, 'map');
+	if (material.emissiveMap) take(material, 'emissiveMap');
 	for (const u of Object.values(material.userData?.u || {})) if (u?.value) take(u, 'value');
 	return material;
 }
