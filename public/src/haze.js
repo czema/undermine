@@ -57,7 +57,7 @@ void main() {
 	}
 
 	// Each frame the game runs. `lights`: effects.js's; `lit`: the segments
-	// whose lights count, or null for all; `fog`: how thick the scene's is.
+	// whose lights count, or null for all; `fog`: how much the scene's hides, by distance.
 	update(dt, lights, lit, level, camera, fog) {
 		const src = [], toView = camera.matrixWorldInverse;
 		for (const l of lights) {
@@ -73,7 +73,7 @@ void main() {
 			const v = this._p.set(L.x, L.y, L.z).applyMatrix4(toView), d = v.length();
 			const near = THREE.MathUtils.smoothstep(d, ...NEAR);
 			if (v.z > L.range || !near) continue; // (all behind the eye, or too close)
-			seen.push({ at: [v.x, v.y, v.z, 1 / L.range ** 2], glow: [L.r * near, L.g * near, L.b * near], dim: Math.exp(-((fog * d) ** 2)), k: L.k / (d + 10) * near });
+			seen.push({ at: [v.x, v.y, v.z, 1 / L.range ** 2], glow: [L.r * near, L.g * near, L.b * near], dim: 1 - fog(d), k: L.k / (d + 10) * near });
 		}
 		seen.sort((a, b) => b.k - a.k);
 		// Less the first one left out, so none pops as they change places.

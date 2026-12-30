@@ -173,7 +173,7 @@ export class Projectiles {
 	_spriteMat(color) {
 		let m = this.materials.get(color);
 		if (!m) {
-			m = new THREE.SpriteMaterial({ map: this.glow, color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+			m = new THREE.SpriteMaterial({ map: this.glow, color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }); // (fog would add its colour)
 			this.materials.set(color, m);
 		}
 		return m;
@@ -478,8 +478,8 @@ export class Projectiles {
 
 	// Splash damage around `at`: `damage` at the blast, falling to nothing at
 	// `radius` (measured to each one's centre, as the original), for the
-	// `ships` and the robots in `enemies` (if given) that the blast can reach,
-	// and it sets off the bombs it reaches;
+	// `ships` and the robots in `enemies` (if given) that the blast can reach
+	// (bombs are left be, so each one dropped can stop a missile);
 	// `skip` is spared (it took the direct hit). `by`: the ship whose shot it was.
 	_splash(at, damage, radius, ships, enemies, skip, by = null) {
 		const hurts = o => {
@@ -496,9 +496,6 @@ export class Projectiles {
 			const n = hurts(e);
 			if (n > 0) e.damage(n, null, null, by);
 		}
-		// Bombs it reaches go off too, each on its own turn (so a pile of
-		// them chains). Bombs never set each other off just by touching.
-		for (const b of this.list) if (b.proximity && !b.detonate && b.pos.distanceTo(at) < radius && this.world.lineClear(at, b.pos)) b.detonate = true;
 	}
 
 	// A shot going off on a volatile wall (lava): a blast that hurts

@@ -54,9 +54,15 @@ document.getElementById('container').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x020306);
-// The mine's haze: its colour, and how thick it is (at 100 units it hides
-// about a fifth, at 200 just over half). The same in every level for now.
-scene.fog = new THREE.FogExp2(0x0b1424, 0.0045);
+// The mine's haze: its colour, and how fast it thickens. It starts right at the
+// eye, as real fog does (three.js's own is clear up close), but never hides
+// more than FOG_MOST: an eighth at 20 units, a quarter at 50, near half from 150.
+// The same in every level for now.
+const FOG_MOST = 0.5;
+scene.fog = new THREE.FogExp2(0x131f30, 0.015);
+THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace('1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth )',
+	`${FOG_MOST.toFixed(2)} * ( 1.0 - exp( - fogDensity * vFogDepth ) )`);
+const fogAt = d => FOG_MOST * (1 - Math.exp(-scene.fog.density * d)); // (the same, for haze.js)
 
 // Vertical field of view, in degrees: 90 degrees across on a 16:9 screen.
 const FOV = 58.72;
@@ -1439,7 +1445,7 @@ function view(dt) {
 	// Lights just out of sight still light the haze: around a corner, not behind a door.
 	const lit = vis && new Set(vis);
 	if (vis) for (const s of vis) walkOnce(s, n => lit.add(n));
-	bloom.haze.update(dt, effects.dynamicLights(), lit, level, camera, scene.fog.density);
+	bloom.haze.update(dt, effects.dynamicLights(), lit, level, camera, fogAt);
 
 	headlight.intensity = player.alive ? HEADLIGHT.power : HEADLIGHT.dead; // dims only once the ship is destroyed
 	hud.update(dt, game);

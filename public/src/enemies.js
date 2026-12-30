@@ -301,7 +301,7 @@ async function loadWeaponModel(wid, ids) {
 		if (!o.isMesh) return;
 		const m = o.material;
 		o.material = new THREE.MeshBasicMaterial({ color: m.color, map: m.map || null, transparent: true,
-			blending: THREE.AdditiveBlending, depthWrite: false, fog: true });
+			blending: THREE.AdditiveBlending, depthWrite: false, fog: false }); // (fog would add its colour)
 	});
 	// Bolts and flares glow; missiles don't (their trails do).
 	if (!((await gameData()).weapons[wid].damage_radius > 0)) g.traverse(o => { if (o.isMesh && !o.material.transparent) glows(o.material); });
