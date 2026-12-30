@@ -41,8 +41,8 @@ export function simplex(x, y, z) {
 }
 
 const lerp = (a, b, t) => a + (b - a) * t;
-const mix = (a, b, c, d, u, v) => lerp(lerp(a, b, u), lerp(d, c, u), v); // (between four corners)
-const across = ([a, b, c, d], u, v) => [mix(a[0], b[0], c[0], d[0], u, v), mix(a[1], b[1], c[1], d[1], u, v), mix(a[2], b[2], c[2], d[2], u, v)];
+export const mix = (a, b, c, d, u, v) => lerp(lerp(a, b, u), lerp(d, c, u), v); // (between four corners)
+export const across = ([a, b, c, d], u, v) => [mix(a[0], b[0], c[0], d[0], u, v), mix(a[1], b[1], c[1], d[1], u, v), mix(a[2], b[2], c[2], d[2], u, v)];
 const ease = (from, to, x) => { const t = Math.min(1, x / EASE); return from + (to - from) * t * t * (3 - 2 * t); };
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const unit = n => { const l = Math.max(0.3, Math.sqrt(dot(n, n))); return [n[0] / l, n[1] / l, n[2] / l]; }; // (shorter where walls all but cancel out)

@@ -43,6 +43,9 @@ export function buildWorld(level, named = new Map(), collision = levelCollision(
 	return { meshes, collision };
 }
 
+// The vertex colour for the level's own light, `light`, at a corner.
+export function bakedLight(light) { const L = light + AMBIENT * 0.5; return [L, L, L * 1.05]; }
+
 // One mesh of the quads of walls or door sides `list`: their corners, UVs
 // (and the overlay's, turned by overlayRot) and baked light, the level's
 // per-corner light (`flat`: this, at every corner).
@@ -55,9 +58,9 @@ export function quadMesh(list, material, flat = null) {
 			// the top row) but three.js flips images on load (flipY), putting
 			// v = 0 at the bottom, so convert. Untextured sides have none.
 			const t = w.uvs ? w.uvs[i] : [0, 0], [ou, ov] = rotateOverlayUv(t, w.overlayRot);
-			const L = flat ?? (w.light ? w.light[i] : 0) + AMBIENT * 0.5;
+			const light = w.light ? w.light[i] : 0;
 			pos.push(...w.corners[i]); nrm.push(...w.normals?.[i] ?? n); face.push(...n); uv.push(t[0], 1 - t[1]); ovlUv.push(ou, 1 - ov);
-			col.push(L, L, flat ?? L * 1.05);
+			col.push(...flat === null ? bakedLight(light) : [flat, flat, flat]);
 		}
 		idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
 	}

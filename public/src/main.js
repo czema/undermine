@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { toExit, downhill, centroid, faceNormal } from './levelutil.js';
 import { buildWorld, mapLight } from './world.js';
+import { buildDecals } from './decals.js';
 import { loadGlowTexture, loadNamedTextures, updateAnimatedTextures, setCritical, trackAnimatedIn, animationFrames } from './textures.js';
 import { gameData, levelData, missionList, missionData, levelTitle } from './data.js';
 import { Input } from './input.js';
@@ -242,6 +243,7 @@ async function loadSector() {
 			if (debugOn() && named.size) console.info('level texture files:', [...named.keys()].join(', '));
 			const built = buildWorld(lvl, named);
 			levelMeshes = built.meshes;
+			levelMeshes.add(await buildDecals(lvl));
 			return { world: built.collision, named };
 		});
 	} catch (err) {

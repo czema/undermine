@@ -1402,6 +1402,19 @@ const _normals = [];
 // A unit square facing +z, for pickups that stand a fixed way up.
 const STAND_PLANE = new THREE.PlaneGeometry(1, 1);
 
+// Pickups are drawn as if this much (units) nearer the eye than they are, so
+// what sticks out of a wall beside them (decals.js) doesn't cut into them. No
+// more than that, or they'd show past the edges of walls they're behind.
+const IN_FRONT = 1.5;
+function inFront(m) {
+	m.onBeforeCompile = shader => {
+		shader.vertexShader = shader.vertexShader.replace('#include <fog_vertex>', `#include <fog_vertex>
+	vec4 nearer = projectionMatrix * vec4( mvPosition.xy, mvPosition.z + min( ${IN_FRONT.toFixed(1)}, -0.5 * mvPosition.z ), 1.0 );
+	gl_Position.z = nearer.z / nearer.w * gl_Position.w; // (only its depth: it's no bigger)`);
+	};
+	return m;
+}
+
 // Pickups draw as billboard sprites: `clips` is a Map of powerup id ->
 // { tex, size, light } (room.js loadClips). One with no clip isn't placed.
 export class Pickups {
@@ -1426,10 +1439,10 @@ export class Pickups {
 		// (this.sounds, set by the room: powerup id -> its gamedata.json hit_sound.)
 		const item = powerupKind(powerup), clip = this.clips.get(powerup);
 		if (!item || !clip) return null;
-		if (!this.spriteMats.has(clip.tex)) this.spriteMats.set(clip.tex, trackAnimated(new THREE.SpriteMaterial({ map: clip.tex, transparent: true, alphaTest: 0.5 })));
+		if (!this.spriteMats.has(clip.tex)) this.spriteMats.set(clip.tex, trackAnimated(inFront(new THREE.SpriteMaterial({ map: clip.tex, transparent: true, alphaTest: 0.5 }))));
 		let s;
 		if (up) {
-			if (!this.standMats.has(clip.tex)) this.standMats.set(clip.tex, trackAnimated(new THREE.MeshBasicMaterial({ map: clip.tex, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide })));
+			if (!this.standMats.has(clip.tex)) this.standMats.set(clip.tex, trackAnimated(inFront(new THREE.MeshBasicMaterial({ map: clip.tex, transparent: true, alphaTest: 0.5, side: THREE.DoubleSide }))));
 			s = new THREE.Mesh(STAND_PLANE, this.standMats.get(clip.tex));
 		} else s = new THREE.Sprite(this.spriteMats.get(clip.tex));
 		const r = size ?? clip.size;
