@@ -1,11 +1,11 @@
-// Pooled additive sprites (sparks), vclips played once (explosions) and the
-// dynamic lights of explosions and shots. The lights are only data,
-// { position, color, intensity, distance, decay } (dynamicLights()):
+// Explosions and sparks (particles.js), the vclips that stay sprites, played
+// once, and the dynamic lights of explosions and shots. The lights are only
+// data, { position, color, intensity, distance, decay } (dynamicLights()):
 // dynlight.js lights the level with them, per pixel.
 import * as THREE from 'three';
 import { glows } from './bloom.js';
+import { BURSTS, Particles } from './particles.js';
 
-const POOL = 400;
 const FLASH_RANGE = 70;
 const BOLT_RANGE = 60;
 // Flares light a wide area: linear falloff and a long reach, not a hot spot
@@ -20,20 +20,9 @@ export function spriteSize(s, tex, r) {
 }
 
 export class Effects {
-	constructor(scene, glowTexture) {
+	constructor(scene) {
 		this.scene = scene;
-		this.particles = [];
-		this.free = [];
-		for (let i = 0; i < POOL; i++) {
-			const mat = new THREE.SpriteMaterial({
-				map: glowTexture, blending: THREE.AdditiveBlending,
-				depthWrite: false, transparent: true, fog: true,
-			});
-			const s = new THREE.Sprite(mat);
-			s.visible = false;
-			scene.add(s);
-			this.free.push({ sprite: s, vel: new THREE.Vector3(), life: 0, max: 1, s0: 1, s1: 1, drag: 0, color: new THREE.Color() });
-		}
+		this.particles = new Particles(scene);
 		// One-shot vclips (robot explosions): `clips` is a Map of vclip id ->
 		// { frames: [texture], frameTime, light }, filled by the room (room.js loadClips).
 		this.clips = new Map();
@@ -63,21 +52,6 @@ export class Effects {
 		if (light) this.tracked.delete(light);
 	}
 
-	spawn(pos, vel, color, life, s0, s1, drag = 0) {
-		const p = this.free.pop() || this.particles.shift();
-		if (!p) return;
-		p.sprite.position.copy(pos);
-		p.vel.copy(vel);
-		p.color.set(color);
-		p.sprite.material.color.copy(p.color);
-		p.sprite.material.opacity = 1;
-		p.sprite.scale.setScalar(s0);
-		p.sprite.visible = true;
-		p.life = p.max = life;
-		p.s0 = s0; p.s1 = s1; p.drag = drag;
-		this.particles.push(p);
-	}
-
 	// A light at `pos` that dies away over `life` seconds.
 	flash(pos, color, power, life) {
 		this.flashes.push({
@@ -87,14 +61,7 @@ export class Effects {
 	}
 
 	sparks(pos, normal, color, count = 8, speed = 40) {
-		const v = new THREE.Vector3();
-		for (let i = 0; i < count; i++) {
-			v.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
-			if (normal && v.dot(normal) < 0) v.reflect(normal);
-			v.multiplyScalar(speed * (0.3 + Math.random() * 0.7));
-			this.spawn(pos, v, color, 0.25 + Math.random() * 0.25, 0.9, 0.1, 3);
-		}
-		this.spawn(pos, v.set(0, 0, 0), color, 0.12, 3, 5);
+		this.particles.sparks(pos, normal, color, count, speed / 5, 0.25, 0.5);
 	}
 
 	// Plays vclip `id` once at `pos`, with its sound and light; `size` is its
@@ -103,34 +70,25 @@ export class Effects {
 	playClip(id, pos, size, silent = false) {
 		const c = this.clips.get(id);
 		if (!c) return false;
-		const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: c.frames[0], transparent: true, depthWrite: false, fog: true }));
-		if (c.light > 0) glows(s.material, 0.7);
-		spriteSize(s, c.frames[0], size);
-		s.position.copy(pos);
-		this.scene.add(s);
-		this.playing.push({ sprite: s, clip: c, t: 0 });
+		const life = c.frames.length * c.frameTime;
+		if (id in BURSTS) this.particles.burst(id, pos, size, life);
+		else {
+			const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: c.frames[0], transparent: true, depthWrite: false, fog: true }));
+			if (c.light > 0) glows(s.material, 0.7);
+			spriteSize(s, c.frames[0], size);
+			s.position.copy(pos);
+			this.scene.add(s);
+			this.playing.push({ sprite: s, clip: c, t: 0 });
+		}
 		// Its sound (gamedata.json vclips' sound), as the original's explosions.
 		if (c.sound && !silent) this.sfx?.playFile(c.sound, pos);
-		if (c.light > 0) this.flash(pos, 0xffbb77, 250 * c.light * Math.max(1, size / 8), c.frames.length * c.frameTime);
+		if (c.light > 0) this.flash(pos, 0xffbb77, 250 * c.light * Math.max(1, size / 8), life);
 		return true;
 	}
 
-	update(dt) {
-		for (let i = this.particles.length - 1; i >= 0; i--) {
-			const p = this.particles[i];
-			p.life -= dt;
-			if (p.life <= 0) {
-				p.sprite.visible = false;
-				this.particles.splice(i, 1);
-				this.free.push(p);
-				continue;
-			}
-			const k = 1 - p.life / p.max;
-			p.vel.multiplyScalar(Math.exp(-p.drag * dt));
-			p.sprite.position.addScaledVector(p.vel, dt);
-			p.sprite.scale.setScalar(p.s0 + (p.s1 - p.s0) * k);
-			p.sprite.material.opacity = 1 - k * k;
-		}
+	// eye: where the camera is.
+	update(dt, eye) {
+		this.particles.update(dt, eye);
 		for (let i = this.playing.length - 1; i >= 0; i--) {
 			const p = this.playing[i];
 			p.t += dt;
@@ -152,8 +110,7 @@ export class Effects {
 	}
 
 	clear() {
-		for (const p of this.particles) { p.sprite.visible = false; this.free.push(p); }
-		this.particles.length = 0;
+		this.particles.clear();
 		for (const p of this.playing) { this.scene.remove(p.sprite); p.sprite.material.dispose(); }
 		this.playing.length = 0;
 		this.flashes.length = 0;

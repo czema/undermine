@@ -5,6 +5,7 @@
 // What glows: anything drawn with additive blending, by its alpha; materials
 // given to glows(); and the level's light-giving textures (world.js).
 import * as THREE from 'three';
+import { Haze } from './haze.js';
 
 const STRENGTH = 1.1; // how bright the spill is (while playing: game.bloom.strength.value)
 const SPREAD = 0.85; // each wider blur's brightness, of the one before
@@ -28,6 +29,8 @@ export class Bloom {
 		// target marked as a headset's.
 		this.scene = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, colorSpace: THREE.SRGBColorSpace }); // (no samples: smoother edges weren't worth their cost)
 		this.scene.isXRRenderTarget = true;
+		this.scene.depthTexture = new THREE.DepthTexture(1, 1);
+		this.haze = new Haze(this.scene.depthTexture);
 		this.blurs = Array.from({ length: SIZES }, () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }));
 		this.size = new THREE.Vector2();
 		this.strength = { value: STRENGTH };
@@ -52,7 +55,9 @@ void main() { gl_FragColor = vec4( 0.25 * ( lit( tap( -1.0, -1.0 ) ) + lit( tap(
 	c += b * max( 1.0 - c, 0.0 );
 	float peak = max( max( c.r, c.g ), c.b ), over = max( peak - KNEE, 0.0 );
 	float shown = min( peak, KNEE ) + ( 1.0 - KNEE ) * over / ( over + 1.0 - KNEE );
-	gl_FragColor = vec4( mix( c * shown / max( peak, 1e-4 ), vec3( shown ), over / ( over + 6.0 ) ), 1.0 );
+	// (And a grain under one step of the screen's colours, or dark glows show their steps.)
+	float grain = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) - 0.5;
+	gl_FragColor = vec4( mix( c * shown / max( peak, 1e-4 ), vec3( shown ), over / ( over + 6.0 ) ) + grain / 255.0, 1.0 );
 }`.replaceAll('KNEE', KNEE.toFixed(2)));
 		this.quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)));
 		this.quad.frustumCulled = false;
@@ -73,6 +78,7 @@ void main() { gl_FragColor = vec4( 0.25 * ( lit( tap( -1.0, -1.0 ) ) + lit( tap(
 		this._pass(this.pick, this.scene, b[0]);
 		for (let i = 1; i < SIZES; i++) this._pass(this.down, b[i - 1], b[i]);
 		for (let i = SIZES - 1; i > 0; i--) this._pass(this.up, b[i], b[i - 1]);
+		this._pass(this.haze.material, this.scene, b[0]);
 		this.show.uniforms.blur.value = b[0].texture;
 		this._pass(this.show, this.scene, null);
 		r.autoClear = auto;

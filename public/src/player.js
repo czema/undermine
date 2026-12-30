@@ -210,7 +210,7 @@ export class Player {
 	// `sound`: the ship's hurt sound (not for lava and scraping); `by`: the
 	// ship whose shot it was, or ROBOT (killedBy, if it's destroyed).
 	damage(amount, sound = true, by = null) {
-		if (!this.alive || this.invuln > 0 || this.invulnerable > 0 || this.predicted) return;
+		if (!this.alive || this.invuln > 0 || this.invulnerable > 0 || this.god || this.predicted) return;
 		this.shields -= amount;
 		this.hurtTimer = 0.35;
 		if (sound) this.sfx?.play('hurt');
@@ -226,11 +226,12 @@ export class Player {
 	}
 
 	// One step of flight. `cmd`: the step's controls (main.js readCommand):
-	// thrust ([x, y, z] in ship space, at most 1 long) and boost; noclip (debug:
-	// through walls); online also q, the way the pilot had the ship turned
+	// thrust ([x, y, z] in ship space, at most 1 long) and boost; noclip and god
+	// (debug: through walls, nothing hurts it); online also q, the way the pilot had the ship turned
 	// ([x, y, z, w]).
 	update(dt, cmd, world, sfx) {
 		this.noclip = !!cmd.noclip;
+		this.god = !!cmd.god;
 		this.thrusting = this.alive && cmd.thrust.some(t => t !== 0);
 		const boost = this.boosting = this.thrusting && !!cmd.boost && this.energy > 0;
 		this.hurtTimer = Math.max(0, this.hurtTimer - dt);

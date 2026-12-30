@@ -45,8 +45,8 @@ import { KEYS } from '../rdl.js';
 // counts the page's commands from 1; view is the server tick it was drawing
 // the room at (for lag compensation: room.js). buttons: BUTTONS' bits, and
 // the flare (1 by key, 2 by the middle button) above them; select: a weapon
-// key pressed (PRIMARIES then SECONDARIES), -1 none. noclip and loadout are
-// for debugging (main.js: N and L with ?debug); waiting: the page hasn't
+// key pressed (PRIMARIES then SECONDARIES), -1 none. noclip, loadout
+// and god are for debugging (main.js: N, L and I with ?debug); waiting: the page hasn't
 // launched its ship (room.js: until it does, its ship is safe); respawn:
 // its ship destroyed, its pilot wants another (room.js RESPAWN).
 // A player's name, as the page keeps it and the server takes it: any
@@ -59,7 +59,7 @@ export const cleanText = (v, max) => typeof v !== 'string' ? '' : Array.from(v.r
 	.slice(0, max).join('').trimEnd();
 export const cleanName = v => cleanText(v, NAME_MAX);
 
-export const BUTTONS = ['boost', 'fire', 'firePress', 'missile', 'missilePress', 'bomb', 'noclip', 'loadout', 'waiting', 'respawn'];
+export const BUTTONS = ['boost', 'fire', 'firePress', 'missile', 'missilePress', 'bomb', 'noclip', 'loadout', 'god', 'waiting', 'respawn'];
 const WEAPONS = PRIMARIES.length + SECONDARIES.length;
 export const packCommand = c => [c.seq, c.view, ...c.q, ...c.thrust,
 	BUTTONS.reduce((b, k, i) => b | (c[k] ? 1 << i : 0), 0) | c.flare << BUTTONS.length, c.select];
@@ -375,7 +375,7 @@ export function readSnapshot(buf, state) {
 // argument, a tag (ARG) then its value. Vectors ([x, y, z]: sendArg) go as a
 // direction (one at most 1 long), a position in the level, or else in full.
 // Texts (sound files, messages) go in full the first time, then by number.
-const EVENTS = ['sfx.play', 'sfx.playFile', 'sfx.playId', 'fx.playClip', 'fx.flash', 'fx.sparks', 'fx.spawn', 'hud.message', 'hud.flash'];
+const EVENTS = ['sfx.play', 'sfx.playFile', 'sfx.playId', 'fx.playClip', 'fx.flash', 'fx.sparks', 'hud.message', 'hud.flash'];
 const ARG = { null: 0, true: 1, false: 2, u8: 3, u16: 4, i32: 5, f32: 6, dir: 7, pos: 8, vec: 9, known: 10, text: 11 };
 const MAX_STRINGS = 60000;
 function writeEvents(w, events, strings) {

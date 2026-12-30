@@ -3,7 +3,7 @@
 // powerups (main.js), on the walls and doors.
 //
 // The lights are handed to the walls' and doors' shaders each frame as
-// uniforms (up to MAX_LIGHTS, the nearest the camera). The falloff is
+// uniforms (up to MAX_LIGHTS). The falloff is
 // three.js's point lights', from a soft core (SOFT), and, as the original,
 // by distance only, not angle. Faces with the light more than BEHIND behind
 // them take none. Only bumps (a normal map's, or a deformed wall's:
@@ -14,8 +14,11 @@
 // where they are (lightAt; enemies.js), as the original did.
 import * as THREE from 'three';
 
-// The most lights drawn at once (the nearest the camera, by their reach).
-const MAX_LIGHTS = 48;
+// The most lights drawn at once: each costs every pixel of wall (0.27 ms at
+// 1080p on integrated graphics). The brightest, as seen from the camera; the
+// others' light goes to the nearest of those (fewest()).
+const MAX_LIGHTS = 14;
+const GIVE = 40; // units: one gives less the further off, and from here on none
 // Lights closer together than this (units), with the same decay, are drawn
 // as one: a quad laser's four bolts, or their four hits, cost one light.
 const MERGE = 6;
@@ -103,11 +106,7 @@ export class DynamicLighting {
 		this._view.setFromProjectionMatrix(this._m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
 		const eye = this._eye.setFromMatrixPosition(camera.matrixWorld), sphere = this._sphere;
 		let use = merged(src).filter(L => this._view.intersectsSphere(sphere.set(sphere.center.set(L.x, L.y, L.z), L.range)));
-		// Too many: those whose reach comes nearest the camera.
-		if (use.length > MAX_LIGHTS) {
-			for (const L of use) L.near = Math.hypot(L.x - eye.x, L.y - eye.y, L.z - eye.z) - L.range;
-			use = use.sort((a, b) => a.near - b.near).slice(0, MAX_LIGHTS);
-		}
+		if (use.length > MAX_LIGHTS) use = fewest(use, eye);
 		use.forEach((L, i) => {
 			const p = this._p.set(L.x, L.y, L.z).applyMatrix4(camera.matrixWorldInverse); // (into view space)
 			uniforms.dynPos.value[i].set(p.x, p.y, p.z, 1 / (L.range * L.range));
@@ -140,7 +139,7 @@ export class DynamicLighting {
 // The lights to draw: those within MERGE of one another (and of the same
 // decay) as one, where they are on average (weighted by brightness), with
 // their light added up and the longest reach.
-function merged(src) {
+export function merged(src) {
 	const out = [];
 	for (const L of src) {
 		const m = out.find(o => o.decay === L.decay && Math.hypot(o.x - L.x, o.y - L.y, o.z - L.z) < MERGE);
@@ -151,6 +150,22 @@ function merged(src) {
 		m.range = Math.max(m.range, L.range);
 	}
 	return out;
+}
+
+// The MAX_LIGHTS brightest of `lights` from `eye`, given the others' light.
+// They stay where they are, so nothing on the walls jumps.
+function fewest(lights, eye) {
+	const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+	for (const L of lights) L.seen = L.k * falloff(apart(L, eye), Infinity, L.decay);
+	lights.sort((a, b) => b.seen - a.seen);
+	const kept = lights.slice(0, MAX_LIGHTS);
+	for (const L of lights.slice(MAX_LIGHTS)) {
+		let to = null, near = GIVE;
+		for (const K of kept) if (K.decay === L.decay && apart(K, L) < near) { to = K; near = apart(K, L); }
+		const k = 1 - near / GIVE; // (less from further off, or it makes a hot spot)
+		if (to) { to.r += L.r * k; to.g += L.g * k; to.b += L.b * k; }
+	}
+	return kept;
 }
 
 // The shader's falloff (three.js's getDistanceAttenuation, from the soft core).

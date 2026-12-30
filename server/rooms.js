@@ -46,7 +46,6 @@ function headless(pilots, id) {
 		playClip(id, pos, size, silent) { if (!this.clips.has(id)) return false; send(0, 'fx', 'playClip', [id, pos, size, silent]); return true; },
 		flash: (...a) => send(0, 'fx', 'flash', a),
 		sparks: (...a) => send(0, 'fx', 'sparks', a),
-		spawn: (...a) => send(0, 'fx', 'spawn', a),
 		track: () => ({}), // (shots' lights: the pages light their own)
 		untrack() {},
 	};
@@ -163,10 +162,10 @@ export function host(send) {
 			const room = pilot.room;
 			// Commands only once the page has the room's level: until then they're
 			// for its last ship (the ride out), and would turn the new one.
-			// (No-clip and full loadout only in a debug game.)
+			// (No-clip, full loadout and invulnerability only in a debug game.)
 			if (msg.commands) {
 				if (pilot.ready) for (const c of readCommands(msg.commands)) {
-					if (!room.debug) c.noclip = c.loadout = false;
+					if (!room.debug) c.noclip = c.loadout = c.god = false;
 					room.command(pilot, c);
 				}
 			}

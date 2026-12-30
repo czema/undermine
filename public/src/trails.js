@@ -9,6 +9,7 @@ const SMOKE_STEP = 2.5; // between puffs
 const SMOKE_LIFE = 1.8, SMOKE_SIZE = [0.6, 3.2], SMOKE_DRIFT = 1.2; // seconds; from, to (units, half its width); units/s
 const SMOKE_ALPHA = 0.5;
 const NEAR = [4, 25]; // units from the camera: none of either, all of it (so they don't blind the pilot)
+const SMOKE_NEAR = [10, 35]; // the smoke's, further out: a puff by the camera covers the view, and costs it (3 ms for a barrage's)
 const HOT = new THREE.Color(0xffd0a0), COOL = new THREE.Color(0xff5a18); // the streak's, along it
 const LIT = new THREE.Color(0xd08850), GREY = new THREE.Color(0x7c828e); // the smoke's: by the missile, then
 const MAX_STREAK = 1000, MAX_SMOKE = 600; // points, puffs
@@ -71,7 +72,8 @@ export class Trails {
 		b.start();
 		for (const { p, age, turn } of this.smoke) {
 			const k = age / SMOKE_LIFE, r = THREE.MathUtils.lerp(...SMOKE_SIZE, Math.sqrt(k)) * Math.SQRT2;
-			const a = SMOKE_ALPHA * Math.min(1, k * 12) * (1 - k) * THREE.MathUtils.smoothstep(p.distanceTo(camera.position), ...NEAR);
+			const a = SMOKE_ALPHA * Math.min(1, k * 12) * (1 - k) * THREE.MathUtils.smoothstep(p.distanceTo(camera.position), ...SMOKE_NEAR);
+			if (a < 0.02) continue;
 			c.lerpColors(LIT, GREY, Math.min(1, k * 4));
 			b.quad(b.n, b.n + 1, b.n + 2, b.n + 3);
 			for (let i = 0; i < 4; i++) {

@@ -34,6 +34,7 @@ import { Projectiles, Arsenal, playerWeaponIds, weaponStats, VOLATILE_CLIP, PRIM
 import { Enemies, Pickups, robotShots, dropPowerups, explosionClips, loadRobotModels, weaponModel, FIREBALL_CLIP } from './enemies.js';
 import { Doors } from './doors.js';
 import { WallEffects } from './walleffects.js';
+import { BURSTS } from './particles.js'; // (their frames aren't drawn: not loaded)
 import { Rocks } from './rock.js';
 import { Matcens, MORPH_CLIP, PLAYER_HIT_CLIP } from './matcens.js';
 import { DEFAULT_DIFFICULTY } from './robots.js';
@@ -666,7 +667,7 @@ async function loadClips(gd, level, carried, pw, effects, projectiles, headless)
 	const powerupIds = [...new Set([...level.powerups.map(p => p.id), ...dropPowerups(), ...SHIP_DROPS, ...carried.filter(c => c.type === 'powerup').map(c => c.id)])];
 	const [, explosions, sprites, hostage] = await Promise.all([
 		Promise.all([...pw.weapons.values(), ...robotShots()].map(shotSprite)),
-		Promise.all(explosionIds.map(id => vclipFrames(gd, id, headless))),
+		Promise.all(explosionIds.map(id => vclipFrames(gd, id, headless || id in BURSTS))),
 		Promise.all(powerupIds.map(id => gd.powerups?.[id]?.size > 0 ? vclipSprite(gd, gd.powerups[id].vclip, headless) : null)),
 		level.hostages.length ? vclipSprite(gd, HOSTAGE_CLIP, headless) : null,
 	]);

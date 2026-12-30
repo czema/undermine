@@ -89,7 +89,7 @@ addEventListener('resize', () => {
 const glow = loadGlowTexture();
 const input = new Input(renderer.domElement);
 const sfx = new Sfx();
-const effects = new Effects(scene, glow);
+const effects = new Effects(scene);
 const trails = new Trails(scene);
 const bloom = new Bloom(renderer);
 const draw = () => bloom.render(scene, camera);
@@ -98,6 +98,7 @@ const player = new Player();
 const hud = new Hud();
 const hitboxes = new Hitboxes(scene);
 let noclip = false; // debug (N, with ?debug): through walls, in each command
+let god = false; // (and I: nothing hurts the ship)
 if (net) net.onClose = () => hud.message('CONNECTION LOST<small>Reloading when the server is back</small>');
 
 const game = {
@@ -158,7 +159,7 @@ async function warmShaders(shots) {
 	extras.add(new THREE.Sprite(projectiles._spriteMat(0xffffff)));
 	const clip = projectiles.clips.keys().next();
 	if (!clip.done) extras.add(new THREE.Sprite(projectiles._clipMat(clip.value)));
-	const frame = effects.clips.values().next().value?.frames[0];
+	const frame = [...effects.clips.values()].map(c => c.frames[0]).find(f => f.isTexture);
 	if (frame) {
 		warmClipMat ??= new THREE.SpriteMaterial({ transparent: true, depthWrite: false, fog: true });
 		warmClipMat.map = frame;
@@ -838,7 +839,7 @@ function frame(now) {
 		for (tickTime += dt; tickTime >= TICK && !loading; tickTime -= TICK) {
 			shipWas.copy(player.position);
 			time += TICK;
-			const cmd = flying ? readCommand() : { ...IDLE, noclip, waiting: game.state === 'title' };
+			const cmd = flying ? readCommand() : { ...IDLE, noclip, god, waiting: game.state === 'title' };
 			// Online the step is the ship's flight and its guns, sent as
 			// they're flown; the server's room does the rest. None on the ride
 			// out or in the blast (the page moves the ship then; the room doesn't).
@@ -1238,13 +1239,16 @@ function fadeExit(run, dt) {
 // (through side `k` of `s`) wherever enter(s, k, n) says to. enter keeps
 // its own record of where it's been, and may enter a segment again.
 function walkSegments(from, enter) {
-	const segs = level.segments, queue = [from];
+	const queue = [from];
 	for (let steps = 0; queue.length && steps < 20000; steps++) {
 		const s = queue.shift();
-		segs[s].neighbors.forEach((n, k) => {
-			if (n >= 0 && !doors.blocksSight(s, k) && !room.rocks?.blocksSight(s, k) && enter(s, k, n)) queue.push(n);
-		});
+		walkOnce(s, (n, k) => { if (enter(s, k, n)) queue.push(n); });
 	}
+}
+function walkOnce(s, enter) {
+	level.segments[s].neighbors.forEach((n, k) => {
+		if (n >= 0 && !doors.blocksSight(s, k) && !room.rocks?.blocksSight(s, k)) enter(n, k);
+	});
 }
 
 // Segments open to `from` (the walk), whose centres are within `reach` of
@@ -1368,6 +1372,7 @@ function segmentLabels() {
 function controls(dt) {
 	if (game.state !== 'exiting' && game.state !== 'mineBlast' && player.alive) player.turn(dt, input);
 	if (debugOn() && input.hit('KeyN')) { noclip = !noclip; say(noclip ? 'NO-CLIP ON' : 'NO-CLIP OFF'); }
+	if (debugOn() && input.hit('KeyI')) { god = !god; say(god ? 'INVULNERABLE ON' : 'INVULNERABLE OFF'); }
 	if (noclip && level && !segLabels) segLabels = segmentLabels();
 	if (segLabels) segLabels.visible = noclip;
 	// Destroyed, online: any click or key (but Esc and Tab) asks for another
@@ -1383,7 +1388,7 @@ const _thrust = new THREE.Vector3();
 // A step with nothing pressed (online, while the controls don't work: the
 // room runs on; waiting: on the title screen, where the ship is safe until
 // it launches). seq: the commands offline, counted.
-const IDLE = { thrust: [0, 0, 0], boost: false, fire: false, firePress: false, missile: false, missilePress: false, flare: 0, bomb: false, select: -1, noclip: false, loadout: false, waiting: false };
+const IDLE = { thrust: [0, 0, 0], boost: false, fire: false, firePress: false, missile: false, missilePress: false, flare: 0, bomb: false, select: -1, noclip: false, loadout: false, god: false, waiting: false };
 let seq = 0;
 function readCommand() {
 	const hit = code => input.tickPressed.has(code), clicked = input.tickClicked;
@@ -1396,7 +1401,7 @@ function readCommand() {
 		flare: clicked & 2 ? 2 : hit('KeyG') || hit('Numpad5') ? 1 : 0,
 		bomb: hit('NumLock'),
 		select: WEAPON_KEYS.findLastIndex(hit),
-		noclip, loadout: debugOn() && hit('KeyL'),
+		noclip, god, loadout: debugOn() && hit('KeyL'),
 		respawn: game.state === 'dead' && dead.back,
 	};
 	input.endTick();
@@ -1407,7 +1412,7 @@ function readCommand() {
 // what's drawn, the HUD.
 function view(dt) {
 	sfx.listener = player.position;
-	effects.update(dt);
+	effects.update(dt, camera.position);
 	trails.update(dt, effects.tracked, camera);
 	// Light given off by robots (lighting) and powerups (light), from the data.
 	glowing = [];
@@ -1427,10 +1432,14 @@ function view(dt) {
 	if (debugOn()) logWhere();
 	// One portal walk a frame: what the camera sees goes on the map, and
 	// only robots and door sides there are drawn.
-	const vis = game.state === 'playing' || game.state === 'exiting' || game.state === 'mineBlast' ? visibleSegments() : null;
+	const vis = game.state === 'playing' || game.state === 'dead' || game.state === 'exiting' || game.state === 'mineBlast' ? visibleSegments() : null;
 	if (vis) automap.see(vis);
 	cullRobots(vis);
 	doors.cull(vis);
+	// Lights just out of sight still light the haze: around a corner, not behind a door.
+	const lit = vis && new Set(vis);
+	if (vis) for (const s of vis) walkOnce(s, n => lit.add(n));
+	bloom.haze.update(dt, effects.dynamicLights(), lit, level, camera, scene.fog.density);
 
 	headlight.intensity = player.alive ? HEADLIGHT.power : HEADLIGHT.dead; // dims only once the ship is destroyed
 	hud.update(dt, game);
@@ -1465,7 +1474,7 @@ frame();
 // Handy for poking at things from the dev console.
 Object.defineProperties(game, {
 	level: { get: () => level }, world: { get: () => world }, doors: { get: () => doors },
-	scene: { value: scene }, renderer: { value: renderer }, bloom: { value: bloom }, headlight: { value: Object.assign(HEADLIGHT, { light: headlight }) }, hitboxes: { value: hitboxes }, automap: { get: () => automap },
+	scene: { value: scene }, renderer: { value: renderer }, bloom: { value: bloom }, haze: { value: bloom.haze }, headlight: { value: Object.assign(HEADLIGHT, { light: headlight }) }, hitboxes: { value: hitboxes }, automap: { get: () => automap },
 	setAutomap: { value: setAutomap }, sfx: { value: sfx }, wallEffects: { get: () => wallEffects }, pickups: { get: () => pickups }, matcens: { get: () => matcens }, dynamicLighting: { value: dynamicLighting },
 	settings: { value: settings },
 	start: { value: () => { testing = true; setState('loading'); newRun(); } }, // offline, the level picked (settings), with no pointer lock (automated tests)
