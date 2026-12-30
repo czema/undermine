@@ -129,11 +129,17 @@ varying vec2 vOvlUv;`)
 			// The headlight's highlight, by the normal map's alpha (255 matte, less
 			// is shinier: stronger and sharper). Not the moving lights': theirs
 			// would slide over the walls. (directLight: the headlight, the only one.)
+			// SHINY (decals.js), how strong: by the colour's own alpha instead.
 			.replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
-	#ifdef USE_NORMALMAP
-		float shine = 1.0 - texture2D( normalMap, vNormalMapUv ).a;
+	#if defined( USE_NORMALMAP ) || defined( SHINY )
+		#ifdef SHINY
+			float shine = 1.0 - diffuseColor.a * texel.a;
+		#else
+			float shine = 1.0 - texture2D( normalMap, vNormalMapUv ).a;
+			#define SHINY 0.125
+		#endif
 		float facing = saturate( dot( normal, normalize( directLight.direction + geometryViewDir ) ) );
-		reflectedLight.directSpecular += directLight.color * ( 0.125 * shine * pow( facing, 8.0 + 40.0 * shine ) * ( 1.0 - ovlA ) );
+		reflectedLight.directSpecular += directLight.color * ( SHINY * shine * pow( facing, 8.0 + 40.0 * shine ) * ( 1.0 - ovlA ) );
 	#endif`)
 			.replace('vec3 outgoingLight = reflectedLight.directDiffuse', 'vec3 outgoingLight = reflectedLight.directSpecular + reflectedLight.directDiffuse')
 			.replace('#include <aomap_fragment>', `

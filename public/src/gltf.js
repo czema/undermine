@@ -52,6 +52,7 @@ export async function loadGltf(path) {
 		const mat = new THREE.MeshLambertMaterial({ name: m.name || '' });
 		if (pbr.baseColorTexture) mat.map = textures[pbr.baseColorTexture.index];
 		if (pbr.baseColorFactor) mat.color.setRGB(...pbr.baseColorFactor.slice(0, 3)); // linear, as glTF stores it
+		mat.userData.alpha = pbr.baseColorFactor?.[3] ?? 1; // (decals.js: how matte)
 		if (m.alphaMode === 'MASK') mat.alphaTest = m.alphaCutoff ?? 0.5;
 		if (m.doubleSided) mat.side = THREE.DoubleSide;
 		return mat;
