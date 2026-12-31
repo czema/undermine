@@ -372,7 +372,9 @@ export class Editor {
 			if (axis >= 0) {
 				const pivot = this._pivot(), a = this._axes()[axis], from = this._along(e, pivot, a);
 				const entity = this.level.entities[this.sel.entity], how = entity ? 'move' : e.altKey ? 'turn' : e.ctrlKey ? 'stretch' : 'move';
-				if (from !== null) this.drag = { pivot, a, from, by: 0, verts: this._moving(), entity, how, long: Math.hypot(...sub(this.tips[axis], pivot)) };
+				// (inside: what's in the picked segments goes with them when they're moved)
+				const inside = this.mode === 'segment' && !entity ? Object.entries(this.level.entities).filter(([, x]) => this.sel.sides.some(s => s[0] === x.segment)) : [];
+				if (from !== null) this.drag = { pivot, a, from, by: 0, verts: this._moving(), entity, inside, how, long: Math.hypot(...sub(this.tips[axis], pivot)) };
 				return;
 			}
 			this._click(this.pick(e, e.altKey), e);
@@ -477,7 +479,10 @@ export class Editor {
 		else if (g.entity) {
 			const at = add(g.entity.at, delta), seg = this.compiled.segmentAt(...at);
 			this.draft.set('entities', this.sel.entity, { ...g.entity, at, segment: seg < 0 ? g.entity.segment : this.compiled.segments[seg].key });
-		} else ops.moveVertices(this.draft, g.verts, delta);
+		} else {
+			ops.moveVertices(this.draft, g.verts, delta);
+			for (const [id, x] of g.inside) this.draft.set('entities', id, { ...x, at: add(x.at, delta) });
+		}
 		this.show(false);
 	}
 
