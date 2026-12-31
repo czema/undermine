@@ -202,6 +202,21 @@ export function join(d, a, b) {
 	return L.last;
 }
 
+// Every two walls (of two segments) with their corners at the same places
+// (to a twentieth of a unit) made one opening: segments extruded side by
+// side are a room. Returns how many.
+export function joinTouching(d) {
+	const L = d.level, at = portalsBySide(L), by = new Map();
+	for (const id of Object.keys(L.segments)) for (let k = 0; k < 6; k++) {
+		if (at.has(`${id}/${k}`)) continue;
+		const key = sidePoints(L, id, k).map(p => p.map(x => Math.round(x * 20)).join()).sort().join(';');
+		by.set(key, [...by.get(key) ?? [], [Number(id), k]]);
+	}
+	let made = 0;
+	for (const pair of by.values()) if (pair.length === 2 && join(d, ...pair) !== null) made++;
+	return made;
+}
+
 // What's left pointing at segments or portals that are gone: events, and the fog's entrances.
 function dropRefs(d, segs, portals) {
 	const L = d.level;

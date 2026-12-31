@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { compileLevel } from '../public/src/compile.js';
 import { stringify, opened, portalsBySide } from '../public/src/level.js';
-import { Draft, newLevel, extrude, bridge, join, deleteSegments, disconnect, setBarrier, setExit, paint, mapUv, UV, setLight, moveVertices, turnVertices, stretchVertices, addEntity, check, sidePoints, outward } from '../public/src/edit/ops.js';
+import { Draft, newLevel, extrude, bridge, join, joinTouching, deleteSegments, disconnect, setBarrier, setExit, paint, mapUv, UV, setLight, moveVertices, turnVertices, stretchVertices, addEntity, check, sidePoints, outward } from '../public/src/edit/ops.js';
 
 const clean = (level, what) => {
 	const c = compileLevel(opened(JSON.parse(stringify(level)))); // (as it would be read back)
@@ -124,6 +124,18 @@ c = compileLevel(level);
 assert.equal(level.entities[robot], undefined, 'the robot went with its segment');
 assert.ok(!Object.values(level.portals).some(p => [p.a, p.b].some(e => e?.[0] === second)));
 assert.equal(c.walls.filter(w => w.segment === 0).length, 6, 'the first is closed again');
+
+// Walls that touch, corner on corner, joined all at once: four segments in a square are a room.
+{
+	const square = newLevel('Square'), q = new Draft(square), a = Number(Object.keys(square.segments)[0]);
+	const b = extrude(q, [a, 0], 20), across = extrude(q, [extrude(q, [a, 4], 20), 0], 20);
+	assert.equal(joinTouching(q), 1);
+	q.commit('join touching');
+	const made = clean(square, 'a square');
+	assert.deepEqual([b, across].map(s => made.segments[made.segmentIndex.get(s)].neighbors.filter(n => n >= 0).length), [2, 2]);
+	assert.equal(made.walls.length, 4 * 4);
+	assert.equal(joinTouching(q), 0);
+}
 
 // All of it taken back, then made again.
 const after = kept();

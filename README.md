@@ -344,8 +344,10 @@ with no file yet starts a new level: one segment, with the ship's start.
   the picture catches up when it's let go.
 - X extrudes the picked walls into new segments, their textures carrying on;
   B bridges two picked walls with a new segment; J joins two walls into one
-  opening (the second's corners move to the first's); U closes an opening up;
-  Del deletes the picked segments, or the picked entity.
+  opening (the second's corners move to the first's), Shift+J every two walls
+  that touch, corner on corner (segments extruded side by side become a
+  room); U closes an opening up; Del deletes the picked segments, or the
+  picked entity.
 - T puts the chosen texture on the picked sides (as the side's own, or laid
   over it) and G takes the picked side's. The panel lists the textures (find
   them by name) and has the side's texture coordinates (fit, turn, flip,

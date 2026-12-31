@@ -9,7 +9,7 @@
 //   click             pick (Shift: more; Alt: an opening, not the wall behind)
 //   1 2 3 4           what a click picks: sides, segments, points; or paints
 //   drag an arrow     move what's picked, by the grid (Alt: turn it about the arrow; Ctrl: stretch it along the arrow)
-//   X  extrude        B  bridge two walls     J  join two walls     U  close an opening
+//   X  extrude        B  bridge two walls     J  join two walls (Shift: all that touch)     U  close an opening
 //   T  texture it     G  take its texture     Del  delete           F  fly to it
 //   Ctrl+Z / Y        undo / redo             Ctrl+S  save          P  play (Shift: from here)
 //   Ctrl+A            pick everything (of what a click picks)
@@ -408,7 +408,7 @@ export class Editor {
 			if (n >= 0) { this.mode = MODES[n]; this.show(); }
 			else if (key === 'KeyX') this.extrude();
 			else if (key === 'KeyB') this.link(ops.bridge, 'bridge');
-			else if (key === 'KeyJ') this.link(ops.join, 'join');
+			else if (key === 'KeyJ') { if (e.shiftKey) this.joinAll(); else this.link(ops.join, 'join'); }
 			else if (key === 'KeyU') this.close();
 			else if (key === 'KeyT') this.paint(this.texture);
 			else if (key === 'KeyG') this.take();
@@ -498,6 +498,12 @@ export class Editor {
 		if (made === null) return this.say(`${label}: pick two walls, of two segments (Shift+click the second)`);
 		this.sel.sides = [];
 		this.done(label);
+	}
+	joinAll() {
+		const made = ops.joinTouching(this.draft);
+		if (!made) return this.say('no two walls touch, corner on corner');
+		this.sel.sides = [];
+		this.done(`join ${made} touching`);
 	}
 	close() {
 		const at = portalsBySide(this.level), ids = new Set(this.sel.sides.map(a => at.get(a.join('/'))).filter(id => id !== undefined));
@@ -635,7 +641,7 @@ export class Editor {
 			out.push(`<h3>SEGMENT ${seg}${s.sides.length > 1 ? ` <small>and ${s.sides.length - 1} more picked</small>` : ''}</h3>`,
 				`<label>Kind ${pickOf('kind', [['', 'plain'], ['energy', 'energy centre'], ['reactor', 'reactor'], ['matcen', 'robot maker']], S.kind)}${S.kind === 'matcen' ? ` robots ${num('robots', (S.robots ?? []).join(' '))}` : ''}</label>`,
 				`<label>Full of ${pickOf('fill', [['', 'nothing'], ...Object.keys(ROCK).map(r => [r, r])], S.fill)}</label>`,
-				'<div><button data-act="extrude" title="X">EXTRUDE</button><button data-act="bridge" title="B">BRIDGE</button><button data-act="join" title="J">JOIN</button><button data-act="remove" title="Del">DELETE</button></div>',
+				'<div><button data-act="extrude" title="X">EXTRUDE</button><button data-act="bridge" title="B">BRIDGE</button><button data-act="join" title="J">JOIN</button><button data-act="joinAll" title="Shift+J: every two walls that touch">JOIN ALL</button><button data-act="remove" title="Del">DELETE</button></div>',
 				`<h3>SIDE ${k} <small>${SIDE_NAMES[k]}</small></h3>`);
 			if (side) out.push(`<div>${esc(side.layers[0].m)}${side.layers[1] ? ` + ${esc(side.layers[1].m)} <button data-act="overlayOff">OFF</button>` : ''}</div>`,
 				`<label>Light ${num('light', Math.round(side.light.reduce((a, x) => a + x) / 4 * 100) / 100)} <small>0 to 1, ${L.settings.baked ? 'less' : 'besides'} the ${this.app.lighting.lists[this.compiled.segmentIndex.get(seg)]?.length ?? 0} lights that fall here</small></label>`,
@@ -683,6 +689,7 @@ export class Editor {
 		else if (act === 'extrude') this.extrude();
 		else if (act === 'bridge') this.link(ops.bridge, 'bridge');
 		else if (act === 'join') this.link(ops.join, 'join');
+		else if (act === 'joinAll') this.joinAll();
 		else if (act === 'close') this.close();
 		else if (act === 'remove') this.remove();
 		else if (act === 'face') this.face();
