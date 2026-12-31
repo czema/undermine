@@ -13,7 +13,8 @@
 //   vertices  id -> [x, y, z]
 //   segments  id -> { v: its 8 corners (vertex ids; SIDE_VERTS says which are each side's),
 //               sides: 6 of { layers: [{ m: texture, uv: [[u, v] x 4] }, the overlay's the same],
-//                 light: [at each corner: what it has besides its lights' (lights.js)], noise: { amplitude, frequency } instead of
+//                 light: [at each corner: what it has besides its lights' (lights.js)], lamp: its
+//                 glowing texture's light, times this (0: it gives none), noise: { amplitude, frequency } instead of
 //                 its texture's (null: none) }, or null where nothing is ever drawn (an opening),
 //               kind: 'energy' | 'reactor' | 'matcen', robots: [the robot ids a matcen makes],
 //               fill: the rock it's full of till it's blasted (its texture: rock.js ROCK) }

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 const THREE = await import('three');
 const { compileLevel } = await import('../public/src/compile.js');
 const { opened, stringify, portalsBySide } = await import('../public/src/level.js');
-const { Draft, newLevel, extrude, setBarrier, addEntity, segmentCenter, outward } = await import('../public/src/edit/ops.js');
+const { Draft, newLevel, extrude, setBarrier, addEntity, segmentCenter, outward, paint, setLamp } = await import('../public/src/edit/ops.js');
 const { Lighting } = await import('../public/src/lights.js');
 
 let failures = 0;
@@ -29,6 +29,7 @@ function lit(change) {
 	change(draft, copy);
 	const c = compileLevel(copy), L = new Lighting();
 	assert.deepEqual(c.warnings, []);
+	for (const w of c.walls) w.glow = w.texture === 'ceil002' ? 0.9 : 0; // (as the game's data says: data.js)
 	L.load(c);
 	const at = id => c.segmentIndex.get(id);
 	// The light map's values for segment `id`'s walls: [r, g, b] at each point.
@@ -104,6 +105,18 @@ test('rock: none through it till it goes; a moving light reaches its faces', () 
 	L.blocked = () => false;
 	L.doors();
 	assert.ok(has(C) && has(D));
+});
+
+test('a glowing wall is a light, out from it; as strong as its side and the level say', () => {
+	const lamp = lit(d => paint(d, [[B, 1]], 'ceil002'));
+	assert.equal(lamp.L.lights.length, 1);
+	const [l] = lamp.L.lights, mid = lamp.c.segments[lamp.at(B)].center;
+	assert.ok(l.wall && l.segment === lamp.at(B));
+	assert.deepEqual(l.at.map(Math.round), [mid[0], mid[1] + 5, mid[2]], '5 units under the ceiling');
+	assert.ok(lamp.has(A) && lamp.has(C));
+	assert.equal(lit(d => { paint(d, [[B, 1]], 'ceil002'); setLamp(d, [[B, 1]], 0); }).L.lights.length, 0);
+	const twice = lit((d, copy) => { paint(d, [[B, 1]], 'ceil002'); setLamp(d, [[B, 1]], 0.5); copy.settings.lamps = 4; });
+	assert.ok(Math.abs(twice.L.lights[0].color[0] / l.color[0] - 2) < 1e-9);
 });
 
 test('a converted level keeps what its lights do not account for', () => {

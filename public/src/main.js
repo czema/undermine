@@ -326,7 +326,7 @@ async function startEditor() {
 	const { Editor } = await import('./edit/editor.js');
 	let warmed = false;
 	editor = new Editor({
-		scene, camera, renderer, input, room, game, sfx, setRoute, setState,
+		scene, camera, renderer, input, room, game, sfx, lighting, setRoute, setState,
 		async build(name) {
 			loading = true;
 			game.depth = 1;

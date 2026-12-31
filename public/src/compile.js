@@ -86,7 +86,7 @@ export function compileLevel(doc) {
 			const texture = base?.m ?? null, overlay = over && uvs ? { overlay: over.m, ovlUvs } : {};
 			if (s.neighbors[k] >= 0) { openings.set(s.id * 6 + k, { segment: s.id, dir: k, corners, uvs, light, texture, ...overlay }); continue; }
 			// Material: light panels (brig* textures) are drawn unlit.
-			const wall = { segment: s.id, dir: k, corners, uvs, light, material: /^brig([0-9_#]|$)/.test(texture || '') ? 'light' : 'wall', texture, noise: side?.noise, ...overlay };
+			const wall = { segment: s.id, dir: k, corners, uvs, light, material: /^brig([0-9_#]|$)/.test(texture || '') ? 'light' : 'wall', texture, noise: side?.noise, lamp: side?.lamp, ...overlay };
 			// The mine's exit (the end of the exit corridor) is drawn black.
 			if (exits.has(s.id * 6 + k)) Object.assign(wall, { material: 'exit', texture: null, overlay: undefined, ovlUvs: undefined });
 			walls.push(wall);

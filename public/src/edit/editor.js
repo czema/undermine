@@ -558,6 +558,7 @@ export class Editor {
 			if (e.start && !on) list.push(...star(e.at, 2, 0x60ff90));
 			if (e.light) list.push(...star(e.at, 1.5, e.light.color));
 		}
+		for (const l of this.app.lighting.lights) if (l.wall) list.push(...star(l.at, 1, _c.setRGB(...l.color.map(x => x / Math.max(...l.color))).getHex())); // (the lights its glowing walls make)
 		setLines(this.marks, list);
 		this._say();
 		if (panel) this._forms();
@@ -616,7 +617,8 @@ export class Editor {
 				'<div><button data-act="extrude" title="X">EXTRUDE</button><button data-act="bridge" title="B">BRIDGE</button><button data-act="join" title="J">JOIN</button><button data-act="remove" title="Del">DELETE</button></div>',
 				`<h3>SIDE ${k} <small>${SIDE_NAMES[k]}</small></h3>`);
 			if (side) out.push(`<div>${esc(side.layers[0].m)}${side.layers[1] ? ` + ${esc(side.layers[1].m)} <button data-act="overlayOff">OFF</button>` : ''}</div>`,
-				`<label>Light ${num('light', Math.round(side.light.reduce((a, x) => a + x) / 4 * 100) / 100)} <small>0 to 1</small></label>`,
+				`<label>Light ${num('light', Math.round(side.light.reduce((a, x) => a + x) / 4 * 100) / 100)} <small>0 to 1, besides the ${this.app.lighting.lists[this.compiled.segmentIndex.get(seg)]?.length ?? 0} lights that fall here</small></label>`,
+				...side.layers.some(l => this.textures.byName.get(l?.m)?.lighting > 0) ? [`<label>Its texture's light x ${num('lamp', side.lamp ?? 1)}</label>`] : [],
 				`<div>${[['fit', 'FIT'], ['whole', 'WHOLE'], ['turn', 'TURN'], ['flip', 'FLIP'], ['half', '&times;2'], ['double', '&divide;2'], ['left', '&larr;'], ['right', '&rarr;'], ['up', '&uarr;'], ['down', '&darr;']].map(([a, t]) => `<button data-act="uv" data-arg="${a}">${t}</button>`).join('')}</div>`);
 			if (!p || p.exit) out.push(box('exit', 'The mine\'s exit (drawn black)', !!p?.exit));
 			if (p && !p.exit) {
@@ -699,6 +701,7 @@ export class Editor {
 		else if (field === 'kind' || field === 'fill') for (const seg of segs) d.set('segments', seg, tidy({ ...L.segments[seg], [field]: value }));
 		else if (field === 'robots') for (const seg of segs) d.set('segments', seg, { ...L.segments[seg], robots: value.split(/[ ,]+/).filter(Boolean).map(Number).filter(Number.isInteger) });
 		else if (field === 'light') { if (n >= 0 && n <= 1) ops.setLight(d, s.sides, n); }
+		else if (field === 'lamp') { if (n >= 0) ops.setLamp(d, s.sides, n); }
 		else if (field === 'exit') ops.setExit(d, c, value);
 		else if (field === 'barrier') barrier({ type: value });
 		else if (field === 'clip' || field === 'hp') barrier({ [field]: n });

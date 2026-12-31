@@ -100,8 +100,8 @@ const uniforms = {
 export function lightShader(shader) {
 	Object.assign(shader.uniforms, uniforms);
 	shader.vertexShader = shader.vertexShader
-		.replace('#include <common>', '#include <common>\nattribute vec3 face;\nattribute vec2 lm;\nattribute float seg;\nvarying vec3 vFace;\nvarying vec2 vLm;\nflat varying int vSeg;')
-		.replace('#include <project_vertex>', '#include <project_vertex>\nvFace = normalMatrix * face;\nvLm = lm;\nvSeg = int( seg );');
+		.replace('#include <common>', '#include <common>\nattribute vec3 face;\nattribute vec2 lm;\nattribute float seg;\nvarying vec3 vFace;\nvarying vec2 vLm;\nvarying float vSeg;')
+		.replace('#include <project_vertex>', '#include <project_vertex>\nvFace = normalMatrix * face;\nvLm = lm;\nvSeg = seg;');
 	shader.fragmentShader = shader.fragmentShader
 		.replace('#include <lights_pars_begin>', `#include <lights_pars_begin>
 uniform highp usampler2D segBits; // each segment's: the moving lights that reach it, a bit each
@@ -113,13 +113,14 @@ uniform vec4 dynCol[${MOVING}];
 uniform float mapLight;
 varying vec3 vFace;
 varying vec2 vLm;
-flat varying int vSeg;
+varying float vSeg; // (the same at a quad's corners. Not flat: that costs a third of a millisecond a frame on integrated graphics)
 vec3 ownLight() { return texture2D( ownMap, vLm ).rgb; }
 vec3 movingLight( vec3 p, vec3 n, vec3 bump ) {
 	vec3 sum = vec3( 0.0 );
 	if ( dynCount == 0 ) return sum;
 	vec3 lean = ${BUMP.toFixed(2)} * ( bump - n );
-	uint bits = texelFetch( segBits, ivec2( vSeg & 255, vSeg >> 8 ), 0 ).r | dynAll;
+	int seg = int( vSeg + 0.5 );
+	uint bits = texelFetch( segBits, ivec2( seg & 255, seg >> 8 ), 0 ).r | dynAll;
 	for ( int i = 0; i < dynCount; i++ ) {
 		if ( ( bits >> i & 1u ) == 0u ) continue;
 		// One square root a light, as each costs every pixel: r = 1 / sqrt(d² + SOFT²)
@@ -224,11 +225,13 @@ function hue(name, texture) {
 	return c;
 }
 
-// The level's own lights: { at, segment, color (times power), range, decay }.
-// `named`: its textures (name -> texture), for their colours.
+// The level's own lights: { at, segment, color (times power), range, decay;
+// wall: it's a wall's }. `named`: its textures (name -> texture), for their
+// colours.
 export function levelLights(level, named = new Map()) {
-	const by = new Map(), scale = level.settings?.lamps ?? 1;
+	const by = new Map();
 	for (const w of level.walls) {
+		const scale = (level.settings?.lamps ?? 1) * (w.lamp ?? 1); // (the level's, and the side's own)
 		const glows = [[w.texture, w.glow], [w.overlay, w.overlayGlow]].filter(([name, glow]) => glow * scale > 0 && hue(name, named.get(name)));
 		if (!glows.length) continue;
 		const c = w.corners, long = (a, b) => apart(c[a], c[b]), size = (long(0, 1) + long(3, 2)) * (long(1, 2) + long(0, 3)) / 4 / 400;
@@ -243,7 +246,7 @@ export function levelLights(level, named = new Map()) {
 		}
 	}
 	const lights = [...by.values()].map(l => ({
-		at: l.at.map(x => x / l.power), segment: l.segment, color: l.color, decay: 2,
+		at: l.at.map(x => x / l.power), segment: l.segment, color: l.color, decay: 2, wall: true,
 		range: THREE.MathUtils.clamp(REACH * Math.sqrt(l.power), ...FAR),
 	}));
 	const c = new THREE.Color();

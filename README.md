@@ -319,7 +319,7 @@ until it opens. A side's own light (0 to 1 at each corner) is what it has
 besides. A level made from an `.rdl` has its lamps' light in its sides' light
 already (`baked` in its settings), so the game takes off what the lights
 account for. `lamps` in the settings makes the glowing textures' light
-stronger or weaker for the whole level.
+stronger or weaker for the whole level, `lamp` on a side for that side.
 
 ## The level editor
 
@@ -346,7 +346,8 @@ with no file yet starts a new level: one segment, with the ship's start.
 - T puts the chosen texture on the picked sides (as the side's own, or laid
   over it) and G takes the picked side's. The panel lists the textures (find
   them by name) and has the side's texture coordinates (fit, turn, flip,
-  scale, shift) and its light.
+  scale, shift), its light and, if its texture glows, how strong that is.
+  A small star marks each light the glowing walls make, in its colour.
 - The panel also has the segment's kind and the rock it's full of, an
   opening's barrier (door, blastable, illusion, closed: its animation, lock
   and key), the exit, what to place (the start, the reactor, hostages,

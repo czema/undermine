@@ -281,6 +281,14 @@ export function setLight(d, sides, light) {
 	}
 }
 
+// Sides' glowing textures give `lamp` times their light (1: as the texture says).
+export function setLamp(d, sides, lamp) {
+	for (const [seg, k] of sides) {
+		const S = d.level.segments[seg], { lamp: was, ...side } = S.sides[k] ?? {};
+		if (S.sides[k]) d.set('segments', seg, withSide(S, k, lamp === 1 ? side : { ...side, lamp }));
+	}
+}
+
 // A new entity (level.js): `what` ({ robot: { id: 3 } }, say) at `at`, in `segment`. Returns its id.
 export function addEntity(d, what, at, segment, facing = {}) {
 	d.set('entities', newId(d.level), { ...what, at: at.map(r4), ...facing, segment });
