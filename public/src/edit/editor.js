@@ -400,6 +400,7 @@ export class Editor {
 		addEventListener('keydown', e => {
 			if (!this.editing || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
 			const ctrl = e.ctrlKey || e.metaKey, key = e.code;
+			if (ctrl) this.app.input.keys.delete(key); // (Ctrl+S's S, let go after Ctrl, doesn't fly)
 			if (key === 'Escape') { if (this.drag) { this.draft.cancel(); this.drag = null; } else this.select(null); this.show(); return; }
 			if (ctrl && key === 'KeyS') { e.preventDefault(); this.save(); return; }
 			if (ctrl && key === 'KeyZ') { e.preventDefault(); this.undo(e.shiftKey); return; }
