@@ -354,6 +354,11 @@ with no file yet starts a new level: one segment, with the ship's start.
   bends, climbs, twists and narrows; ROOM builds a block of cells on it, so
   many across, up and out, all open to one another. Each is as long as
   "Extrude by" says.
+- "Corners rounded" (in the segment's panel) curves the picked segments'
+  corners, as a tube's, by that radius in units: the nearer half the
+  tunnel's width, the rounder. What's extruded or built from a rounded
+  segment is rounded too. The curve comes to a square corner beside a door,
+  a plain wall or a branch.
 - T puts the chosen texture on the picked sides (as the side's own, or laid
   over it) and G takes the picked side's. The panel lists the textures (find
   them by name) and has the side's texture coordinates (fit, turn, flip,
@@ -450,7 +455,7 @@ hostages are lost with the ship.
 | `src/doors.js` | Doors, blastable, illusion and closed walls, and triggers (see Levels). |
 | `src/walleffects.js` | Monitors that can be shot out, and effect sounds (fans). |
 | `src/decals.js` | Small models on walls (pipes, ladders, panels), only for looks: nothing collides with them. An overlay texture is made a marker by its entry in gamedata.json, `"decal": { "file": "models/pipe.gltf", "scale": 1 }`: a wall with it as its overlay gets the model instead, as many times as the image repeats there, turned as the overlay is (not on doors). On a deformed wall it lies loosely, straight for a few units at a time. Its colours' alpha is how matte they are (1 matte, less is shinier). With `"fit": true` (pipes) it runs from the middle of one edge of the wall to the middle of the opposite one, so pipes on walls side by side meet. In the model +y is the overlay's up, +z out of the wall, and the origin is on the wall. |
-| `src/noise.js` | Walls deformed by 3D simplex noise as the level loads, drawn and solid alike. A texture's entry in gamedata.json turns it on: `"noise": { "amplitude": 2, "frequency": 0.055 }` (about the farthest a point moves, mostly in or out, in units; how close the bumps are, about 1 / the units between them). A level side's own `noise` goes before it (`null`: none), for the editor to set. |
+| `src/noise.js` | Walls deformed by 3D simplex noise as the level loads, drawn and solid alike. A texture's entry in gamedata.json turns it on: `"noise": { "amplitude": 2, "frequency": 0.055 }` (about the farthest a point moves, mostly in or out, in units; how close the bumps are, about 1 / the units between them). A level side's own `noise` goes before it (`null`: none), for the editor to set. A segment's `round` (a radius, in units) rounds its corners first. |
 | `src/rock.js` | Blastable segments (solo only so far): a segment with a `fill` is full of that rock until it's blasted open. The rock (`ROCK`, by its texture) says what opens it: rock187 laser (9 bolts, 6 from a quad) and spreadfire (6), rock177 vulcan (20, a second's fire), rock254 plasma (6), rock131 fusion (2, and as much of the segment beyond). (In a `.rdl`: segments of type 2, the original's unused repair centre, with an illusion wall of the rock's texture on an opening of one of them; the converter gives each segment joined to it that rock.) Its walls can be any texture. A bolt does every such segment it touches. What's inside, a powerup say, shows as the rock wears past it |
 | `src/automap.js` | The automap. |
 | `src/gltf.js`, `src/hitboxes.js` | The glTF model reader, and the debug hitbox overlay. |

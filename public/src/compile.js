@@ -33,7 +33,7 @@ export function compileLevel(doc) {
 		const center = [0, 0, 0];
 		for (const c of uniq.values()) { center[0] += c[0]; center[1] += c[1]; center[2] += c[2]; }
 		center[0] /= uniq.size; center[1] /= uniq.size; center[2] /= uniq.size;
-		return { id, key, special: s.fill ? SEG_BLAST : s.kind || 0, fill: s.fill ?? null, neighbors: [-1, -1, -1, -1, -1, -1], center, corners: [...uniq.values()], sideCorners,
+		return { id, key, special: s.fill ? SEG_BLAST : s.kind || 0, fill: s.fill ?? null, round: s.round > 0 ? s.round : 0, neighbors: [-1, -1, -1, -1, -1, -1], center, corners: [...uniq.values()], sideCorners,
 			exit: -1 }; // exit: the side the mine's exit is on, -1 for none
 	});
 

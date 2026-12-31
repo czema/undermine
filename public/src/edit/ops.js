@@ -153,7 +153,7 @@ function grow(d, [seg, k], far, open = false) {
 		return { ...clone(side), layers: [{ m: side.layers[0].m, uv }], light: corner.map(({ c }) => side.light[SIDE_VERTS[j].indexOf(c)]) };
 	});
 	const id = newId(L);
-	d.set('segments', id, { v, sides });
+	d.set('segments', id, S.round ? { v, sides, round: S.round } : { v, sides }); // (a rounded tunnel goes on rounded)
 	d.set('portals', newId(L), { a: [seg, k], b: [id, k2] });
 	return id;
 }

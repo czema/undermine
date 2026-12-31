@@ -657,6 +657,7 @@ export class Editor {
 			out.push(`<h3>SEGMENT ${seg}${s.sides.length > 1 ? ` <small>and ${s.sides.length - 1} more picked</small>` : ''}</h3>`,
 				`<label>Kind ${pickOf('kind', [['', 'plain'], ['energy', 'energy centre'], ['reactor', 'reactor'], ['matcen', 'robot maker']], S.kind)}${S.kind === 'matcen' ? ` robots ${num('robots', (S.robots ?? []).join(' '))}` : ''}</label>`,
 				`<label>Full of ${pickOf('fill', [['', 'nothing'], ...Object.keys(ROCK).map(r => [r, r])], S.fill)}</label>`,
+				`<label>Corners rounded ${num('round', S.round ?? 0)} <small>the curve's radius, units (0: square)</small></label>`,
 				'<div><button data-act="extrude" title="X">EXTRUDE</button><button data-act="bridge" title="B">BRIDGE</button><button data-act="join" title="J">JOIN</button><button data-act="joinAll" title="Shift+J: every two walls that touch">JOIN ALL</button><button data-act="remove" title="Del">DELETE</button></div>',
 				`<div><button data-act="tunnel">TUNNEL</button> of ${num('gen.n', this.gen.n)} turning ${num('gen.yaw', this.gen.yaw)} up ${num('gen.pitch', this.gen.pitch)} rolling ${num('gen.roll', this.gen.roll)} <small>degrees each</small>, each x ${num('gen.scale', this.gen.scale)} <small>the size</small></div>`,
 				`<div><button data-act="room">ROOM</button> ${num('gen.w', this.gen.w)} by ${num('gen.h', this.gen.h)} <small>cells across,</small> ${num('gen.d', this.gen.d)} <small>out</small></div>`,
@@ -751,6 +752,7 @@ export class Editor {
 		else if (field === 'lamps') { if (n >= 0) d.set('settings', 'lamps', n); }
 		else if (field === 'baked') d.set('settings', 'baked', value || undefined);
 		else if (field === 'kind' || field === 'fill') for (const seg of segs) d.set('segments', seg, tidy({ ...L.segments[seg], [field]: value }));
+		else if (field === 'round') { if (n >= 0) for (const seg of segs) d.set('segments', seg, tidy({ ...L.segments[seg], round: n || undefined })); }
 		else if (field === 'robots') for (const seg of segs) d.set('segments', seg, { ...L.segments[seg], robots: value.split(/[ ,]+/).filter(Boolean).map(Number).filter(Number.isInteger) });
 		else if (field === 'light') { if (n >= 0 && n <= 1) ops.setLight(d, s.sides, n); }
 		else if (field === 'lamp') { if (n >= 0) ops.setLamp(d, s.sides, n); }

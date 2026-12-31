@@ -17,7 +17,8 @@
 //                 glowing texture's light, times this (0: it gives none), noise: { amplitude, frequency } instead of
 //                 its texture's (null: none) }, or null where nothing is ever drawn (an opening),
 //               kind: 'energy' | 'reactor' | 'matcen', robots: [the robot ids a matcen makes],
-//               fill: the rock it's full of till it's blasted (its texture: rock.js ROCK) }
+//               fill: the rock it's full of till it's blasted (its texture: rock.js ROCK),
+//               round: its corners rounded, the curve's radius in units (noise.js) }
 //   portals   id -> { a: [segment, side], b: [segment, side] }: the two are one opening, or
 //               { a, exit: true }: the mine's exit. With barrier: { type: 'door' | 'blastable' |
 //               'illusion' | 'closed' (doors.js), clip (gamedata.json wall_anims), hp, auto: it
