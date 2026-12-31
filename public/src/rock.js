@@ -51,8 +51,9 @@ export function rockKinds({ segments }) {
 
 export class Rocks {
 	// `named`: level textures by name.
-	constructor(level, world, named, { effects, sfx, headless }) {
-		Object.assign(this, { level, world, effects, sfx });
+	// lightOn(segment, p, n): the level's lights' light there (lights.js), where it's drawn.
+	constructor(level, world, named, { effects, sfx, headless, lightOn }) {
+		Object.assign(this, { level, world, effects, sfx, lightOn });
 		this.group = new THREE.Group();
 		this.list = [];
 		this.sides = [];    // every open side of each, TRIS triangles each from this.first
@@ -94,7 +95,7 @@ export class Rocks {
 			points.push({ at: across(ats, u, v), light: [across(la, u, v), across(lb, u, v) * (1 - DARKER)] });
 			if (i < GRID && j < GRID) squares.push([at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
 		}
-		return { r, k, points, squares, uvAt: at => [[1, w], [3, h]].map(([i, size]) => size * at.reduce((sum, x, a) => sum + (x - ats[0][a]) * (ats[i][a] - ats[0][a]), 0)) };
+		return { r, k, out: inward ? n.map(x => -x) : n, points, squares, uvAt: at => [[1, w], [3, h]].map(([i, size]) => size * at.reduce((sum, x, a) => sum + (x - ats[0][a]) * (ats[i][a] - ats[0][a]), 0)) };
 	}
 
 	// How far in rock `r` has worn from its side `k` (0 to 1), at `at`. How
@@ -180,13 +181,14 @@ export class Rocks {
 			// Each point where the rock left is: worn back from this side, and from those around it (or a thin wall of it would stay in front of them).
 			const points = s.points.map(({ at, light }) => {
 				const now = at.map((x, a) => { const [lo, hi] = AXES[a].map(k => this._depth(r, k, at)); return lo + Math.max(0, 1 - lo - hi) * x; });
-				return { corner: within(r.cube, now), uv: s.uvAt(now), light: lerp(...light, this._depth(r, s.k, at)) };
+				const corner = within(r.cube, now);
+				return { corner, uv: s.uvAt(now), light: lerp(...light, this._depth(r, s.k, at)), fill: shown && r.mesh ? this.lightOn?.(r.seg.neighbors[s.k], corner, s.out) : null };
 			});
 			s.squares.forEach((sq, q) => {
 				const c = sq.map(i => points[i].corner);
 				this.world.moveTriangle(first + q * 2, c[0], c[1], c[2]);
 				this.world.moveTriangle(first + q * 2 + 1, c[0], c[2], c[3]);
-				if (shown) quads.push({ corners: c, uvs: sq.map(i => points[i].uv), light: sq.map(i => points[i].light) });
+				if (shown) quads.push({ corners: c, uvs: sq.map(i => points[i].uv), light: sq.map(i => points[i].light), fill: sq.map(i => points[i].fill), segment: r.seg.id });
 				else for (const t of [0, 1]) this.world.setEnabled(first + q * 2 + t, false);
 			});
 		}

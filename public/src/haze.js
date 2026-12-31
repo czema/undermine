@@ -7,7 +7,7 @@
 // Nothing shades it, so a light would show through walls: only those in, or
 // one open side from, segments the camera sees count (update's `lit`).
 import * as THREE from 'three';
-import { merged } from './dynlight.js';
+import { merged } from './lights.js';
 
 const MOST = 8; // lights at once, the brightest as seen
 const STRENGTH = 0.0014; // how thick the haze is (while playing: game.haze.strength.value)

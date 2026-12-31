@@ -575,6 +575,7 @@ export class Editor {
 <div><button data-act="open">OPEN...</button><button data-act="rdl">READ .RDL...</button><input type="file" accept=".rdl" hidden></div>
 <label>Grid <select data-set="grid">${GRIDS.map(g => `<option value="${g}">${g || 'off'}</option>`).join('')}</select> Extrude by <input type="text" data-set="length"></label>
 <label><input type="checkbox" data-set="rock"> Rock shown in blastable segments</label>
+<label>Glowing textures' light x <input type="text" data-set="lamps"></label>
 <h3>PICK <small>(1 2 3 4)</small></h3>
 <div id="edModes">${MODES.map(m => `<button data-act="mode" data-arg="${m}">${m.toUpperCase()}</button>`).join('')}</div>
 <div id="edForms"></div>
@@ -634,6 +635,7 @@ export class Editor {
 		q('[data-set="grid"]').value = this.grid;
 		q('[data-set="length"]').value = this.length;
 		q('[data-set="rock"]').checked = this.rock;
+		q('[data-set="lamps"]').value = L.settings.lamps ?? 1;
 		for (const b of this.root.querySelectorAll('[data-act="mode"]')) b.classList.toggle('on', b.dataset.arg === this.mode);
 		for (const b of this.root.querySelectorAll('[data-act="layer"]')) b.classList.toggle('on', Number(b.dataset.arg) === this.layer);
 		for (const img of this.root.querySelectorAll('.tiles img.on')) img.classList.remove('on');
@@ -693,6 +695,7 @@ export class Editor {
 		else if (field === 'grid') { this.grid = n; return this.show(); }
 		else if (field === 'length') { if (n > 0) this.length = n; return this.show(); }
 		else if (field === 'rock') { this.rock = value; return this.rebuild(); }
+		else if (field === 'lamps') { if (n >= 0) d.set('settings', 'lamps', n); }
 		else if (field === 'kind' || field === 'fill') for (const seg of segs) d.set('segments', seg, tidy({ ...L.segments[seg], [field]: value }));
 		else if (field === 'robots') for (const seg of segs) d.set('segments', seg, { ...L.segments[seg], robots: value.split(/[ ,]+/).filter(Boolean).map(Number).filter(Number.isInteger) });
 		else if (field === 'light') { if (n >= 0 && n <= 1) ops.setLight(d, s.sides, n); }

@@ -211,6 +211,7 @@ function turned([u, v], rot) {
 // that are blastable rock (rock.js ROCK).
 export function rdlToLevel(rdl, { nameFor = id => String(id), rocks = new Set() } = {}) {
 	const level = emptyLevel(rdl.title || 'Untitled'), warnings = [];
+	level.settings.baked = true; // (its corners' light has its lamps' in it: lights.js)
 	const mirror = c => [-c[0], c[1], c[2]], round = x => Math.round(x * 1e4) / 1e4;
 	rdl.segments.forEach((seg, si) => {
 		for (const i of seg.v) level.vertices[i] ??= mirror(rdl.verts[i]);

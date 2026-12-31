@@ -3,7 +3,7 @@
 "version": 1,
 "name": "First Dig",
 "last": 1169,
-"settings": {"fog":{"regions":[{"entrances":[[90,4],[121,4]],"color":"#8a0606","density":0.01,"most":0.8}]}},
+"settings": {"fog":{"regions":[{"entrances":[[90,4],[121,4]],"color":"#8a0606","density":0.01,"most":0.8}]},"baked":true},
 "vertices": {
 "0": [-10,10,-10],
 "1": [-10,-10,-10],

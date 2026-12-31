@@ -47,7 +47,7 @@ const clamp = x => Math.min(1, Math.max(0, x));
 function onWalls(part, walls, foot, length, fit) {
 	const { position, normal, uv } = part.geometry.attributes, count = position.count;
 	const index = part.geometry.index?.array ?? Array.from({ length: count }, (_, i) => i);
-	const pos = [], nrm = [], uvs = [], col = [], idx = [], place = new THREE.Matrix4(), turn = new THREE.Matrix3();
+	const pos = [], nrm = [], uvs = [], col = [], seg = [], lm = [], idx = [], place = new THREE.Matrix4(), turn = new THREE.Matrix3();
 	for (const w of walls) {
 		const c = w.corners, mid = _p.fromArray(centroid(c)).clone();
 		_z.fromArray(faceNormal(c));
@@ -91,12 +91,14 @@ function onWalls(part, walls, foot, length, fit) {
 				nrm.push(..._p.fromBufferAttribute(normal, i).applyMatrix3(turn).normalize());
 				uvs.push(uv?.getX(i) ?? 0, uv?.getY(i) ?? 0);
 				col.push(...bakedLight(w.light ? mix(...w.light, u, v) : 0));
+				seg.push(w.segment);
+				lm.push(w.lm ? w.lm[0] + w.lm[2] * u : 0, w.lm ? w.lm[1] + w.lm[3] * v : 0);
 			}
 			for (const i of index) idx.push(base + i);
 		}
 	}
 	const geo = new THREE.BufferGeometry(), set = (name, list, n) => geo.setAttribute(name, new THREE.Float32BufferAttribute(list, n));
-	set('position', pos, 3); set('normal', nrm, 3); set('uv', uvs, 2); set('ovlUv', uvs, 2); set('color', col, 3);
+	set('position', pos, 3); set('normal', nrm, 3); set('uv', uvs, 2); set('ovlUv', uvs, 2); set('color', col, 3); set('seg', seg, 1); set('lm', lm, 2);
 	geo.setAttribute('face', geo.attributes.normal); // (its faces are lit by where they look, not where the wall does)
 	geo.setIndex(idx);
 	geo.computeBoundingSphere();

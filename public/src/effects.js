@@ -1,7 +1,7 @@
 // Explosions and sparks (particles.js), the vclips that stay sprites, played
 // once, and the dynamic lights of explosions and shots. The lights are only
 // data, { position, color, intensity, distance, decay } (dynamicLights()):
-// dynlight.js lights the level with them, per pixel. And the shocks of the
+// lights.js lights the level with them, per pixel. And the shocks of the
 // larger blasts, data too: distort.js bends the view by them.
 import * as THREE from 'three';
 import { glows } from './bloom.js';

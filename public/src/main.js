@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { toExit, downhill, centroid, faceNormal } from './levelutil.js';
-import { buildWorld, mapLight } from './world.js';
+import { buildWorld } from './world.js';
 import { buildDecals } from './decals.js';
 import { LevelFog } from './fog.js';
 import { loadGlowTexture, loadNamedTextures, updateAnimatedTextures, setCritical, trackAnimatedIn, animationFrames } from './textures.js';
@@ -10,7 +10,7 @@ import { Sfx, SOUND_COUNTDOWN_0 } from './audio.js';
 import { Effects } from './effects.js';
 import { Trails } from './trails.js';
 import { Bloom } from './bloom.js';
-import { DynamicLighting } from './dynlight.js';
+import { Lighting, mapLight } from './lights.js';
 import { Player, thrustInput, boosting } from './player.js';
 import { PRIMARIES, SECONDARIES } from './weapons.js';
 import { robotShots, shotModel, modelCopy, paintShip, cloakMaterial } from './enemies.js';
@@ -77,8 +77,8 @@ headlight.position.set(0, 0.5, HEADLIGHT.back);
 headlight.target.position.set(0, 0.5, 0);
 camera.add(headlight.target);
 camera.add(headlight);
-// The other dynamic lights light the level per pixel, in its own shaders (dynlight.js).
-const dynamicLighting = new DynamicLighting();
+// The other lights light the level in its own shaders (lights.js): its own from a light map, the moving ones per pixel.
+const lighting = new Lighting();
 let glowing = []; // robots and powerups giving off light, this frame (step)
 
 addEventListener('resize', () => {
@@ -114,7 +114,7 @@ const game = {
 // The game: offline it runs here, the page's ship flown in it by its pilot;
 // online it runs on the server, and this room holds what's drawn of it
 // (net/mirror.js).
-const room = new Room({ scene, effects, sfx, hud, glow }, { seed: game.seed, mirror: !!net, solo: !net });
+const room = new Room({ scene, effects, sfx, hud, glow, lightOn: (seg, p, n) => lighting.on(seg, p, n) }, { seed: game.seed, mirror: !!net, solo: !net });
 game.room = room; // (the HUD's clock and countdown)
 const pilot = net ? null : room.join(0, player);
 if (net) {
@@ -229,6 +229,7 @@ async function buildSector(name) {
 			...[...rockKinds(lvl).values()].map(k => k.texture),
 		].filter(Boolean));
 		if (debugOn() && named.size) console.info('level texture files:', [...named.keys()].join(', '));
+		lighting.load(lvl, named);
 		const built = buildWorld(lvl, named);
 		levelMeshes = built.meshes;
 		levelMeshes.add(await buildDecals(lvl));
@@ -237,7 +238,8 @@ async function buildSector(name) {
 		return { world: built.collision, named };
 	});
 	({ level, world, projectiles, pickups, enemies, doors, wallEffects, matcens } = room);
-	enemies.lightAt = (p, out) => dynamicLighting.lightAt(p, out);
+	enemies.lightAt = (p, out, seg) => lighting.lightAt(p, out, seg);
+	lighting.blocked = (s, k) => doors.blocksSight(s, k) || !!room.rocks?.blocksSight(s, k);
 	pickups.viewer = player;
 	if (automap) { setAutomap(false); automap.dispose(); }
 	automap = new Automap(level, doors, glow);
@@ -368,7 +370,7 @@ function editFrame(dt) {
 		bloom.haze.update(dt, effects.dynamicLights(), null, level, camera, levelFog.at);
 		bloom.distort.update(dt, null, camera);
 		updateAnimatedTextures(time);
-		dynamicLighting.update(effects.dynamicLights(), [], OBJECT_LIGHT_RANGE, camera);
+		lighting.update(effects.dynamicLights(), [], OBJECT_LIGHT_RANGE, camera);
 		draw();
 	}
 	input.endTick();
@@ -955,7 +957,7 @@ function frame(now) {
 	if (loading) renderer.clear();
 	else if (automap?.active) automap.render(renderer);
 	else {
-		dynamicLighting.update(effects.dynamicLights(), glowing, OBJECT_LIGHT_RANGE, camera);
+		lighting.update(effects.dynamicLights(), glowing, OBJECT_LIGHT_RANGE, camera);
 		draw();
 	}
 	input.endFrame();
@@ -1554,13 +1556,13 @@ function view(dt) {
 	// ship faces, out to LIGHT_REACH.
 	const open = openSegments(player.segment, LIGHT_REACH);
 	const inView = seg => open.has(seg);
-	for (const m of matcens.active()) glowing.push({ position: m.center, power: OBJECT_LIGHT * MATCEN_LIGHT, color: MATCEN_LIGHT_COLOR, visible: inView(m.segment) });
-	for (const e of enemies.list) if (!e.dead && e.def.lighting > 0) glowing.push({ position: e.position, power: OBJECT_LIGHT * e.def.lighting * (1 - e.cloak), color: ROBOT_LIGHT_COLOR, visible: inView(e.segment) });
+	for (const m of matcens.active()) glowing.push({ position: m.center, power: OBJECT_LIGHT * MATCEN_LIGHT, color: MATCEN_LIGHT_COLOR, visible: inView(m.segment), segment: m.segment });
+	for (const e of enemies.list) if (!e.dead && e.def.lighting > 0) glowing.push({ position: e.position, power: OBJECT_LIGHT * e.def.lighting * (1 - e.cloak), color: ROBOT_LIGHT_COLOR, visible: inView(e.segment), segment: e.segment });
 	for (const p of pickups.list) {
 		if (!(p.light > 0)) continue;
 		const at = p.object.position;
 		p.segment ??= level.segmentAt(at.x, at.y, at.z);
-		glowing.push({ position: at, power: OBJECT_LIGHT * p.light, color: POWERUP_LIGHT_COLOR, visible: inView(p.segment) });
+		glowing.push({ position: at, power: OBJECT_LIGHT * p.light, color: POWERUP_LIGHT_COLOR, visible: inView(p.segment), segment: p.segment });
 	}
 	if (debugOn()) logWhere();
 	// One portal walk a frame: what the camera sees goes on the map, and
@@ -1621,7 +1623,7 @@ frame();
 Object.defineProperties(game, {
 	level: { get: () => level }, world: { get: () => world }, doors: { get: () => doors },
 	scene: { value: scene }, renderer: { value: renderer }, bloom: { value: bloom }, haze: { value: bloom.haze }, distort: { value: bloom.distort }, headlight: { value: Object.assign(HEADLIGHT, { light: headlight }) }, hitboxes: { value: hitboxes }, automap: { get: () => automap },
-	setAutomap: { value: setAutomap }, sfx: { value: sfx }, wallEffects: { get: () => wallEffects }, pickups: { get: () => pickups }, matcens: { get: () => matcens }, dynamicLighting: { value: dynamicLighting },
+	setAutomap: { value: setAutomap }, sfx: { value: sfx }, wallEffects: { get: () => wallEffects }, pickups: { get: () => pickups }, matcens: { get: () => matcens }, lighting: { value: lighting },
 	settings: { value: settings },
 	start: { value: () => { testing = true; setState('loading'); newRun(); } }, // offline, the level picked (settings), with no pointer lock (automated tests)
 	net: { value: net }, room: { value: room }, editor: { get: () => editor },

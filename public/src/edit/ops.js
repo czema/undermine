@@ -109,7 +109,7 @@ export function newLevel(name, size = 20, texture = 'rock001') {
 	const v = CUBE.map(p => { level.vertices[newId(level)] = mul(p, size / 2); return level.last; });
 	const seg = newId(level);
 	level.segments[seg] = { v, sides: Array(6).fill(null) };
-	level.segments[seg].sides = SIDE_VERTS.map((_, k) => ({ layers: [{ m: texture, uv: fitUv(level, seg, k) }], light: [0.5, 0.5, 0.5, 0.5] }));
+	level.segments[seg].sides = SIDE_VERTS.map((_, k) => ({ layers: [{ m: texture, uv: fitUv(level, seg, k) }], light: [0.25, 0.25, 0.25, 0.25] }));
 	level.entities[newId(level)] = { start: {}, at: [0, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], segment: seg };
 	return level;
 }

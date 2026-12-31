@@ -7,11 +7,13 @@
 // handed, y up; a texture is usually 20 units across; UVs run down the image.
 //
 //   name      its title (the file's first lines hold it: data.js levelTitle)
-//   settings  { fog: { color, density, most, regions: [{ entrances: [[segment, side]], color, density, most }] } } (fog.js)
+//   settings  { fog: { color, density, most, regions: [{ entrances: [[segment, side]], color, density, most }] } (fog.js),
+//               lamps: the light its glowing textures give off, times this (1 if not given), baked: its sides'
+//               light has the lamps' in it already (one made from an .rdl) } (lights.js)
 //   vertices  id -> [x, y, z]
 //   segments  id -> { v: its 8 corners (vertex ids; SIDE_VERTS says which are each side's),
 //               sides: 6 of { layers: [{ m: texture, uv: [[u, v] x 4] }, the overlay's the same],
-//                 light: [the level's own, at each corner], noise: { amplitude, frequency } instead of
+//                 light: [at each corner: what it has besides its lights' (lights.js)], noise: { amplitude, frequency } instead of
 //                 its texture's (null: none) }, or null where nothing is ever drawn (an opening),
 //               kind: 'energy' | 'reactor' | 'matcen', robots: [the robot ids a matcen makes],
 //               fill: the rock it's full of till it's blasted (its texture: rock.js ROCK) }
@@ -22,6 +24,7 @@
 //               { locked, keys: ['blue'], hidden: not drawn from there } }. It's drawn with its sides' layers.
 //   entities  id -> { at, up, forward, segment (where it goes if `at` is in none), and what it is:
 //               start: {} (the first is the ship's) | reactor: {} | hostage: { size } | powerup: { id } |
+//               light: { color: '#ffd9a0', power, range: units } (lights.js) |
 //               robot: { id, behavior: 'still' | 'normal' | 'run' | 'station', station: segment,
 //               contains: { type: 'powerup' | 'robot', id, count } } }
 //   events    id -> { on: 'side', side: [segment, side] (a ship flies out through it, or shoots it),

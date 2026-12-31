@@ -247,8 +247,9 @@ A level is named by its path under `assets/missions` without `.level.json`
 A level keeps its records under ids that stay their own: vertices; segments
 (8 corners each, 6 sides with their texture layers, UVs and light); portals
 (two sides that are one opening, with a barrier if there's a door or the like;
-the exit); entities (the start, robots, powerups, hostages, the reactor);
-events (what a side or the reactor sets off) and settings (fog).
+the exit); entities (the start, robots, powerups, hostages, the reactor,
+lights); events (what a side or the reactor sets off) and settings (fog, how
+strong the glowing textures' light is).
 `src/compile.js` makes the level the game runs from it.
 
 The old levels (`.rdl`, built in DEVIL and the like) are made into these by
@@ -311,6 +312,15 @@ The compiler (`src/compile.js`) handles the rest:
 - **The start:** if your start position is within 3 units of a segment
   boundary, it moves to that segment's center.
 
+A level is lit by its lights (`src/lights.js`): every wall whose texture
+gives off light (`lighting` in `gamedata.json`) and every light placed in it,
+each falling in the segments it can see into, so a shut door keeps it out
+until it opens. A side's own light (0 to 1 at each corner) is what it has
+besides. A level made from an `.rdl` has its lamps' light in its sides' light
+already (`baked` in its settings), so the game takes off what the lights
+account for. `lamps` in the settings makes the glowing textures' light
+stronger or weaker for the whole level.
+
 ## The level editor
 
 `#edit&level=undermine/level01` opens that level in the editor; the setup
@@ -341,7 +351,8 @@ with no file yet starts a new level: one segment, with the ship's start.
   opening's barrier (door, blastable, illusion, closed: its animation, lock
   and key), the exit, what to place (the start, the reactor, hostages,
   robots, powerups, lights: R turns the picked one to face as the camera
-  does), and what's wrong with the level (click one to go there).
+  does), how strong the glowing textures' light is, and what's wrong with the
+  level (click one to go there).
 - Ctrl+Z and Ctrl+Y undo and redo, a step at a time. F flies to what's
   picked, H to the start.
 - P plays the level as it is, from its start (Shift+P: from where the camera
@@ -406,7 +417,7 @@ hostages are lost with the ship.
 | `src/edit/editor.js` | The level editor (`#edit`): its camera, picking, the arrows, the panel, saving and play. Loaded only there. |
 | `src/levelutil.js` | Seeded random numbers, segment path distances (BFS) and the step down them, powerup kinds, face geometry. Pure JS. |
 | `src/collision.js` | Static-world collision. A spatial hash of triangles, sphere sliding (`moveSphere`), and raycasts (`raycast`, `lineClear`); `levelCollision` builds it for a level. Pure JS. |
-| `src/world.js` | Builds the render meshes and collision from a level, with the one material walls and doors share (`levelMaterial`): editor light per vertex, overlays in the same pass. |
+| `src/world.js` | Builds the render meshes and collision from a level, with the one material walls and doors share (`levelMaterial`): the level's own light per vertex and from the light map, overlays in the same pass. |
 | `src/player.js` | Ship flight: quaternion rotation, inertia, and wall slide/bounce. Turning is per frame (`turn`); flight is per step, from the step's command (`update`). |
 | `src/weapons.js` | Projectiles for both sides. Each step tests the swept path against walls and target spheres. Also the player's arsenal, run from the step's command. |
 | `src/enemies.js` | Robot models, AI, and pickups. Robots fight when they can see you. Otherwise each acts on its behaviour from the level (still, normal, run or station), finding its way along the segment graph. |
@@ -419,7 +430,7 @@ hostages are lost with the ship.
 | `src/fog.js` | A level's own fog, from its settings (levels without have the usual fog): `"fog": { "color": "#131f30", "density": 0.015, "most": 0.5 }` for the whole level (how fast it thickens with distance, and how much it hides far away, 1 being everything), and in it `"regions"`, each with its own colour, density and most, and its `entrances`, as `[segment, side]`: the side to pass through, of the segment before it. The region is everything they lead into, so every way in must be listed (the console says if one is missing). The whole view has the fog of where the camera is, so put entrances where a winding tunnel hides each side from the other. |
 | `src/glowmask.js` | Robots' lights (eyes and the like), from a mask beside their texture: `rbot032_e.png`, white where it glows (one for all of an animation's frames: what's dark in a frame doesn't). Those pixels are at full brightness, bloom, and show through most of the fog. `GLOW_MASKS` in `src/robots.js` lists the textures that have one; `utils/make_glow_mask.py` makes a first version. |
 | `src/bloom.js` | Bloom: light spilling over from shots, explosions, trails and the level's lights. Each pixel's glow is in the off-screen picture's alpha; `glows()` marks a material. Its last pass tone maps what's brighter than the screen shows. |
-| `src/dynlight.js` | Dynamic lighting: those lights and glowing robots and powerups, added per pixel in the walls' and doors' shaders (no three.js lights). |
+| `src/lights.js` | Light on the level (no three.js lights but the headlight). The level's own lights: each wall whose texture glows and each light placed in it, falling in the segments it sees into through openings, not through shut doors. Their light on the walls is in a light map (7 x 7 points a wall) the walls' shader reads, worked out again where a door opens or shuts. The moving ones (explosions, shots, flares, glowing robots and powerups) are added per pixel, on the walls of the segments each reaches. |
 | `src/doors.js` | Doors, blastable, illusion and closed walls, and triggers (see Levels). |
 | `src/walleffects.js` | Monitors that can be shot out, and effect sounds (fans). |
 | `src/decals.js` | Small models on walls (pipes, ladders, panels), only for looks: nothing collides with them. An overlay texture is made a marker by its entry in gamedata.json, `"decal": { "file": "models/pipe.gltf", "scale": 1 }`: a wall with it as its overlay gets the model instead, as many times as the image repeats there, turned as the overlay is (not on doors). On a deformed wall it lies loosely, straight for a few units at a time. Its colours' alpha is how matte they are (1 matte, less is shinier). With `"fit": true` (pipes) it runs from the middle of one edge of the wall to the middle of the opposite one, so pipes on walls side by side meet. In the model +y is the overlay's up, +z out of the wall, and the origin is on the wall. |
@@ -447,6 +458,7 @@ node test/room.test.mjs
 node test/rock.test.mjs
 node test/noise.test.mjs
 node test/edit.test.mjs
+node test/lights.test.mjs
 node test/online.test.mjs
 ```
 
@@ -459,6 +471,11 @@ The edit test makes a level with the editor's operations (extrude, bridge,
 join, doors, textures, entities, delete): each must leave a level that
 compiles cleanly, and undo must put everything back. It also names any
 segment of any level file that's folded over.
+
+The lights test makes a level the same way and checks where a light falls:
+through openings but not a wall beside it, not round a corner or past its
+reach, not through a shut door or rock till it opens, and what the light map
+holds.
 
 The ship test flies a ship in Node from fixed commands, the way a server
 will: its top speeds, its turning, and the same commands flying the same path.

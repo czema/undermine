@@ -422,7 +422,7 @@ export class Enemies {
 		this.lastId = 0;
 		// On a server, nothing's drawn: debris, wrecks and the robots' looks are left out.
 		this.headless = false;
-		// (p, out Color) -> the dynamic light at p, set by main.js (dynlight.js's lightAt).
+		// (p, out Color, segment) -> the light at p, set by main.js (lights.js's lightAt).
 		this.lightAt = null;
 		// The ships' two laser guns, ship-relative (set by the room): robots see
 		// and shoot at a ship peeking round a corner by them (_clearTo).
@@ -715,7 +715,7 @@ export class Enemies {
 			const body = node.name === 'submodel_0';
 			this.scene.add(piece);
 			this.debris.push({
-				mesh: piece, hull, glow: hull.map(m => m.emissive.clone()), radius, def: e.def,
+				mesh: piece, hull, glow: hull.map(m => m.emissive.clone()), radius, def: e.def, segment: e.segment,
 				velocity: body ? new THREE.Vector3() : dir.multiplyScalar(rnd(DEBRIS_SPEED)).addScaledVector(e.velocity, DEBRIS_INHERIT),
 				axis: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize(),
 				spin: rnd(DEBRIS_SPIN) * (body ? BODY_SPIN : 1), life: rnd(DEBRIS_LIFE), normals: [], tris: [],
@@ -742,16 +742,16 @@ export class Enemies {
 				if (into < 0) d.velocity.addScaledVector(n, -2 * into).multiplyScalar(DEBRIS_BOUNCE);
 			}
 			d.mesh.quaternion.premultiply(_q.setFromAxisAngle(d.axis, d.spin * dt));
-			this._lightHull(d.hull, d.glow, p); // (as a robot is)
+			this._lightHull(d.hull, d.glow, p, d.segment); // (as a robot is, by the light where it was)
 		}
 	}
 
-	// A model's materials lit: their own glow, plus the dynamic light at `p`
-	// (explosions, shots, flares, other robots), one value for the whole
-	// model as in the original. Emissive is drawn with the texture
-	// (prepModel), so it lights the texture.
-	_lightHull(hull, glow, p) {
-		const lit = this.lightAt ? this.lightAt(p, _lit) : null;
+	// A model's materials lit: their own glow, plus the light at `p`, in
+	// segment `seg` (the level's lights there, explosions, shots, flares,
+	// other robots), one value for the whole model as in the original.
+	// Emissive is drawn with the texture (prepModel), so it lights the texture.
+	_lightHull(hull, glow, p, seg) {
+		const lit = this.lightAt ? this.lightAt(p, _lit, seg) : null;
 		if (lit) { lit.r = Math.min(1, lit.r); lit.g = Math.min(1, lit.g); lit.b = Math.min(1, lit.b); }
 		hull.forEach((m, k) => {
 			m.emissive.copy(glow[k]);
@@ -1244,7 +1244,7 @@ export class Enemies {
 		const ud = e.mesh.userData;
 		// Hit: lit up white. Otherwise its own glow, plus the light where it is.
 		if (e.flash > 0) for (const m of ud.hull) m.emissive.setScalar(1);
-		else this._lightHull(ud.hull, ud.hullGlow, e.position);
+		else this._lightHull(ud.hull, ud.hullGlow, e.position, e.segment);
 		// A cloaked robot (cloakModel; a hit starts its flicker again); a boss
 		// fades in and out of it (e.cloak).
 		cloakModel(e.mesh, e.def.cloaked ? 1 : e.cloak, time, e.flash > 0);
