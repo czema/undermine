@@ -33,6 +33,7 @@ const STYLE = `
 #ed button { cursor: pointer; }
 #ed button:hover, #ed button.on { background: rgba(40,100,130,.95); }
 #ed input[type=text] { width: 5em; }
+#ed input[data-set^="gen."] { width: 2.6em; }
 #ed input.wide { width: 14em; }
 #ed label { display: block; }
 #ed .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; max-height: 268px; overflow-y: auto; margin-top: 4px; }
@@ -85,6 +86,7 @@ export class Editor {
 		this.sel = { sides: [], points: [], entity: null }; // sides: [segment, side]; points: vertex ids
 		this.grid = 5;
 		this.length = 20; // an extruded segment's
+		this.gen = { n: 6, yaw: 15, pitch: 0, roll: 0, scale: 1, w: 3, h: 1, d: 3 }; // a tunnel's segments, each one's turn (degrees) and size; a room's cells across, up and out
 		this.texture = 'rock001';
 		this.layer = 0; // what T and a picked texture change: a side's own (0), or its overlay (1)
 		this.local = false; // the arrows go along the picked side, not the world
@@ -505,6 +507,14 @@ export class Editor {
 		this.sel.sides = [];
 		this.done(label);
 	}
+	// A tunnel, or a room, on from the picked wall (this.gen says what like).
+	build(what) {
+		const walls = this._sides(true), g = this.gen, whole = (x, most) => Math.min(most, Math.max(1, Math.round(x) || 1));
+		if (walls.length !== 1) return this.say(`pick one wall to start the ${what} from (not an opening)`);
+		const made = what === 'tunnel' ? ops.tunnel(this.draft, walls[0], whole(g.n, 60), this.length, g) : ops.room(this.draft, walls[0], whole(g.w, 12), whole(g.h, 12), whole(g.d, 12), this.length);
+		this.sel.sides = what === 'tunnel' ? [[made.at(-1), walls[0][1]]] : [];
+		this.done(`${what} of ${made.length}`);
+	}
 	joinAll() {
 		const made = ops.joinTouching(this.draft);
 		if (!made) return this.say('no two walls touch, corner on corner');
@@ -648,6 +658,8 @@ export class Editor {
 				`<label>Kind ${pickOf('kind', [['', 'plain'], ['energy', 'energy centre'], ['reactor', 'reactor'], ['matcen', 'robot maker']], S.kind)}${S.kind === 'matcen' ? ` robots ${num('robots', (S.robots ?? []).join(' '))}` : ''}</label>`,
 				`<label>Full of ${pickOf('fill', [['', 'nothing'], ...Object.keys(ROCK).map(r => [r, r])], S.fill)}</label>`,
 				'<div><button data-act="extrude" title="X">EXTRUDE</button><button data-act="bridge" title="B">BRIDGE</button><button data-act="join" title="J">JOIN</button><button data-act="joinAll" title="Shift+J: every two walls that touch">JOIN ALL</button><button data-act="remove" title="Del">DELETE</button></div>',
+				`<div><button data-act="tunnel">TUNNEL</button> of ${num('gen.n', this.gen.n)} turning ${num('gen.yaw', this.gen.yaw)} up ${num('gen.pitch', this.gen.pitch)} rolling ${num('gen.roll', this.gen.roll)} <small>degrees each</small>, each x ${num('gen.scale', this.gen.scale)} <small>the size</small></div>`,
+				`<div><button data-act="room">ROOM</button> ${num('gen.w', this.gen.w)} by ${num('gen.h', this.gen.h)} <small>cells across,</small> ${num('gen.d', this.gen.d)} <small>out</small></div>`,
 				`<h3>SIDE ${k} <small>${SIDE_NAMES[k]}</small></h3>`);
 			if (side) out.push(`<div>${esc(side.layers[0].m)}${side.layers[1] ? ` + ${esc(side.layers[1].m)} <button data-act="overlayOff">OFF</button>` : ''}</div>`,
 				`<label>Light ${num('light', Math.round(side.light.reduce((a, x) => a + x) / 4 * 100) / 100)} <small>0 to 1, ${L.settings.baked ? 'less' : 'besides'} the ${this.app.lighting.lists[this.compiled.segmentIndex.get(seg)]?.length ?? 0} lights that fall here</small></label>`,
@@ -696,6 +708,7 @@ export class Editor {
 		else if (act === 'bridge') this.link(ops.bridge, 'bridge');
 		else if (act === 'join') this.link(ops.join, 'join');
 		else if (act === 'joinAll') this.joinAll();
+		else if (act === 'tunnel' || act === 'room') this.build(act);
 		else if (act === 'close') this.close();
 		else if (act === 'remove') this.remove();
 		else if (act === 'face') this.face();
@@ -729,6 +742,7 @@ export class Editor {
 			ops.setBarrier(d, id, tidy({ ...rest, a: end(b.a), b: end(b.b) }));
 		};
 		const event = (has, make) => { const [at] = Object.entries(L.events).find(([, ev]) => has(ev)) ?? []; if (value && at === undefined) d.set('events', newId(L), make); else if (!value && at !== undefined) d.del('events', at); };
+		if (field.startsWith('gen.')) { if (Number.isFinite(n) && value !== '') this.gen[field.slice(4)] = n; return this.show(); }
 		if (field === 'title') d.set('', 'name', value.trim());
 		else if (field === 'grid') { this.grid = n; return this.show(); }
 		else if (field === 'length') { if (n > 0) this.length = n; return this.show(); }

@@ -122,12 +122,12 @@ export function moveVertices(d, from, delta) {
 // The same vertices turned about the line through `pivot` along `axis` (a
 // unit vector), by `degrees`; or (stretch) each `factor` times as far along
 // `axis` from `pivot` as it was.
+function turned(p, pivot, axis, degrees) {
+	const t = degrees * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), r = sub(p, pivot);
+	return add(pivot, add(add(mul(r, c), mul(cross(axis, r), s)), mul(axis, dot(r, axis) * (1 - c))));
+}
 export function turnVertices(d, from, pivot, axis, degrees) {
-	const t = degrees * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
-	for (const [id, p] of from) {
-		const r = sub(p, pivot);
-		d.set('vertices', id, add(pivot, add(add(mul(r, c), mul(cross(axis, r), s)), mul(axis, dot(r, axis) * (1 - c)))).map(r4));
-	}
+	for (const [id, p] of from) d.set('vertices', id, turned(p, pivot, axis, degrees).map(r4));
 }
 export function stretchVertices(d, from, pivot, axis, factor) {
 	for (const [id, p] of from) d.set('vertices', id, add(p, mul(axis, dot(sub(p, pivot), axis) * (factor - 1))).map(r4));
@@ -164,6 +164,52 @@ export function extrude(d, a, length) {
 	if (portalsBySide(L).has(a.join('/'))) return null;
 	const n = mul(outward(L, ...a), length);
 	return grow(d, a, sidePoints(L, ...a).map(p => { d.set('vertices', newId(L), add(p, n).map(r4)); return L.last; }));
+}
+
+// A tunnel on from wall `a`: `n` segments, each `length` long, with its far
+// end turned `yaw` and `pitch` degrees (about the end's own up and across),
+// rolled `roll` degrees and `scale` times the size of the one before: it
+// bends, climbs, twists and narrows as it goes. Returns their ids.
+export function tunnel(d, a, n, length, { yaw = 0, pitch = 0, roll = 0, scale = 1 } = {}) {
+	const L = d.level, made = [];
+	if (portalsBySide(L).has(a.join('/'))) return made;
+	for (let i = 0; i < n; i++) {
+		const c = sidePoints(L, ...a), out = outward(L, ...a), mid = add(mean(c), mul(out, length));
+		let far = c.map(p => add(mid, mul(sub(add(p, mul(out, length)), mid), scale)));
+		for (const [axis, by] of [[unit(sub(c[1], c[0])), yaw], [unit(sub(c[3], c[0])), pitch], [out, roll]]) if (by) far = far.map(p => turned(p, mid, axis, by));
+		a = [grow(d, a, far.map(p => { d.set('vertices', newId(L), p.map(r4)); return L.last; })), a[1]];
+		made.push(a[0]);
+	}
+	return made;
+}
+
+// A room on wall `a`: `w` by `h` cells across, each the wall's size, and
+// `deep` cells out, `length` each, all open to one another. Returns their ids.
+export function room(d, a, w, h, deep, length) {
+	const L = d.level, k = a[1], at = new Map(); // 'across,up,out' -> the cell there
+	if (portalsBySide(L).has(a.join('/'))) return [];
+	const [s, t] = [0, 1, 2, 3, 4, 5].filter(j => j !== k && j !== OPPOSITE[k] && j < OPPOSITE[j]); // (one of each pair of sides across it)
+	// Cells on from the one at `p`, one step along axis `x` at a time as far as `to`: each out by the width of the last that way.
+	const run = (p, x, side, to, by) => {
+		for (let c = at.get(`${p}`), i = Math.sign(to); i && Math.abs(i) <= Math.abs(to); i += Math.sign(to)) {
+			c = extrude(d, [c, side], by ?? len(sub(mean(sidePoints(L, c, side)), mean(sidePoints(L, c, OPPOSITE[side])))));
+			at.set(`${p.map((v, j) => j === x ? v + i : v)}`, c);
+		}
+	};
+	const lo = n => -Math.floor((n - 1) / 2), hi = n => Math.ceil((n - 1) / 2);
+	at.set('0,0,-1', a[0]);
+	run([0, 0, -1], 2, k, deep, length);
+	at.delete('0,0,-1');
+	for (let n = 0; n < deep; n++) {
+		for (const [side, to] of [[s, hi(w)], [OPPOSITE[s], lo(w)]]) run([0, 0, n], 0, side, to);
+		for (let i = lo(w); i <= hi(w); i++) for (const [side, to] of [[t, hi(h)], [OPPOSITE[t], lo(h)]]) run([i, 0, n], 1, side, to);
+	}
+	// Every two side by side, not open to each other yet, are joined: their corners brought together, if the wall wasn't square.
+	for (const [key, cell] of at) {
+		const [i, j, n] = key.split(',').map(Number);
+		for (const [side, next] of [[s, [i + 1, j, n]], [t, [i, j + 1, n]], [k, [i, j, n + 1]]]) if (at.has(`${next}`)) join(d, [cell, side], [at.get(`${next}`), OPPOSITE[side]]);
+	}
+	return [...at.values()];
 }
 
 // Side `b`'s corners (vertex ids), each matched to one of side `a`'s, as two

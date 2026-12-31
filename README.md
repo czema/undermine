@@ -349,6 +349,11 @@ with no file yet starts a new level: one segment, with the ship's start.
   that touch, corner on corner (segments extruded side by side become a
   room); U closes an opening up; Del deletes the picked segments, or the
   picked entity.
+- TUNNEL builds a run of segments on from the picked wall, each turned,
+  tilted, rolled and resized from the last by what its fields say, so it
+  bends, climbs, twists and narrows; ROOM builds a block of cells on it, so
+  many across, up and out, all open to one another. Each is as long as
+  "Extrude by" says.
 - T puts the chosen texture on the picked sides (as the side's own, or laid
   over it) and G takes the picked side's. The panel lists the textures (find
   them by name) and has the side's texture coordinates (fit, turn, flip,

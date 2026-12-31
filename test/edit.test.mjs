@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { compileLevel } from '../public/src/compile.js';
 import { stringify, opened, portalsBySide } from '../public/src/level.js';
-import { Draft, newLevel, extrude, bridge, join, joinTouching, deleteSegments, disconnect, setBarrier, setExit, paint, mapUv, UV, setLight, moveVertices, turnVertices, stretchVertices, addEntity, check, sidePoints, outward } from '../public/src/edit/ops.js';
+import { Draft, newLevel, extrude, tunnel, room, bridge, join, joinTouching, deleteSegments, disconnect, setBarrier, setExit, paint, mapUv, UV, setLight, moveVertices, turnVertices, stretchVertices, addEntity, check, sidePoints, outward } from '../public/src/edit/ops.js';
 
 const clean = (level, what) => {
 	const c = compileLevel(opened(JSON.parse(stringify(level)))); // (as it would be read back)
@@ -135,6 +135,28 @@ assert.equal(c.walls.filter(w => w.segment === 0).length, 6, 'the first is close
 	assert.deepEqual([b, across].map(s => made.segments[made.segmentIndex.get(s)].neighbors.filter(n => n >= 0).length), [2, 2]);
 	assert.equal(made.walls.length, 4 * 4);
 	assert.equal(joinTouching(q), 0);
+}
+
+// A tunnel that turns a quarter round in six segments and narrows; a room of 3 x 2 x 2 cells on its end, all open to one another.
+{
+	const bent = newLevel('Bent'), q = new Draft(bent), a = Number(Object.keys(bent.segments)[0]);
+	const tube = tunnel(q, [a, 4], 6, 20, { yaw: 15, scale: 0.9 });
+	q.commit('tunnel');
+	let made = clean(bent, 'a tunnel');
+	assert.equal(made.segments.length, 7);
+	const ahead = outward(bent, tube.at(-1), 4);
+	assert.ok(Math.abs(ahead[2]) < 1e-3 && Math.abs(Math.abs(ahead[0]) - 1) < 1e-3, 'its end faces sideways');
+	const across = p => Math.hypot(...p[0].map((x, i) => x - p[3][i]));
+	assert.ok(Math.abs(across(sidePoints(bent, tube.at(-1), 4)) / across(sidePoints(bent, a, 4)) - 0.9 ** 6) < 1e-3);
+	assert.deepEqual(tunnel(q, [a, 4], 3, 20), [], 'not from an opening');
+	moveVertices(q, new Map([bent.segments[tube.at(-1)].v[4]].map(v => [v, bent.vertices[v]])), [0, 2, 1]); // (its end no longer square, or flat)
+	const cells = room(q, [tube.at(-1), 4], 3, 2, 2, 12);
+	q.commit('room');
+	made = clean(bent, 'a room');
+	assert.equal(cells.length, 12);
+	assert.equal(made.segments.length, 19);
+	const open = cells.reduce((n, s) => n + made.segments[made.segmentIndex.get(s)].neighbors.filter(x => x >= 0).length, 0);
+	assert.equal(open, 2 * (2 * 2 * 2 + 3 * 1 * 2 + 3 * 2 * 1) + 1, 'every two cells side by side are open to each other, and one to the tunnel');
 }
 
 // All of it taken back, then made again.
