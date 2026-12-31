@@ -47,7 +47,7 @@ export function buildWorld(level, named = new Map(), collision = levelCollision(
 export function bakedLight(light) { const L = light + AMBIENT * 0.5; return [L, L, L * 1.05]; }
 
 // One mesh of the quads of walls or door sides `list`: their corners, UVs
-// (and the overlay's, turned by overlayRot) and baked light, the level's
+// (and the overlay's own, ovlUvs) and baked light, the level's
 // per-corner light (`flat`: this, at every corner).
 export function quadMesh(list, material, flat = null) {
 	const pos = [], nrm = [], face = [], uv = [], ovlUv = [], col = [], idx = [];
@@ -57,7 +57,7 @@ export function quadMesh(list, material, flat = null) {
 			// Level texture coordinates. Their V runs down the image (v = 0 is
 			// the top row) but three.js flips images on load (flipY), putting
 			// v = 0 at the bottom, so convert. Untextured sides have none.
-			const t = w.uvs ? w.uvs[i] : [0, 0], [ou, ov] = rotateOverlayUv(t, w.overlayRot);
+			const t = w.uvs ? w.uvs[i] : [0, 0], [ou, ov] = w.ovlUvs ? w.ovlUvs[i] : t;
 			const light = w.light ? w.light[i] : 0;
 			pos.push(...w.corners[i]); nrm.push(...w.normals?.[i] ?? n); face.push(...n); uv.push(t[0], 1 - t[1]); ovlUv.push(ou, 1 - ov);
 			col.push(...flat === null ? bakedLight(light) : [flat, flat, flat]);
@@ -171,15 +171,4 @@ function untextured() {
 		grey.needsUpdate = true;
 	}
 	return grey;
-}
-
-// Overlay rotation, in the level's UV space (V down the image): the overlay
-// image turned by rot quarter turns, matching how the editor composites it.
-export function rotateOverlayUv([u, v], rot) {
-	switch (rot & 3) {
-		case 1: return [-v, u];
-		case 2: return [-u, -v];
-		case 3: return [v, -u];
-		default: return [u, v];
-	}
 }

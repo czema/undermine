@@ -8,7 +8,7 @@ const { levelCollision } = await import('../public/src/collision.js');
 const { saveRoom, restoreRoom, toJSON, fromJSON } = await import('../public/src/savegame.js');
 const { centroid } = await import('../public/src/levelutil.js');
 const { Effects } = await import('../public/src/effects.js');
-const { SEG_BLAST } = await import('../public/src/rdl.js');
+const { SEG_BLAST } = await import('../public/src/level.js');
 
 let failures = 0;
 async function test(name, fn) {
@@ -21,7 +21,7 @@ const env = () => ({ effects: Object.assign(new Effects(new THREE.Scene(), null)
 async function open(rocks) {
 	const room = new Room(env(), { solo: true });
 	await room.load('descent/level01', 1, level => {
-		for (const [id, texture] of Object.entries(rocks)) Object.assign(level.segments[id], { special: SEG_BLAST, marks: texture && [texture] });
+		for (const [id, texture] of Object.entries(rocks)) Object.assign(level.segments[id], { special: SEG_BLAST, fill: texture });
 		return { world: levelCollision(level), named: new Map() };
 	});
 	const pilot = room.join(0, new Player());
@@ -81,11 +81,7 @@ await test('a powerup inside is hidden, then shows as the rock wears past it', a
 	for (let i = 0; i < 5; i++) fire(room, pilot, LASER, 0, 1);
 	assert.ok(seg(1).rock && seen() && !room.rocks.blocksSight(0, side));
 });
-await test('one mark does for all the segments joined to it, each by the nearest', async () => {
-	const { seg } = await open({ 0: 'rock187', 1: null, 5: 'rock131', 6: null, 7: null });
-	assert.deepEqual([0, 1, 5, 6, 7].map(i => seg(i).rock.texture), ['rock187', 'rock187', 'rock131', 'rock131', 'rock131']);
-});
-await test('undermine/level01: its tunnels are marked, and the marks themselves are gone', async () => {
+await test('undermine/level01: its tunnels are full of rock, each segment of them, and have no doors', async () => {
 	const room = await Room.open('undermine/level01', env(), { solo: true }), { level } = room;
 	assert.equal(room.rocks.list.length, level.segments.filter(s => s.special === SEG_BLAST).length);
 	assert.equal(new Set(room.rocks.list.map(r => r.texture)).size, 4);

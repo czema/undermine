@@ -2,7 +2,7 @@
 // from each step's command (update); its turning is the client's own, each
 // frame (turn). The camera follows it (main.js placeCamera).
 import * as THREE from 'three';
-import { SEG_ENERGY } from './rdl.js';
+import { SEG_ENERGY } from './level.js';
 import { slide } from './collision.js';
 
 const _q = new THREE.Quaternion();

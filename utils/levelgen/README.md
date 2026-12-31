@@ -18,9 +18,9 @@ The same seed and settings always give the same level: `all` makes chet01–chet
 1. Add an entry to `cfg.mjs`. Its settings are explained at the top of the file. `after: 'c4'` keeps it from using rooms the levels before it used.
 2. `search` it, then `make` the best few seeds, and play them.
 3. Put the picked seed in `cfg.mjs`.
-4. Copy the `.rdl` to `public/assets/missions/chet/`, and add it to `CHET.MSN` (and to `num_levels`). Assets are cached for 90 days, so press Ctrl+F5 to see a changed level.
+4. Copy the `.rdl` to `public/assets/missions/chet/`, make the game's level from it (`node utils/rdl2level.mjs public/assets/missions/chet/NAME.rdl`), and add it to `CHET.MSN` (and to `num_levels`).
 
-Any change to the code or to a level's settings changes what its seed gives. So once a level is edited by hand, the edited `.rdl` is the only copy: don't copy a generated one over it.
+Any change to the code or to a level's settings changes what its seed gives. So once a level is edited by hand, the edited file is the only copy: don't copy a generated one over it.
 
 ## In search's list
 

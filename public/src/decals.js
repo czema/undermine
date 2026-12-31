@@ -3,7 +3,7 @@
 // whose texture in gamedata.json has
 //   "decal": { "file": "models/pipe.gltf", "scale": 1 }
 // is drawn as that model instead (data.js), as many times as the image repeats
-// on the wall (evenly, in whole ones), turned as the overlay is. The model: +y is the overlay image's up, +z out of the
+// on the wall (evenly, in whole ones), turned as the overlay is (its UVs). The model: +y is the overlay image's up, +z out of the
 // wall, its origin on the wall, in the level's units (times scale; a wall is
 // usually 20 across). On a deformed wall (noise.js) it lies loosely, along its
 // length (y): straight for about SECTION, then bent a little, so long parts need
@@ -19,7 +19,7 @@ import * as THREE from 'three';
 import { loadGltf } from './gltf.js';
 import { faceNormal, centroid } from './levelutil.js';
 import { mix, across } from './noise.js';
-import { levelMaterial, rotateOverlayUv, bakedLight } from './world.js';
+import { levelMaterial, bakedLight } from './world.js';
 
 const SECTION = 7;
 const SHINE = 0.3; // the headlight's highlight on the shiniest (walls': 0.125)
@@ -113,7 +113,7 @@ function onWalls(part, walls, foot, length, fit) {
 // How wall `w`'s overlay image lies on it: right and down, the way those go,
 // as long as the wall is; and how many times it repeats across and along them.
 function image(w) {
-	const uv = w.uvs.map(t => rotateOverlayUv(t, w.overlayRot)), [a, b, c] = uv, [p, q, r] = w.corners.map(x => new THREE.Vector3().fromArray(x));
+	const uv = w.ovlUvs ?? w.uvs, [a, b, c] = uv, [p, q, r] = w.corners.map(x => new THREE.Vector3().fromArray(x));
 	const u1 = b[0] - a[0], v1 = b[1] - a[1], u2 = c[0] - a[0], v2 = c[1] - a[1], det = u1 * v2 - u2 * v1;
 	q.sub(p); r.sub(p);
 	if (Math.abs(det) < 1e-9) return { right: new THREE.Vector3(), down: r.sub(q), across: 1, along: 1 }; // (squashed flat: no telling)

@@ -117,9 +117,13 @@ The game loads a normal map only for the textures named in `NORMAL_MAPS` (`publi
 
 It makes the slab floor `ceil015` as plain stone with darker grout, and a normal map with the grooves, which sit where the original's are drawn. `--slope` is how steep their sides are, `--groove` how bright the grout is next to the slabs. The game's is the defaults.
 
+## rdl2level.mjs: the game's levels from .rdl files
+
+A Node program. The game reads its own level files (`NAME.level.json`: `public/src/level.js`), not `.rdl`. `node utils/rdl2level.mjs MISSION` makes one beside each `.rdl` in that mission's folder (`node utils/rdl2level.mjs FILE.rdl` just that one), and lists what didn't carry over. A level that's there already is left alone, since it may have been changed in the game's editor: `--force` writes over it. It needs the server's packages (`npm install --prefix server`).
+
 ## undermine/: the new game's levels
 
-Node programs. `node utils/undermine/level01.mjs` makes `missions/undermine/level01.rdl` from `descent/level01` and a list of tunnels of blastable rock (`TUNNELS`: from and to, as the `segment/side` no-clip shows in red; the rock; powerups inside). Each is a Bezier curve from the one wall to the other. It starts from the original every time, so changes made to the file in an editor are lost.
+Node programs. `node utils/undermine/level01.mjs` makes `missions/undermine/level01.rdl` from `descent/level01` and a list of tunnels of blastable rock (`TUNNELS`: from and to, as the `segment/side` no-clip shows in red; the rock; powerups inside). Each is a Bezier curve from the one wall to the other. It starts from the original every time, so changes made to the file in an editor are lost. The game's level is made from it by `rdl2level.mjs` (above).
 
 ## levelgen/: new levels from parts of the original ones
 

@@ -23,7 +23,7 @@ server (below), which serves `public/` too.
 The intro screen's PLAY OFFLINE leads to the setup screen: pick a difficulty
 (Trainee to Insane: which of the data's per-difficulty values are used), a mission
 (each one listed in `assets/missions/list.txt`, by the name in its `.msn`) and
-the level to start on (by the title in its `.rdl`, read with an HTTP range
+the level to start on (by the title in its file, read with an HTTP range
 request), then PLAY (or Enter): the level loads and the game starts, and the
 mission's later levels follow in order. Esc (or Pause) pauses: the ready
 screen is the setup screen without the picks; PLAY (or Enter, or Pause)
@@ -210,16 +210,16 @@ URL Rewrite, and Application Request Routing with its proxy turned on.
 
 | Path | Contents |
 |---|---|
-| `assets/missions/` | Missions: `list.txt`, and a folder each with its `.msn` and levels (`.rdl`, and `.json` for a level's fog: `src/fog.js`) |
+| `assets/missions/` | Missions: `list.txt`, and a folder each with its `.msn` and levels (`.level.json`: `src/level.js`; the `.rdl` files they were made from stay beside them, unread by the game) |
 | `assets/textures/` | Every PIG image as PNG (walls, sprites, HUD, cockpits) |
 | `assets/sounds/` | Sounds as WAV |
 | `assets/models/` | Models as glTF (`model_NN.gltf`); they load images from `../textures/`, so keep the folders side by side |
-| `assets/gamedata.json` | The PIG's game-data tables (`textures`, `wall_anims`, `robots`, `powerups`, `vclips`, `models`, `effects`, `weapons`, ...), keyed by the ids RDL files use. File paths in it are relative to `assets/`. |
+| `assets/gamedata.json` | The PIG's game-data tables (`textures`, `wall_anims`, `robots`, `powerups`, `vclips`, `models`, `effects`, `weapons`, ...), keyed by the ids the old `.rdl` levels use. File paths in it are relative to `assets/`. |
 
-Positions in `gamedata.json` and the RDL files use the original left-handed
+Positions in `gamedata.json` and `.rdl` files use the original left-handed
 coordinates. The glTF models have Z flipped to make them right-handed, while
-`src/rdl.js` mirrors X instead, so models need a 180° turn about Y (or the
-level a Z flip) to line up.
+levels have X mirrored instead (`src/edit/rdl.js`), so models need a 180° turn
+about Y (or the level a Z flip) to line up.
 
 The assets are made from the original data files (DESCENT.PIG, DESCENT.HOG,
 mission `.hog` files) by the Python scripts in `utils/`: `extract_pig.py`
@@ -232,20 +232,32 @@ it by hand.
 
 ## Levels
 
-Levels are `.rdl` files built in DEVIL, grouped into missions.
+Levels are `.level.json` files, the game's own format (`src/level.js` says
+what's in one), grouped into missions.
 `assets/missions/list.txt` names each mission's folder, one a line; in the
 folder, `<name>.msn` gives the mission's title, its levels in the order they
 are played (sector 1 first; the run ends after the last), and its secret
-levels with the level whose secret exit leads to each (`levels1.rdl,10`).
-The game plays the `descent` mission for now. A level is named by its path
-under `assets/missions` without `.rdl` (`descent/level01`). To add a level,
-list it in the `.msn` and run the tests (below), which check every `.rdl` in
-`assets/missions/descent/`.
+levels with the level whose secret exit leads to each (`levels1.rdl,10`: by
+the names of the `.rdl` files they were made from).
+A level is named by its path under `assets/missions` without `.level.json`
+(`descent/level01`). To add a level, list it in the `.msn` and run the tests
+(below), which check every level in `assets/missions/descent/`.
 
-`src/rdl.js` reads the file: segments, corners, texture ids, overlay textures
-and their rotation, UVs, per-vertex light, the objects table (player start,
-robots, reactor and hostages), the walls table (doors and similar), triggers
-and matcens. Coordinates are mirrored on X to make them right-handed.
+A level keeps its records under ids that stay their own: vertices; segments
+(8 corners each, 6 sides with their texture layers, UVs and light); portals
+(two sides that are one opening, with a barrier if there's a door or the like;
+the exit); entities (the start, robots, powerups, hostages, the reactor);
+events (what a side or the reactor sets off) and settings (fog).
+`src/compile.js` makes the level the game runs from it.
+
+The old levels (`.rdl`, built in DEVIL and the like) are made into these by
+`node utils/rdl2level.mjs MISSION` (or `FILE.rdl`), which leaves alone a level
+that's there already unless `--force`, and says what didn't carry over. A
+segment keeps its number, so segment 7's side 0 is still 7/0.
+`src/edit/rdl.js` reads the file: segments, corners, texture ids, overlay
+textures and their rotation, UVs, per-vertex light, the objects table (player
+start, robots, reactor and hostages), the walls table (doors and similar),
+triggers and matcens. Coordinates are mirrored on X to make them right-handed.
 
 Robots spawn where the level places them, as the robot in `gamedata.json`'s
 `robots` table with that id: its model, strength, speed, guns and so on (see
@@ -265,7 +277,7 @@ what it does here: shield, energy or missiles (weapon pickups give energy,
 4-packs count double). Keys open the matching key doors for the rest of the
 sector.
 
-Doors and other special walls come from the level's walls table and are run
+Doors and other special walls are the level's portals with a barrier, run
 by `src/doors.js`. Each is a quad on each side of an opening, plus two
 collision triangles it switches off while open. Their animations come from
 `gamedata.json`'s `wall_anims`.
@@ -277,9 +289,9 @@ collision triangles it switches off while open. Their animations come from
 | Illusion | Drawn but never solid; triggers can hide or show it. |
 | Closed | Drawn and always solid. |
 
-Triggers fire when you fly through the side they're on, or shoot it
-(switches): they open doors, toggle illusions, switch on matcens, or drain
-shields or energy.
+A side's events go off when you fly out through it, or shoot it
+(switches): they open doors, show or hide illusions, switch on matcens, drain
+shields or energy, or are the exit. The reactor's go off when it's destroyed.
 
 Images flagged `"supertransparent"` in `gamedata.json` (some door frames,
 fans and grates) use three alpha values: 255 opaque, 0 transparent (shows
@@ -287,12 +299,12 @@ the texture underneath) and 1, a hole through the texture underneath too.
 Doors, illusions and closed walls draw these holes; overlays on ordinary
 walls don't, as there is nothing behind them.
 
-The importer (`src/levelimport.js`) handles the rest:
-- **Neighbors:** it links segments by matching the corners of shared sides.
+The compiler (`src/compile.js`) handles the rest:
+- **Neighbors:** it links segments by their portals.
 - **Point lookup:** it finds which segment a point is in using the segments'
   side planes, so segments can be any six-sided shape.
-- **Lighting and texture coordinates:** it keeps your per-vertex light and
-  UVs from the editor.
+- **Lighting and texture coordinates:** it keeps the level's per-corner light
+  and UVs (an overlay has its own).
 - **Materials:** `brig*` textures are light panels, drawn at their own
   light rather than lit by explosions and shots; the rest are walls.
 - **The start:** if your start position is within 3 units of a segment
@@ -338,8 +350,9 @@ hostages are lost with the ship.
 
 | File | What it does |
 |---|---|
-| `src/rdl.js` | Reads `.rdl` level files into level data. Pure JS. |
-| `src/levelimport.js` | Turns level data into a playable level: neighbour links, point-in-segment lookup, player starts, spawns. Pure JS. |
+| `src/level.js` | The level format: what a `.level.json` holds, the sides' corners, and how it's written (a record a line). Pure JS. |
+| `src/compile.js` | Makes the level the game runs from one as it's kept: neighbour links, point-in-segment lookup, walls, doors, events, player starts, spawns. Pure JS. |
+| `src/edit/rdl.js` | Reads `.rdl` level files and makes them levels (`utils/rdl2level.mjs`). Not loaded by the game. Pure JS. |
 | `src/levelutil.js` | Seeded random numbers, segment path distances (BFS) and the step down them, powerup kinds, face geometry. Pure JS. |
 | `src/collision.js` | Static-world collision. A spatial hash of triangles, sphere sliding (`moveSphere`), and raycasts (`raycast`, `lineClear`); `levelCollision` builds it for a level. Pure JS. |
 | `src/world.js` | Builds the render meshes and collision from a level, with the one material walls and doors share (`levelMaterial`): editor light per vertex, overlays in the same pass. |
@@ -352,15 +365,15 @@ hostages are lost with the ship.
 | `src/trails.js` | Missiles' trails: a hot streak and smoke (`particles.js`), for every shot drawn as a model that has splash damage. |
 | `src/haze.js` | The haze lit by shots, explosions and flares, drawn at a quarter size into bloom's glow. |
 | `src/heat.js` | The shimmer of hot air over lava (volatile walls): how far bloom's last pass shifts each pixel. |
-| `src/fog.js` | A level's own fog, from a JSON file beside its `.rdl` (`undermine/level01.json`; levels without one have the usual fog): `"fog": { "color": "#131f30", "density": 0.015, "most": 0.5 }` for the whole level (how fast it thickens with distance, and how much it hides far away, 1 being everything), and `"regions"`, each with its `fog` and its `entrances`, as `"segment/side"`: the side to pass through, of the segment before it. The region is everything they lead into, so every way in must be listed (the console says if one is missing). The whole view has the fog of where the camera is, so put entrances where a winding tunnel hides each side from the other. |
+| `src/fog.js` | A level's own fog, from its settings (levels without have the usual fog): `"fog": { "color": "#131f30", "density": 0.015, "most": 0.5 }` for the whole level (how fast it thickens with distance, and how much it hides far away, 1 being everything), and in it `"regions"`, each with its own colour, density and most, and its `entrances`, as `[segment, side]`: the side to pass through, of the segment before it. The region is everything they lead into, so every way in must be listed (the console says if one is missing). The whole view has the fog of where the camera is, so put entrances where a winding tunnel hides each side from the other. |
 | `src/glowmask.js` | Robots' lights (eyes and the like), from a mask beside their texture: `rbot032_e.png`, white where it glows (one for all of an animation's frames: what's dark in a frame doesn't). Those pixels are at full brightness, bloom, and show through most of the fog. `GLOW_MASKS` in `src/robots.js` lists the textures that have one; `utils/make_glow_mask.py` makes a first version. |
 | `src/bloom.js` | Bloom: light spilling over from shots, explosions, trails and the level's lights. Each pixel's glow is in the off-screen picture's alpha; `glows()` marks a material. Its last pass tone maps what's brighter than the screen shows. |
 | `src/dynlight.js` | Dynamic lighting: those lights and glowing robots and powerups, added per pixel in the walls' and doors' shaders (no three.js lights). |
 | `src/doors.js` | Doors, blastable, illusion and closed walls, and triggers (see Levels). |
 | `src/walleffects.js` | Monitors that can be shot out, and effect sounds (fans). |
 | `src/decals.js` | Small models on walls (pipes, ladders, panels), only for looks: nothing collides with them. An overlay texture is made a marker by its entry in gamedata.json, `"decal": { "file": "models/pipe.gltf", "scale": 1 }`: a wall with it as its overlay gets the model instead, as many times as the image repeats there, turned as the overlay is (not on doors). On a deformed wall it lies loosely, straight for a few units at a time. Its colours' alpha is how matte they are (1 matte, less is shinier). With `"fit": true` (pipes) it runs from the middle of one edge of the wall to the middle of the opposite one, so pipes on walls side by side meet. In the model +y is the overlay's up, +z out of the wall, and the origin is on the wall. |
-| `src/noise.js` | Walls deformed by 3D simplex noise as the level loads, drawn and solid alike. A texture's entry in gamedata.json turns it on: `"noise": { "amplitude": 2, "frequency": 0.055 }` (about the farthest a point moves, mostly in or out, in units; how close the bumps are, about 1 / the units between them). A level side's own `noise` goes before it (`null`: none), for an editor to set; RDL files have none. |
-| `src/rock.js` | Blastable segments (solo only so far): a segment of type 2 (`SEG_BLAST`; the original's unused repair centre) is full of rock until it's blasted open. What opens it is marked on the face to blast: an illusion wall on an opening, its texture one of the rocks (`ROCK`): rock187 laser (9 bolts, 6 from a quad) and spreadfire (6), rock177 vulcan (20, a second's fire), rock254 plasma (6), rock131 fusion (2, and as much of the segment beyond). One mark does for all the blastable segments joined to it (each takes the nearest). Its walls can be any texture. A bolt does every such segment it touches. What's inside, a powerup say, shows as the rock wears past it |
+| `src/noise.js` | Walls deformed by 3D simplex noise as the level loads, drawn and solid alike. A texture's entry in gamedata.json turns it on: `"noise": { "amplitude": 2, "frequency": 0.055 }` (about the farthest a point moves, mostly in or out, in units; how close the bumps are, about 1 / the units between them). A level side's own `noise` goes before it (`null`: none), for the editor to set. |
+| `src/rock.js` | Blastable segments (solo only so far): a segment with a `fill` is full of that rock until it's blasted open. The rock (`ROCK`, by its texture) says what opens it: rock187 laser (9 bolts, 6 from a quad) and spreadfire (6), rock177 vulcan (20, a second's fire), rock254 plasma (6), rock131 fusion (2, and as much of the segment beyond). (In a `.rdl`: segments of type 2, the original's unused repair centre, with an illusion wall of the rock's texture on an opening of one of them; the converter gives each segment joined to it that rock.) Its walls can be any texture. A bolt does every such segment it touches. What's inside, a powerup say, shows as the rock wears past it |
 | `src/automap.js` | The automap. |
 | `src/gltf.js`, `src/hitboxes.js` | The glTF model reader, and the debug hitbox overlay. |
 | `src/data.js` | Loads `assets/gamedata.json` and the levels through one reader (`fetch` in the browser; `setAssetReader` swaps it). The `textures` table maps the levels' texture ids to image files, with `frame_time` and `frames` for animations. `playableLevel` adds the wall properties (glow, sound, damage). No DOM or three.js. |
@@ -384,7 +397,7 @@ node test/noise.test.mjs
 node test/online.test.mjs
 ```
 
-For every `assets/missions/descent/*.rdl`, the tests check that it imports cleanly, every
+For every `assets/missions/descent/*.level.json`, the tests check that it compiles cleanly (and that its `.rdl`, if it's there, still makes it), every
 texture id is in `gamedata.json`, every segment is reachable, the start is
 clear, walls face inward, and that 1,000 high-speed collisions never let a
 ship escape the level.

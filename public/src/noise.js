@@ -12,7 +12,7 @@
 // theirs, and none beside a wall with no noise (or another frequency), a door
 // or a blastable rock.
 import { faceNormal, triNormal, centroid, mulberry32 } from './levelutil.js';
-import { SEG_BLAST } from './rdl.js';
+import { SEG_BLAST } from './level.js';
 
 const GRID = 6;     // the same for every wall, so their edges' points meet
 const EASE = 0.4;   // of the wall's width: how soon it's at full height from a lower edge
@@ -108,12 +108,13 @@ export function deform(level) {
 			}
 			const side = { face, sum: [0, 0, 0] };
 			point.sides.push(side);
-			grid.push({ point, side, normal: null, uv: w.uvs && [0, 1].map(a => mix(w.uvs[0][a], w.uvs[1][a], w.uvs[2][a], w.uvs[3][a], u, v)), light: w.light && mix(...w.light, u, v) });
+			const uvAt = t => t && [0, 1].map(a => mix(t[0][a], t[1][a], t[2][a], t[3][a], u, v));
+			grid.push({ point, side, normal: null, uv: uvAt(w.uvs), ovl: uvAt(w.ovlUvs), light: w.light && mix(...w.light, u, v) });
 		}
 		w.patch = [];
 		for (let j = 0; j < GRID; j++) for (let i = 0; i < GRID; i++) {
 			const at = j * (GRID + 1) + i, g = [at, at + 1, at + GRID + 2, at + GRID + 1].map(n => grid[n]);
-			const quad = { corners: g.map(q => q.point.p), face, overlayRot: w.overlayRot, uvs: w.uvs && g.map(q => q.uv), light: w.light && g.map(q => q.light), normals: null };
+			const quad = { corners: g.map(q => q.point.p), face, uvs: w.uvs && g.map(q => q.uv), ovlUvs: w.ovlUvs && g.map(q => q.ovl), light: w.light && g.map(q => q.light), normals: null };
 			for (const t of [[0, 1, 2], [0, 2, 3]]) { const n = triNormal(quad.corners[t[0]], quad.corners[t[1]], quad.corners[t[2]]); for (const x of t) for (let a = 0; a < 3; a++) g[x].side.sum[a] += n[a]; }
 			w.patch.push(quad);
 			quads.push([quad, g]);

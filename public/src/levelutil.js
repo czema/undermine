@@ -1,7 +1,9 @@
 // Small level helpers: seeded random numbers, path distances between
 // segments, powerup kinds, mm:ss and face geometry. Pure JS so it can be
 // tested in node.
-import { KEYS } from './rdl.js';
+
+// The keys, and their powerup ids.
+export const KEYS = [{ name: 'blue', powerup: 4 }, { name: 'red', powerup: 5 }, { name: 'gold', powerup: 6 }];
 
 export function mulberry32(seed) {
 	let a = seed >>> 0;

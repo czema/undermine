@@ -212,7 +212,7 @@ export class CollisionWorld {
 	}
 }
 
-// A level's collision (levelimport.js's level, its walls given their
+// A level's collision (compile.js's level, its walls given their
 // textures' data: data.js playableLevel). The walls' triangles are first (two
 // each, or two for each quad of a deformed one's patch: noise.js); door
 // triangles follow, and doors.js switches them on and

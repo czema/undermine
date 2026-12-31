@@ -13,8 +13,8 @@
 // with visibleSegments()).
 // Shown on top: the ship (an arrow), and the keys and hostages wherever they are.
 import * as THREE from 'three';
-import { SEG_ENERGY, SEG_REACTOR, SEG_ROBOTMAKER, KEYS } from './rdl.js';
-import { faceNormal } from './levelutil.js';
+import { SEG_ENERGY, SEG_REACTOR, SEG_ROBOTMAKER } from './level.js';
+import { faceNormal, KEYS } from './levelutil.js';
 import { steer, thrustInput, boosting } from './player.js';
 
 // Colours on the original's 0-31 scale, and their priority on a shared edge.
@@ -87,7 +87,7 @@ export class Automap {
 				if (def.type === 'closed') look = GRATE;
 				else if ((def.type === 'door' || def.type === 'blastable') && !d?.anim?.flags?.includes('hidden')) {
 					// (A secret door, its animation marked hidden, looks like a wall.)
-					look = KEY_DOORS[KEYS.find(k => s.keys & k.bit)?.name] || DOOR;
+					look = KEY_DOORS[KEYS.find(k => s.keys.includes(k.name))?.name] || DOOR;
 				}
 				addFace(s.segment, s.corners, look);
 			}

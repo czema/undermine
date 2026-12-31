@@ -38,7 +38,7 @@ import { BURSTS } from './particles.js'; // (their frames aren't drawn: not load
 import { Rocks } from './rock.js';
 import { Matcens, MORPH_CLIP, PLAYER_HIT_CLIP } from './matcens.js';
 import { DEFAULT_DIFFICULTY } from './robots.js';
-import { KEYS } from './rdl.js';
+import { KEYS } from './levelutil.js';
 
 export const TICK = 1 / 60;
 export const RULES = { coop: { ships: 4 }, anarchy: { ships: 8 } }; // (ships: at most, in a room)
@@ -169,7 +169,7 @@ export class Room {
 		const gd = this.gd = await gameData();
 		const data = await levelData(name);
 		if (!data) throw new Error(`no level ${name}` + (depth > 1 ? ` (sector ${depth})` : ''));
-		const level = await playableLevel(data);
+		const level = await playableLevel(data, name);
 		for (const w of level.warnings) console.warn(`${name}: ${w}`);
 		Object.assign(this, { name, depth });
 		// What placed robots carry (see Enemies._leave) is loaded with them.

@@ -1,9 +1,7 @@
 // Blastable segments: tunnels filled with rock that the right weapon opens.
 //
-// A level marks one with segment type 2 (rdl.js SEG_BLAST: "repair" in
-// editors). What opens it is marked on an opening, the face to blast: an
-// illusion wall there, with the texture of one of the rocks (ROCK). One is
-// enough for a whole tunnel or region: segments without take the nearest's.
+// A level's segment with a `fill` (level.js) is one: the rock it's full of,
+// by its texture (ROCK), which says what opens it.
 // Its open sides look like that rock until it's open: where it's shot, the
 // whole side wears back, unevenly, and at 1 in all it bursts. What's inside
 // (a powerup) shows as the rock wears past it. Its walls are the level's own,
@@ -14,7 +12,7 @@ import * as THREE from 'three';
 import { centroid, faceNormal } from './levelutil.js';
 import { simplex } from './noise.js';
 import { quadMesh, levelMaterial } from './world.js';
-import { SEG_BLAST, SIDE_VERTS } from './rdl.js';
+import { SIDE_VERTS } from './level.js';
 
 const LASERS = n => ({ 0: n, 1: n, 2: n, 3: n });
 const QUAD = 1.5; // (a quad laser's bolts open this much more each)
@@ -47,8 +45,7 @@ const key = p => p.map(x => Math.round(x * 100)).join(',');
 // Each blastable segment's rock: segment id -> { texture, ...ROCK[texture] }.
 export function rockKinds({ segments }) {
 	const kinds = new Map();
-	for (const s of segments) { const texture = s.marks?.find(t => ROCK[t]); if (texture) kinds.set(s.id, { texture, ...ROCK[texture] }); }
-	for (const [id, kind] of kinds) for (const n of segments[id].neighbors) if (segments[n]?.special === SEG_BLAST && !kinds.has(n)) kinds.set(n, kind); // (on to those added)
+	for (const s of segments) if (ROCK[s.fill]) kinds.set(s.id, { texture: s.fill, ...ROCK[s.fill] });
 	return kinds;
 }
 
@@ -63,8 +60,8 @@ export class Rocks {
 		const light = new Map(); // corner -> the baked light there
 		for (const w of level.walls) w.corners.forEach((p, i) => { const k = key(p); light.set(k, [...light.get(k) ?? [], w.light?.[i] ?? 0]); });
 		const lightAt = p => { const l = light.get(key(p)) ?? [0]; return l.reduce((a, b) => a + b) / l.length; };
-		const kinds = rockKinds(level), unmarked = level.segments.filter(s => s.special === SEG_BLAST && !kinds.has(s.id));
-		if (unmarked.length) console.warn(`blastable, but nothing says with what (no illusion with a rock texture on an opening), so left open: segments ${unmarked.map(s => s.id).join(', ')}`);
+		const kinds = rockKinds(level), unknown = level.segments.filter(s => s.fill && !kinds.has(s.id));
+		if (unknown.length) console.warn(`full of a rock that isn't one (rock.js ROCK), so left open: segments ${unknown.map(s => `${s.key} (${s.fill})`).join(', ')}`);
 		for (const [id, kind] of kinds) {
 			const seg = level.segments[id];
 			const r = seg.rock = { seg, ...kind, worn: [0, 0, 0, 0, 0, 0], heat: 0, sides: [], mesh: null };

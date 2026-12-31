@@ -1,6 +1,6 @@
 // Doors, blastable walls, illusions, closed walls and triggers.
 //
-// Each entry of level.doors (see levelimport.js) is one opening between two
+// Each entry of level.doors (see compile.js) is one opening between two
 // segments, drawn as a quad on each side and blocking with two collision
 // triangles (door.tris, added by collision.js levelCollision). Animations come from
 // gamedata.json's wall_anims: "tmap1" ones replace the side's texture; the
@@ -19,18 +19,15 @@
 //   illusion   drawn but never solid; triggers can hide and show it.
 //   closed     drawn and always solid (shots and sight pass its holes).
 //
-// Triggers fire when a ship flies through the side they sit on, or shoots
-// it (switches). A matcen trigger switches on the materialization centres
-// in the segments it links to (onMatcen, set by the room). `ships` below are
-// the room's ships in play; their keys are shared (room.js).
+// The level's events (level.js) go off here: a side's when a ship flies out
+// through it, or shoots it (switches); the reactor's when it's destroyed.
+// A matcen action switches on the materialization centres in its segments
+// (onMatcen, set by the room). `ships` below are the room's ships in play;
+// their keys are shared (room.js).
 import * as THREE from 'three';
 import { loadFrameTexture, alphaAt } from './textures.js';
-import { rotateOverlayUv, levelMaterial, quadMesh } from './world.js';
+import { levelMaterial, quadMesh } from './world.js';
 import { faceNormal } from './levelutil.js';
-import {
-	WALL_LOCKED, WALL_AUTO, WALL_ILLUSION_OFF, KEYS,
-	TRIG_DOORS, TRIG_SHIELD_DAMAGE, TRIG_ENERGY_DRAIN, TRIG_EXIT, TRIG_ONE_SHOT, TRIG_MATCEN, TRIG_ILLUSION_OFF, TRIG_SECRET_EXIT, TRIG_ILLUSION_ON,
-} from './rdl.js';
 
 const WAIT = 5;          // seconds an auto door stays open
 const MSG_EVERY = 1.5;   // seconds between "locked" messages for one door
@@ -56,7 +53,7 @@ export class Doors {
 		this.group = new THREE.Group();
 		this.list = [];
 		this.byTri = new Map();
-		this.usedTriggers = new Set();
+		this.usedTriggers = new Set(); // events that go off once, and have
 	}
 
 	async _build(named, gd) {
@@ -75,13 +72,13 @@ export class Doors {
 				play: anim?.play_time > 0 ? anim.play_time : 1, // seconds its frames take
 				center: new THREE.Vector3().fromArray(def.center),
 				unlocked: false, msgTimer: 0, shown: true, solid: true, passable: false,
-				auto: def.sides.some(s => s.flags & WALL_AUTO),
+				auto: def.auto,
 			};
 			for (const s of def.sides) d.sides.push(this._sideMesh(d, s, named));
 			for (const t of def.tris) { this.byTri.set(t, d); this.collision.setHoled(t, true); }
 			if (def.type === 'illusion') {
 				this._setSolid(d, false);
-				if (def.sides.some(s => s.flags & WALL_ILLUSION_OFF)) this._setVisible(d, false);
+				if (def.off) this._setVisible(d, false);
 			}
 			return d;
 		}));
@@ -167,8 +164,8 @@ export class Doors {
 		if (d.def.type !== 'door' || d.state === 'opening' || d.state === 'open') return;
 		const side = this._sideFacing(d, pos);
 		let why = null;
-		if (side.flags & WALL_LOCKED && !d.unlocked) why = 'DOOR LOCKED';
-		else for (const k of KEYS) if (side.keys & k.bit && !ship?.keys.has(k.name)) why = `${k.name.toUpperCase()} KEY REQUIRED`;
+		if (side.locked && !d.unlocked) why = 'DOOR LOCKED';
+		else for (const k of side.keys) if (!ship?.keys.has(k)) why = `${k.toUpperCase()} KEY REQUIRED`;
 		if (why) {
 			if (d.msgTimer <= 0) { ship?.hud?.message(why, 1.5); this.sfx.play('doorHit', d.center); d.msgTimer = MSG_EVERY; }
 			return;
@@ -214,8 +211,8 @@ export class Doors {
 			return d.def.type === 'door' || d.def.type === 'blastable';
 		}
 		const wall = this.collision.wallOfTri?.(tri);
-		const trig = wall && this.level.sideTriggers.get(wall.segment * 6 + wall.dir);
-		if (trig !== undefined && trig !== null) this.fire(trig, p.ship, true);
+		const event = wall && this.level.sideEvents.get(wall.segment * 6 + wall.dir);
+		if (event !== undefined && event !== null) this.fire(event, p.ship, true);
 	}
 
 	// Can't be seen through side `side` of segment `seg`: a closed door or an
@@ -240,36 +237,26 @@ export class Doors {
 		return d.def.type === 'closed';
 	}
 
-	// Trigger `index`, set off by `ship` (`shot`: by its shot rather than
-	// flying through; the exits take flying through).
+	// Event `index` goes off, set off by `ship` (`shot`: by its shot rather
+	// than flying through; the exits take flying through).
 	fire(index, player, shot = false) {
-		const t = this.level.triggers[index];
-		if (!t || this.usedTriggers.has(index) || (shot && t.flags & (TRIG_EXIT | TRIG_SECRET_EXIT))) return;
-		if (t.flags & TRIG_ONE_SHOT) this.usedTriggers.add(index);
-		for (const [seg, side] of t.links) {
-			const d = this._at(seg, side);
-			if (!d) continue;
-			if (t.flags & TRIG_DOORS) { d.unlocked = true; this._open(d); }
-			if (t.flags & TRIG_ILLUSION_OFF && d.def.type === 'illusion') this._setVisible(d, false);
-			if (t.flags & TRIG_ILLUSION_ON && d.def.type === 'illusion') this._setVisible(d, true);
+		const e = this.level.events[index], exits = a => a.do === 'exit' || a.do === 'secretExit';
+		if (!e || this.usedTriggers.has(index) || (shot && e.actions.some(exits))) return;
+		if (e.once) this.usedTriggers.add(index);
+		for (const a of e.actions) {
+			const doors = a.doors.map(id => this.list[id]);
+			// (stay: unlocked and open for good: an auto door doesn't close again.)
+			if (a.do === 'open') for (const d of doors) { d.unlocked = true; if (a.stay) d.auto = false; this._open(d); }
+			else if (a.do === 'show' || a.do === 'hide') { for (const d of doors) if (d.def.type === 'illusion') this._setVisible(d, a.do === 'show'); }
+			else if (a.do === 'matcen') for (const seg of a.segments) this.onMatcen?.(seg);
+			else if (a.do === 'damage') player?.damage(a.amount);
+			else if (a.do === 'drain' && player) player.energy = Math.max(0, player.energy - a.amount);
+			else if (exits(a) && player) this.onExit?.(player, a.do === 'secretExit');
 		}
-		if (t.flags & TRIG_MATCEN) for (const [seg] of t.links) this.onMatcen?.(seg);
-		if (t.flags & TRIG_SHIELD_DAMAGE && player) player.damage(t.value);
-		if (t.flags & TRIG_ENERGY_DRAIN && player) player.energy = Math.max(0, player.energy - t.value);
-		if (t.flags & (TRIG_EXIT | TRIG_SECRET_EXIT) && player) this.onExit?.(player, !(t.flags & TRIG_EXIT));
 	}
 
-	// Doors the reactor's destruction opens; called when it's destroyed.
-	openReactorDoors() {
-		for (const [seg, side] of this.level.reactorLinks) {
-			const d = this._at(seg, side);
-			if (!d) continue;
-			// Unlocked and open for good: an auto door's side doesn't close it again.
-			d.unlocked = true;
-			d.auto = false;
-			this._open(d);
-		}
-	}
+	// The reactor's destroyed: its events go off.
+	openReactorDoors() { for (const i of this.level.reactorEvents) this.fire(i, null); }
 
 	// Each frame, with the segments the camera sees into (main.js's
 	// visibleSegments; null: all): only sides facing into those are drawn.
@@ -278,13 +265,13 @@ export class Doors {
 	}
 
 	update(dt, ships, enemies) {
-		// Triggers on the sides ships just flew through.
+		// The events on the sides ships just flew through.
 		for (const s of ships) {
 			const seg = s.segment;
 			if (seg >= 0 && seg !== s.lastSeg && s.lastSeg >= 0) {
 				const k = this.level.segments[s.lastSeg].neighbors.indexOf(seg);
-				const trig = k >= 0 ? this.level.sideTriggers.get(s.lastSeg * 6 + k) : undefined;
-				if (trig !== undefined && s.alive) this.fire(trig, s);
+				const event = k >= 0 ? this.level.sideEvents.get(s.lastSeg * 6 + k) : undefined;
+				if (event !== undefined && s.alive) this.fire(event, s);
 			}
 			if (seg >= 0) s.lastSeg = seg;
 		}
@@ -344,7 +331,7 @@ function sideMapping(s) {
 		const v = sub(p, c[0]);
 		return [v[0] * e1[0] + v[1] * e1[1] + v[2] * e1[2], v[0] * e2[0] + v[1] * e2[1] + v[2] * e2[2]];
 	});
-	const ovl = s.uvs.map(uv => rotateOverlayUv(uv, s.overlayRot));
+	const ovl = s.ovlUvs ?? s.uvs;
 	return { e1, e2, o: c[0], p2, uvs: s.uvs, ovl };
 }
 

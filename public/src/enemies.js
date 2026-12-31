@@ -2,7 +2,7 @@
 //
 // AI summary (numbers from gamedata.json). A robot not yet alerted waits at
 // home; one that sees the ship dodges its shots and shoots back. Otherwise
-// it acts on its behavior, the level's setting for it (rdl.js BEHAVIORS):
+// it acts on its behavior, the level's setting for it (level.js):
 //   still    holds its place (dodging shots, then back), turning to fight;
 //            a melee one that sees the ship turns normal for good
 //   normal   sees the ship: keeps to circle_distance (ranged) or closes in

@@ -1,8 +1,8 @@
 // Game data and levels, read the same way in the browser and on a server:
 // files under assets/, by fetch here; a server sets its own reader
 // (setAssetReader). No DOM and no three.js, so it loads anywhere.
-import { parseRdl, rdlToLevel } from './rdl.js';
-import { importLevel } from './levelimport.js';
+import { opened } from './level.js';
+import { compileLevel } from './compile.js';
 import { deform } from './noise.js';
 
 export const ASSETS = 'assets/';
@@ -20,7 +20,7 @@ export function setAssetReader(read) { reader = read; }
 export const readAsset = (path, as) => reader(path, as);
 
 // Game data (assets/gamedata.json): every table from the PIG, keyed by the
-// ids RDL files use. File paths in it are relative to assets/.
+// ids the old levels used. File paths in it are relative to assets/.
 let gameDataPromise;
 export function gameData() {
 	gameDataPromise ??= reader('gamedata.json', 'json')
@@ -96,10 +96,10 @@ export async function missionList() {
 // Mission `id` (assets/missions/<id>/<id>.msn): { id, name: its title,
 // levels: its levels' names, sector 1 first, secrets: [{ level, from }]: a
 // secret level, and the sector whose secret exit leads there }. A level's
-// name is its file's path under assets/missions without ".rdl"
+// name is its file's path under assets/missions without ".level.json"
 // (descent/level01). The .msn has "key = value" lines; num_levels and
-// num_secrets are followed by that many files (a secret's as "file,sector");
-// ";" starts a comment.
+// num_secrets are followed by that many files (a secret's as "file,sector";
+// named as the .rdl files they were made from); ";" starts a comment.
 export async function missionData(id) {
 	const text = await reader(`missions/${id}/${id}.msn`, 'text');
 	if (text === null) throw new Error(`no mission ${id}`);
@@ -116,21 +116,13 @@ export async function missionData(id) {
 	return m;
 }
 
-// Level `name`'s title (the level name its file's game info ends with), or
-// its name if it has none. In the browser only: it reads just those bytes of
-// the file (HTTP ranges: the header's game info offset, then the game info).
+// Level `name`'s title, or its name if it has none. In the browser only: it
+// reads just the file's first lines, where the title is (an HTTP range).
 export async function levelTitle(name) {
-	const bytes = async (from, n) => {
-		const res = await fetch(`${ASSETS}missions/${name}.rdl`, { headers: { Range: `bytes=${from}-${from + n - 1}` } });
-		if (!res.ok) throw new Error(`${ASSETS}missions/${name}.rdl: HTTP ${res.status}`);
-		const b = new Uint8Array(await res.arrayBuffer());
-		return res.status === 206 ? b : b.slice(from, from + n); // (a server that sends the whole file)
-	};
-	const info = new DataView((await bytes(12, 4)).buffer).getInt32(0, true);
-	const game = await bytes(info, 192), dv = new DataView(game.buffer), at = dv.getInt32(4, true);
-	if (dv.getUint16(2, true) < 14 || at >= game.length) return name;
-	const end = game.indexOf(0, at);
-	return new TextDecoder('latin1').decode(game.subarray(at, end < 0 ? game.length : end)).trim() || name;
+	const res = await fetch(`${ASSETS}missions/${name}.level.json`, { headers: { Range: 'bytes=0-399' } });
+	if (!res.ok) throw new Error(`${ASSETS}missions/${name}.level.json: HTTP ${res.status}`);
+	const title = /"name":\s*("(?:[^"\\]|\\.)*")/.exec((await res.text()).slice(0, 400))?.[1];
+	return (title && JSON.parse(title).trim()) || name;
 }
 
 // Level `name`'s sector: its place in its mission (1: the first, or not in one).
@@ -146,31 +138,30 @@ export async function nextLevel(name) {
 	return i < 0 ? null : m.levels[i + 1] ?? null;
 }
 
-// Level `name`'s data (assets/missions/<name>.rdl, as rdl.js's rdlToLevel
-// gives it), or null if there's no such file. Read once; a read that fails
-// is tried again next time.
+// Level `name` as it's kept (assets/missions/<name>.level.json: level.js),
+// or null if there's no such file. Read once; a read that fails is tried
+// again next time.
 const levels = new Map();
 export function levelData(name) {
 	if (!levels.has(name)) {
-		levels.set(name, (async () => {
-			const bytes = await reader(`missions/${name}.rdl`, 'bytes');
-			if (!bytes) return null;
-			const { byId } = await textureTable();
-			return rdlToLevel(parseRdl(bytes), name, id => byId.get(id) ?? `#${id}`);
-		})());
+		levels.set(name, reader(`missions/${name}.level.json`, 'json').then(level => level && opened(level)));
 		levels.get(name).catch(() => levels.delete(name));
 	}
 	return levels.get(name);
 }
+// Level `name` is `level` from now on, whatever its file says (the editor's, to try it out; null: the file's again).
+export function setLevelData(name, level) {
+	if (level) levels.set(name, Promise.resolve(level)); else levels.delete(name);
+}
 
-// A playable level from `data` (levelData): imported (levelimport.js), its
-// walls and door sides given their textures' data: glow and overlayGlow
+// A playable level from `data` (levelData), named `name`: compiled
+// (compile.js), its walls and door sides given their textures' data: glow and overlayGlow
 // (the light the texture and overlay give off), sound (effect sounds),
 // damage (lava), volatile, destroy (an overlay that can be shot out), and
 // decal (walls only; the overlay that marks it isn't drawn);
 // each door, the first of its sides' sounds.
-export async function playableLevel(data) {
-	const level = importLevel(data);
+export async function playableLevel(data, name = data.name) {
+	const level = Object.assign(compileLevel(data), { name });
 	const { byName } = await textureTable();
 	for (const w of [...level.walls, ...level.doors.flatMap(d => d.sides)]) {
 		const t = (w.texture && byName.get(w.texture)) || null, o = (w.overlay && byName.get(w.overlay)) || null;

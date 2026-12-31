@@ -1,17 +1,16 @@
-// A level's own fog, from a file beside it (undermine/level01.json), if any:
-//   { "fog": { "color": "#131f30", "density": 0.015, "most": 0.5 },
-//     "regions": [{ "entrances": ["90/4", "121/4"], "fog": { "color": "#5a1010" } }] }
+// A level's own fog, from its settings (level.js), if any:
+//   "fog": { "color": "#131f30", "density": 0.015, "most": 0.5,
+//     "regions": [{ "entrances": [[90, 4], [121, 4]], "color": "#5a1010" }] }
 // density: how fast it thickens with distance. It starts right at the eye, as
 // real fog does (three.js's own is clear up close). most: how much it hides
 // far away (1: everything).
-// A region is what its entrances lead into (segment/side: the side to pass
+// A region is what its entrances lead into ([segment, side]: the side to pass
 // through, of the segment before it), as far as any region's entrances: every
 // way in needs one.
-// What a fog doesn't say is as the level's; the level's, as DEFAULT.
+// What a region doesn't say is as the level's; the level's, as DEFAULT.
 // The whole view has the fog of where the camera is, so a bend in the tunnel
 // should hide each side of an entrance from the other.
 import * as THREE from 'three';
-import { readAsset } from './data.js';
 import { bfs } from './levelutil.js';
 
 const DEFAULT = { color: '#131f30', density: 0.015, most: 0.5 }; // hides an eighth at 20 units, a quarter at 50, near half from 150
@@ -35,26 +34,26 @@ export class LevelFog {
 		this._set(null, DEFAULT);
 	}
 
-	async load(level) {
-		const file = await readAsset(`missions/${level.name}.json`, 'json').catch(err => { console.warn(`${level.name}.json:`, err.message); return null; });
-		this._set(level, { ...DEFAULT, ...file?.fog });
+	load(level) {
+		const { regions: list = [], ...all } = level.settings.fog ?? {};
+		this._set(level, { ...DEFAULT, ...all });
 		const segs = level.segments, regions = [], cut = new Set(); // (segment * 6 + side, from both sides)
-		for (const r of file?.regions ?? []) {
+		for (const { entrances = [], ...fog } of list) {
 			const inside = [], outside = [];
-			for (const e of r.entrances ?? []) {
-				const [s, k] = e.split('/').map(Number), n = segs[s]?.neighbors[k] ?? -1;
-				if (n < 0) { console.warn(`${level.name}.json: ${e} isn't an opening`); continue; }
+			for (const e of entrances) {
+				const s = level.segmentIndex.get(e[0]), k = e[1], n = segs[s]?.neighbors[k] ?? -1;
+				if (n < 0) { console.warn(`${level.name}'s fog: ${e.join('/')} isn't an opening`); continue; }
 				inside.push(n); outside.push(s);
 				cut.add(s * 6 + k).add(n * 6 + segs[n].neighbors.indexOf(s));
 				const c = segs[s].sideCorners[k].map(p => new THREE.Vector3(...p));
 				this.entrances.push({ inside: n, outside: s, steps: bfs(segs, [s, n]), faces: [new THREE.Triangle(c[0], c[1], c[2]), new THREE.Triangle(c[0], c[2], c[3])] });
 			}
-			regions.push({ inside, outside, fog: parsed({ ...DEFAULT, ...file.fog, ...r.fog }) });
+			regions.push({ inside, outside, fog: parsed({ ...DEFAULT, ...all, ...fog }) });
 		}
 		for (const { inside, outside, fog } of regions) {
 			const steps = bfs(segs, inside, (s, k) => !cut.has(s * 6 + k));
 			steps.forEach((d, s) => { if (d >= 0) this.of[s] = fog; });
-			if (outside.some(s => steps[s] >= 0)) console.warn(`${level.name}.json: the region at ${inside.join(', ')} has a way in that isn't one of its entrances`);
+			if (outside.some(s => steps[s] >= 0)) console.warn(`${level.name}'s fog: the region at ${inside.map(s => segs[s].key).join(', ')} has a way in that isn't one of its entrances`);
 		}
 	}
 

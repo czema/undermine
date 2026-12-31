@@ -1,8 +1,9 @@
-// Run with: node test/level.test.mjs [FILE.rdl ...]  (without files: every assets/missions/descent/*.rdl)
+// Run with: node test/level.test.mjs [FILE.level.json | FILE.rdl ...]  (without files: every assets/missions/descent/*.level.json; a .rdl: the level it makes)
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import { parseRdl, rdlToLevel } from '../public/src/rdl.js';
-import { importLevel } from '../public/src/levelimport.js';
+import { parseRdl, rdlToLevel } from '../public/src/edit/rdl.js';
+import { opened, stringify } from '../public/src/level.js';
+import { compileLevel } from '../public/src/compile.js';
 import { bfs, powerupKind } from '../public/src/levelutil.js';
 import { CollisionWorld } from '../public/src/collision.js';
 
@@ -42,11 +43,13 @@ test('collision triangles can be switched off and back on', () => {
 	assert.equal(w.resolveSphere({ x: 0, y: 0, z: 29 }, 2, null), 1);
 });
 
-const files = process.argv.length > 2 ? process.argv.slice(2) : fs.readdirSync(url('../public/assets/missions/descent/')).filter(f => f.endsWith('.rdl')).sort();
+const ROCKS = new Set(['rock187', 'rock177', 'rock254', 'rock131']); // (rock.js ROCK)
+const files = process.argv.length > 2 ? process.argv.slice(2) : fs.readdirSync(url('../public/assets/missions/descent/')).filter(f => f.endsWith('.level.json')).sort();
 for (const file of files) {
-	const rdl = parseRdl(fs.readFileSync(process.argv.length > 2 ? file : url(`../public/assets/missions/descent/${file}`)));
-	const data = rdlToLevel(rdl, file, nameFor);
-	const level = importLevel(data);
+	const path = process.argv.length > 2 ? file : url(`../public/assets/missions/descent/${file}`);
+	const text = /\.rdl$/i.test(file) ? stringify(rdlToLevel(parseRdl(fs.readFileSync(path)), { nameFor, rocks: ROCKS }).level) : fs.readFileSync(path, 'utf8');
+	const data = opened(JSON.parse(text)), entities = Object.values(data.entities);
+	const level = compileLevel(data);
 	const world = new CollisionWorld(10);
 	for (const w of level.walls) {
 		const c = w.corners;
@@ -65,14 +68,21 @@ for (const file of files) {
 	test(`${tag} imports with no warnings (other than isolated segments)`, () =>
 		assert.deepEqual(level.warnings.filter(w => !(isolated.size && w === `${isolated.size} segment(s) unreachable from the start`)), []));
 
+	test(`${tag} is written as it's kept`, () => assert.equal(stringify(data), text));
+
 	test(`${tag} every texture and overlay id is in gamedata.json`, () => {
-		const bad = data.segments.flatMap(s => s.sides.flatMap(x => [x.texture, x.overlay])).filter(n => n && n.startsWith('#'));
+		const bad = Object.values(data.segments).flatMap(s => s.sides.flatMap(x => x?.layers.map(l => l.m) ?? [])).filter(n => n.startsWith('#'));
 		assert.deepEqual([...new Set(bad)], []);
 	});
 
-	test(`${tag} object table parses to the start of the walls table`, () => {
+	// (The file it was made from, if it's still beside it.)
+	const rdlFile = String(path).replace(/\.level\.json$/, '.rdl').replace(/^file:\/+/, '');
+	if (fs.existsSync(rdlFile)) test(`${tag} its .rdl parses, the object table to the start of the walls table, and still makes this level`, () => {
+		const rdl = parseRdl(fs.readFileSync(rdlFile));
 		assert.ok(rdl.objects.length > 0 && rdl.start, 'no objects or no player start');
 		assert.equal(rdl.objectsEnd, rdl.wallOffset, 'object records are mis-sized');
+		const again = rdlToLevel(rdl, { nameFor, rocks: ROCKS }).level;
+		assert.equal(stringify({ ...again, settings: data.settings }), text);
 	});
 
 	test(`${tag} has a reactor inside a segment`, () => {
@@ -83,8 +93,8 @@ for (const file of files) {
 	test(`${tag} the exit door's trigger leads by segments to the exit side`, () => {
 		const exits = level.segments.filter(s => s.exit >= 0);
 		assert.equal(exits.length, 1, 'one exit side');
-		const trig = level.triggers.findIndex(t => t.flags & 8); // TRIG_EXIT
-		const side = [...level.sideTriggers].find(([, t]) => t === trig)?.[0];
+		const trig = level.events.findIndex(e => e.actions.some(a => a.do === 'exit'));
+		const side = [...level.sideEvents].find(([, t]) => t === trig)?.[0];
 		assert.ok(side !== undefined, 'an exit trigger on a side');
 		const sg = Math.floor(side / 6), sd = side % 6;
 		const from = level.segments[sg].neighbors[sd];
@@ -94,14 +104,15 @@ for (const file of files) {
 	});
 
 	test(`${tag} robots spawn where the level places them, inside a segment`, () => {
-		assert.ok(data.robots.length > 0, 'level has no robots');
-		assert.equal(level.spawns.length, data.robots.length);
+		const robots = entities.filter(e => e.robot);
+		assert.ok(robots.length > 0, 'level has no robots');
+		assert.equal(level.spawns.length, robots.length);
 		const outside = level.spawns.filter(s => level.segmentAt(...s.position) < 0);
 		assert.equal(outside.length, 0, `${outside.length} outside`);
 	});
 
 	test(`${tag} powerups are placed inside a segment, with known ids and sprites`, () => {
-		assert.equal(level.powerups.length, data.powerups.length);
+		assert.equal(level.powerups.length, entities.filter(e => e.powerup).length);
 		const outside = level.powerups.filter(p => level.segmentAt(...p.position) < 0);
 		assert.equal(outside.length, 0, `${outside.length} outside`);
 		const bad = level.powerups.filter(p => {
@@ -123,16 +134,16 @@ for (const file of files) {
 		assert.deepEqual(bad, []);
 	});
 
-	test(`${tag} trigger and reactor links point at sides that exist`, () => {
-		const links = [...level.triggers.flatMap(t => t.links), ...level.reactorLinks];
-		const bad = links.filter(([s, k]) => !level.segments[s] || k < 0 || k > 5);
+	test(`${tag} events' actions name portals with barriers, and segments, that exist`, () => {
+		const actions = Object.values(data.events).flatMap(e => e.actions);
+		const bad = [...actions.flatMap(a => a.portals ?? []).filter(p => !data.portals[p]?.barrier), ...actions.flatMap(a => a.segments ?? []).filter(s => !data.segments[s])];
 		assert.deepEqual(bad, []);
 	});
 
 	// Matcens: robots they make are in gamedata.json, and a matcen trigger
 	// links to each. One that makes nothing is noted, for the editor.
 	test(`${tag} matcens make known robots and are switched on by a trigger`, () => {
-		const linked = new Set(level.triggers.filter(t => t.flags & 64).flatMap(t => t.links.map(([s]) => s)));
+		const linked = new Set(level.events.flatMap(e => e.actions).filter(a => a.do === 'matcen').flatMap(a => a.segments));
 		const bad = level.matcens.flatMap(m => [
 			...m.robots.filter(id => !gd.robots[id]).map(id => `segment ${m.segment}: robot ${id} not in gamedata.json`),
 			...(linked.has(m.segment) ? [] : [`segment ${m.segment}: no matcen trigger`]),

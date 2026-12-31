@@ -245,7 +245,7 @@ async function loadSector() {
 			const built = buildWorld(lvl, named);
 			levelMeshes = built.meshes;
 			levelMeshes.add(await buildDecals(lvl));
-			await levelFog.load(lvl);
+			levelFog.load(lvl);
 			bloom.heat.load(lvl);
 			return { world: built.collision, named };
 		});
@@ -1389,7 +1389,7 @@ function logWhere() {
 	lastLoggedSeg = player.segment;
 	const p = player.position, r = _logRot.setFromQuaternion(player.quaternion, 'YXZ');
 	const deg = a => THREE.MathUtils.radToDeg(a).toFixed(0);
-	console.log(`segment ${player.segment} at (${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}) rotation (${deg(r.x)}, ${deg(r.y)}, ${deg(r.z)})`);
+	console.log(`segment ${level.segments[player.segment]?.key} at (${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}) rotation (${deg(r.x)}, ${deg(r.y)}, ${deg(r.z)})`);
 }
 
 // Debug: each segment's number, a sprite at its centre, and smaller, in red,
@@ -1411,10 +1411,10 @@ function segmentLabels() {
 		sp.scale.set(height * 2, height, 1);
 		g.add(sp);
 	};
-	for (const s of level.segments) label(s.id, '#ff0', s.center, 3);
+	for (const s of level.segments) label(s.key, '#ff0', s.center, 3);
 	for (const w of [...level.walls, ...level.doors.flatMap(d => d.sides)]) {
 		const n = faceNormal(w.corners); // (a little out from the wall)
-		label(`${w.segment}/${w.dir}`, '#f00', centroid(w.corners).map((x, i) => x + n[i] * 1.2), 1.6);
+		label(`${level.segments[w.segment].key}/${w.dir}`, '#f00', centroid(w.corners).map((x, i) => x + n[i] * 1.2), 1.6);
 	}
 	scene.add(g);
 	return g;

@@ -39,7 +39,7 @@
 import * as THREE from 'three';
 import { PRIMARIES, SECONDARIES } from '../weapons.js';
 import { CLOAK_RAMP } from '../player.js';
-import { KEYS } from '../rdl.js';
+import { KEYS } from '../levelutil.js';
 
 // A command: [seq, view, qx, qy, qz, qw, tx, ty, tz, buttons, select]. seq
 // counts the page's commands from 1; view is the server tick it was drawing

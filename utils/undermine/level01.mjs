@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { readRdl, writeRdl, original, PUBLIC, SIDE_VERTS, setObj } from '../levelgen/rdl.mjs';
 import { V } from '../levelgen/sheets.mjs';
 import { solid, clash, depth, quality, gd } from '../levelgen/fuse.mjs';
-import { SEG_BLAST } from '../../public/src/rdl.js';
+import { SEG_BLAST } from '../../public/src/edit/rdl.js';
 import { mulberry32 } from '../../public/src/levelutil.js';
 const { sub, add, mul, dot, cross, len, norm, mean } = V;
 

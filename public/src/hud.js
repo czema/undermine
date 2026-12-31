@@ -1,7 +1,7 @@
 // DOM overlay HUD.
 import * as THREE from 'three';
 import { PRIMARIES, SECONDARIES } from './weapons.js';
-import { KEYS } from './rdl.js';
+import { KEYS } from './levelutil.js';
 import { clock } from './levelutil.js';
 
 const _p = new THREE.Vector3();
