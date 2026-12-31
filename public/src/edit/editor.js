@@ -12,6 +12,7 @@
 //   X  extrude        B  bridge two walls     J  join two walls     U  close an opening
 //   T  texture it     G  take its texture     Del  delete           F  fly to it
 //   Ctrl+Z / Y        undo / redo             Ctrl+S  save          P  play (Shift: from here)
+//   Ctrl+A            pick everything (of what a click picks)
 import * as THREE from 'three';
 import { levelData, setLevelData, gameData, textureTable, missionData } from '../data.js';
 import { stringify, newId, SIDE_VERTS, SIDE_NAMES, portalsBySide, BARRIERS } from '../level.js';
@@ -88,6 +89,8 @@ export class Editor {
 		this.layer = 0; // what T and a picked texture change: a side's own (0), or its overlay (1)
 		this.local = false; // the arrows go along the picked side, not the world
 		this.rock = true; // blastable segments show their rock
+		this.beam = app.headlight.intensity; // the ship's headlight, which the camera has here too: off, the level's own light shows
+		this.headlight = true;
 		this.busy = true;
 		this.drag = null;
 		this.hover = null;
@@ -239,6 +242,7 @@ export class Editor {
 		this.playing = false;
 		document.exitPointerLock?.();
 		this.app.setState('edit');
+		this.app.headlight.intensity = this.headlight ? this.beam : 0;
 		this.root.hidden = this.status.hidden = false;
 		this.group.visible = true;
 		this.rebuild();
@@ -397,6 +401,7 @@ export class Editor {
 			if (ctrl && key === 'KeyS') { e.preventDefault(); this.save(); return; }
 			if (ctrl && key === 'KeyZ') { e.preventDefault(); this.undo(e.shiftKey); return; }
 			if (ctrl && key === 'KeyY') { e.preventDefault(); this.undo(true); return; }
+			if (ctrl && key === 'KeyA') { e.preventDefault(); this.all(); return; }
 			if (ctrl || e.repeat || this.drag) return;
 			const n = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(key);
 			if (n >= 0) { this.mode = MODES[n]; this.show(); }
@@ -439,6 +444,14 @@ export class Editor {
 				s.sides = on.length && more ? s.sides.filter(x => !on.includes(x)) : [...s.sides.filter(x => !on.includes(x)), a];
 			}
 		}
+	}
+	// Everything of the kind a click picks: every wall, segment or point.
+	all() {
+		const L = this.level, s = this.sel;
+		s.entity = null;
+		if (this.mode === 'point') s.points = Object.keys(L.vertices).map(Number);
+		else s.sides = this.mode === 'segment' ? Object.keys(L.segments).map(id => [Number(id), 0]) : this.faces.filter(f => f.solid).map(f => [f.seg, f.k]);
+		this.show();
 	}
 	_click(hit, e) {
 		if (this.mode === 'paint' && hit?.seg !== undefined) {
@@ -576,7 +589,9 @@ export class Editor {
 <div><button data-act="open">OPEN...</button><button data-act="rdl">READ .RDL...</button><input type="file" accept=".rdl" hidden></div>
 <label>Grid <select data-set="grid">${GRIDS.map(g => `<option value="${g}">${g || 'off'}</option>`).join('')}</select> Extrude by <input type="text" data-set="length"></label>
 <label><input type="checkbox" data-set="rock"> Rock shown in blastable segments</label>
+<label><input type="checkbox" data-set="headlight"> Headlight</label>
 <label>Glowing textures' light x <input type="text" data-set="lamps"></label>
+<label><input type="checkbox" data-set="baked"> Sides' light is an old level's <small>(its lights' share comes off)</small></label>
 <h3>PICK <small>(1 2 3 4)</small></h3>
 <div id="edModes">${MODES.map(m => `<button data-act="mode" data-arg="${m}">${m.toUpperCase()}</button>`).join('')}</div>
 <div id="edForms"></div>
@@ -617,7 +632,7 @@ export class Editor {
 				'<div><button data-act="extrude" title="X">EXTRUDE</button><button data-act="bridge" title="B">BRIDGE</button><button data-act="join" title="J">JOIN</button><button data-act="remove" title="Del">DELETE</button></div>',
 				`<h3>SIDE ${k} <small>${SIDE_NAMES[k]}</small></h3>`);
 			if (side) out.push(`<div>${esc(side.layers[0].m)}${side.layers[1] ? ` + ${esc(side.layers[1].m)} <button data-act="overlayOff">OFF</button>` : ''}</div>`,
-				`<label>Light ${num('light', Math.round(side.light.reduce((a, x) => a + x) / 4 * 100) / 100)} <small>0 to 1, besides the ${this.app.lighting.lists[this.compiled.segmentIndex.get(seg)]?.length ?? 0} lights that fall here</small></label>`,
+				`<label>Light ${num('light', Math.round(side.light.reduce((a, x) => a + x) / 4 * 100) / 100)} <small>0 to 1, ${L.settings.baked ? 'less' : 'besides'} the ${this.app.lighting.lists[this.compiled.segmentIndex.get(seg)]?.length ?? 0} lights that fall here</small></label>`,
 				...side.layers.some(l => this.textures.byName.get(l?.m)?.lighting > 0) ? [`<label>Its texture's light x ${num('lamp', side.lamp ?? 1)}</label>`] : [],
 				`<div>${[['fit', 'FIT'], ['whole', 'WHOLE'], ['turn', 'TURN'], ['flip', 'FLIP'], ['half', '&times;2'], ['double', '&divide;2'], ['left', '&larr;'], ['right', '&rarr;'], ['up', '&uarr;'], ['down', '&darr;']].map(([a, t]) => `<button data-act="uv" data-arg="${a}">${t}</button>`).join('')}</div>`);
 			if (!p || p.exit) out.push(box('exit', 'The mine\'s exit (drawn black)', !!p?.exit));
@@ -637,7 +652,9 @@ export class Editor {
 		q('[data-set="grid"]').value = this.grid;
 		q('[data-set="length"]').value = this.length;
 		q('[data-set="rock"]').checked = this.rock;
+		q('[data-set="headlight"]').checked = this.headlight;
 		q('[data-set="lamps"]').value = L.settings.lamps ?? 1;
+		q('[data-set="baked"]').checked = !!L.settings.baked;
 		for (const b of this.root.querySelectorAll('[data-act="mode"]')) b.classList.toggle('on', b.dataset.arg === this.mode);
 		for (const b of this.root.querySelectorAll('[data-act="layer"]')) b.classList.toggle('on', Number(b.dataset.arg) === this.layer);
 		for (const img of this.root.querySelectorAll('.tiles img.on')) img.classList.remove('on');
@@ -697,7 +714,9 @@ export class Editor {
 		else if (field === 'grid') { this.grid = n; return this.show(); }
 		else if (field === 'length') { if (n > 0) this.length = n; return this.show(); }
 		else if (field === 'rock') { this.rock = value; return this.rebuild(); }
+		else if (field === 'headlight') { this.headlight = value; this.app.headlight.intensity = value ? this.beam : 0; return; }
 		else if (field === 'lamps') { if (n >= 0) d.set('settings', 'lamps', n); }
+		else if (field === 'baked') d.set('settings', 'baked', value || undefined);
 		else if (field === 'kind' || field === 'fill') for (const seg of segs) d.set('segments', seg, tidy({ ...L.segments[seg], [field]: value }));
 		else if (field === 'robots') for (const seg of segs) d.set('segments', seg, { ...L.segments[seg], robots: value.split(/[ ,]+/).filter(Boolean).map(Number).filter(Number.isInteger) });
 		else if (field === 'light') { if (n >= 0 && n <= 1) ops.setLight(d, s.sides, n); }

@@ -334,8 +334,9 @@ with no file yet starts a new level: one segment, with the ship's start.
   (Shift: fast).
 - 1 2 3 4 choose what a click picks: sides, segments, points, or paint (each
   click textures a side; Alt+click takes its texture instead). Shift+click
-  picks more. Alt+click picks an opening, not the wall behind it. An entity
-  under the pointer is picked before either.
+  picks more, Ctrl+A every wall, segment or point. Alt+click picks an
+  opening, not the wall behind it. An entity under the pointer is picked
+  before either.
 - The arrows at what's picked move it, by the grid (L: along the picked side
   instead of the world's axes). The outline follows the mouse; the picture
   catches up when it's let go.
@@ -354,6 +355,10 @@ with no file yet starts a new level: one segment, with the ship's start.
   robots, powerups, lights: R turns the picked one to face as the camera
   does), how strong the glowing textures' light is, and what's wrong with the
   level (click one to go there).
+- Unchecking Headlight (the ship's, which the camera has here too) shows the
+  level by its own light. To light a level made from an `.rdl` anew, uncheck
+  "Sides' light is an old level's", pick every wall (Ctrl+A) and give them
+  the light they are to have besides their lights'.
 - Ctrl+Z and Ctrl+Y undo and redo, a step at a time. F flies to what's
   picked, H to the start.
 - P plays the level as it is, from its start (Shift+P: from where the camera
