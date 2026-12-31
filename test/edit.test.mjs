@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { compileLevel } from '../public/src/compile.js';
 import { stringify, opened, portalsBySide } from '../public/src/level.js';
-import { Draft, newLevel, extrude, bridge, join, deleteSegments, disconnect, setBarrier, setExit, paint, mapUv, UV, setLight, moveVertices, addEntity, check, sidePoints, outward } from '../public/src/edit/ops.js';
+import { Draft, newLevel, extrude, bridge, join, deleteSegments, disconnect, setBarrier, setExit, paint, mapUv, UV, setLight, moveVertices, turnVertices, stretchVertices, addEntity, check, sidePoints, outward } from '../public/src/edit/ops.js';
 
 const clean = (level, what) => {
 	const c = compileLevel(opened(JSON.parse(stringify(level)))); // (as it would be read back)
@@ -100,6 +100,19 @@ assert.equal(level.vertices[[...corners.keys()][0]][2], corners.values().next().
 d.cancel();
 assert.equal(level.vertices[[...corners.keys()][0]][2], corners.values().next().value[2]);
 assert.equal(d.commit('nothing'), false);
+
+// The wall turned a quarter round about its middle: each corner where another was. Stretched: as much wider, no taller.
+const end = [at[0], 4], was = sidePoints(level, ...end), mid = was.reduce((a, p) => a.map((x, i) => x + p[i] / 4), [0, 0, 0]);
+turnVertices(d, corners, mid, outward(level, ...end), 90);
+assert.deepEqual(new Set(sidePoints(level, ...end).map(p => p.join())), new Set(was.map(p => p.join())));
+assert.notDeepEqual(sidePoints(level, ...end)[0], was[0]);
+turnVertices(d, corners, mid, [1, 0, 0], 45); // (a drag: from where they were)
+assert.deepEqual(sidePoints(level, ...end).map(p => Math.round(Math.hypot(p[1] - mid[1], p[2] - mid[2]) * 100)), [1000, 1000, 1000, 1000]);
+d.cancel();
+stretchVertices(d, corners, mid, [1, 0, 0], 2);
+assert.deepEqual(sidePoints(level, ...end).map(p => [p[0] - mid[0], p[1]]), was.map(p => [(p[0] - mid[0]) * 2, p[1]]));
+d.cancel();
+assert.deepEqual(sidePoints(level, ...end), was);
 
 // Taking segments out: their neighbours get walls, what's in them goes.
 disconnect(d, portalsBySide(level).get(`${first}/3`));

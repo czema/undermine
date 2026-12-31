@@ -338,8 +338,10 @@ with no file yet starts a new level: one segment, with the ship's start.
   opening, not the wall behind it. An entity under the pointer is picked
   before either.
 - The arrows at what's picked move it, by the grid (L: along the picked side
-  instead of the world's axes). The outline follows the mouse; the picture
-  catches up when it's let go.
+  instead of the world's axes). Dragged with Alt, an arrow turns what's
+  picked about itself (15 degrees at a time; 1 with the grid off); with Ctrl,
+  it stretches or shrinks it along itself. The outline follows the mouse;
+  the picture catches up when it's let go.
 - X extrudes the picked walls into new segments, their textures carrying on;
   B bridges two picked walls with a new segment; J joins two walls into one
   opening (the second's corners move to the first's); U closes an opening up;

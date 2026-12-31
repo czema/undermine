@@ -8,7 +8,7 @@
 //   right mouse held  look            W A S D, Space / C, Q / E   fly, slide, roll (Shift: fast)
 //   click             pick (Shift: more; Alt: an opening, not the wall behind)
 //   1 2 3 4           what a click picks: sides, segments, points; or paints
-//   drag an arrow     move what's picked, by the grid
+//   drag an arrow     move what's picked, by the grid (Alt: turn it about the arrow; Ctrl: stretch it along the arrow)
 //   X  extrude        B  bridge two walls     J  join two walls     U  close an opening
 //   T  texture it     G  take its texture     Del  delete           F  fly to it
 //   Ctrl+Z / Y        undo / redo             Ctrl+S  save          P  play (Shift: from here)
@@ -371,7 +371,8 @@ export class Editor {
 			const axis = this._grab(e);
 			if (axis >= 0) {
 				const pivot = this._pivot(), a = this._axes()[axis], from = this._along(e, pivot, a);
-				if (from !== null) this.drag = { pivot, a, from, by: 0, verts: this._moving(), entity: this.level.entities[this.sel.entity] };
+				const entity = this.level.entities[this.sel.entity], how = entity ? 'move' : e.altKey ? 'turn' : e.ctrlKey ? 'stretch' : 'move';
+				if (from !== null) this.drag = { pivot, a, from, by: 0, verts: this._moving(), entity, how, long: Math.hypot(...sub(this.tips[axis], pivot)) };
 				return;
 			}
 			this._click(this.pick(e, e.altKey), e);
@@ -379,9 +380,9 @@ export class Editor {
 		addEventListener('mouseup', e => {
 			if (e.button === 2 && this.looking) { this.looking = false; document.exitPointerLock?.(); }
 			if (e.button === 0 && this.drag) {
-				const by = this.drag.by;
+				const { by, how } = this.drag;
 				this.drag = null;
-				if (by) this.done(`move ${by}`); else { this.draft.cancel(); this.show(); }
+				if (by) this.done(how === 'turn' ? `turn ${by} degrees` : how === 'stretch' ? `stretch x${1 + by}` : `move ${by}`); else { this.draft.cancel(); this.show(); }
 			}
 		});
 		addEventListener('mousemove', e => {
@@ -464,11 +465,16 @@ export class Editor {
 	_drag(e) {
 		const g = this.drag, to = this._along(e, g.pivot, g.a);
 		if (to === null) return;
-		const by = this.grid ? Math.round((to - g.from) / this.grid) * this.grid : Math.round((to - g.from) * 100) / 100;
+		// A turn goes a quarter round for the arrow's length (15 degrees at a time; 1 with the grid off); a stretch doubles for it (by tenths; hundredths).
+		const far = (to - g.from) / g.long, snap = (x, step) => Math.round(Math.round(x / step) * step * 100) / 100;
+		const by = g.how === 'turn' ? snap(far * 90, this.grid ? 15 : 1) : g.how === 'stretch' ? Math.max(-0.9, snap(far, this.grid ? 0.1 : 0.01))
+			: this.grid ? Math.round((to - g.from) / this.grid) * this.grid : Math.round((to - g.from) * 100) / 100;
 		if (by === g.by || Math.abs(by) > 5000) return;
 		g.by = by;
 		const delta = mul(g.a, by);
-		if (g.entity) {
+		if (g.how === 'turn') ops.turnVertices(this.draft, g.verts, g.pivot, g.a, by);
+		else if (g.how === 'stretch') ops.stretchVertices(this.draft, g.verts, g.pivot, g.a, 1 + by);
+		else if (g.entity) {
 			const at = add(g.entity.at, delta), seg = this.compiled.segmentAt(...at);
 			this.draft.set('entities', this.sel.entity, { ...g.entity, at, segment: seg < 0 ? g.entity.segment : this.compiled.segments[seg].key });
 		} else ops.moveVertices(this.draft, g.verts, delta);

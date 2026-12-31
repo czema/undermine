@@ -119,6 +119,20 @@ export function moveVertices(d, from, delta) {
 	for (const [id, p] of from) d.set('vertices', id, add(p, delta).map(r4));
 }
 
+// The same vertices turned about the line through `pivot` along `axis` (a
+// unit vector), by `degrees`; or (stretch) each `factor` times as far along
+// `axis` from `pivot` as it was.
+export function turnVertices(d, from, pivot, axis, degrees) {
+	const t = degrees * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+	for (const [id, p] of from) {
+		const r = sub(p, pivot);
+		d.set('vertices', id, add(pivot, add(add(mul(r, c), mul(cross(axis, r), s)), mul(axis, dot(r, axis) * (1 - c)))).map(r4));
+	}
+}
+export function stretchVertices(d, from, pivot, axis, factor) {
+	for (const [id, p] of from) d.set('vertices', id, add(p, mul(axis, dot(sub(p, pivot), axis) * (factor - 1))).map(r4));
+}
+
 // A new segment on wall `a` ([segment, side]), out to the corners `far`
 // (vertex ids, one for each of the side's): its walls carry on those of the
 // segment it's on, their textures running on at the same size. `open`: its
