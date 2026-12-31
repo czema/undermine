@@ -1,0 +1,5 @@
+{
+	"regions": [
+		{ "entrances": ["90/4", "121/4"], "fog": { "color": "#8a0606", "density": 0.01, "most": 0.8 } }
+	]
+}

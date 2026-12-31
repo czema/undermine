@@ -1,5 +1,13 @@
 /public/assets/*
 !/public/assets/readme.txt
+# The new game's own files (levels, materials, missions) are kept; an editor's backups aren't.
+!/public/assets/missions/
+/public/assets/missions/*
+!/public/assets/missions/undermine/
+/public/assets/missions/undermine/*.bak
+/public/assets/missions/undermine/*.sav
+/public/assets/missions/undermine/*.ied
+/public/assets/missions/undermine/*.*.rdl
 node_modules/
 /server/server.log
 /server/console.log
