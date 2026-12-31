@@ -11,4 +11,5 @@
 node_modules/
 /server/server.log
 /server/console.log
+/server/editor.key
 /utils/levelgen/out/

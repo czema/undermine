@@ -151,7 +151,7 @@
 		#confirm { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; background: rgba(0,4,8,.85); font-size: 22px; letter-spacing: .2em; }
 		#confirm small { display: block; margin-top: 8px; font-size: 14px; letter-spacing: .1em; opacity: .8; }
 		#confirm button { margin: 0 8px; min-width: 6em; }
-		body:not(.debug) tr.dbg { display: none; }
+		body:not(.debug) tr.dbg, body:not(.debug) [data-do="edit"] { display: none; } /* (EDIT: the level picked, in the editor) */
 		body.menu #top, body.menu #corner, body.menu .panel, body.menu #powers, body.menu #countdown, body.menu #message, body.menu #crosshair, body.menu #lock { display: none; }
 		#automapLabel { display: none; position: fixed; top: 14px; left: 0; right: 0; text-align: center; font-size: 14px; letter-spacing: .3em; color: #cfe6ff; pointer-events: none; }
 		#automapLabel small { display: block; margin-top: 6px; font-size: 11px; letter-spacing: .15em; opacity: .7; }
@@ -296,6 +296,7 @@
 			</div>
 			<div id="error" data-on="setup" hidden></div>
 			<button data-do="abort">ABORT</button>
+			<button data-do="edit" data-on="setup" hidden>EDIT</button>
 			<button class="big" data-do="play">PLAY</button>
 		</div>
 		<div id="confirm" hidden><div>ABORT MISSION?<small>This game will be lost</small></div><div><button data-do="yes">YES</button><button data-do="no">NO</button></div></div>

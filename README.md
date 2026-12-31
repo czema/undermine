@@ -44,7 +44,8 @@ The address says where you are, so it can be copied to come back:
 - `#offline&level=descent/level05`: a game on that level (kept up to date as
   the game goes on). Opened, it loads that level with the settings kept and
   shows the ready screen (the browser lets the game have the mouse only after
-  a click or a key).
+  a click or a key);
+- `#edit&level=undermine/level01`: that level in the editor (below).
 
 Changing the `#` part by hand, or Back and Forward, reloads the page there.
 
@@ -201,7 +202,7 @@ reload once it's back.
 
 On the web server, the game server runs as a service (`node --watch
 server/main.js`, in the project's folder), IIS serves `public/`, and IIS
-forwards `/play` to the game server: the rule is in `public/web.config`. That takes three IIS features: WebSocket Protocol,
+forwards `/play` to the game server, with the editor's file store (`/levels`) and the music's file manager: the rules are in `public/web.config`. That takes three IIS features: WebSocket Protocol,
 URL Rewrite, and Application Request Routing with its proxy turned on.
 
 ## Assets
@@ -310,6 +311,54 @@ The compiler (`src/compile.js`) handles the rest:
 - **The start:** if your start position is within 3 units of a segment
   boundary, it moves to that segment's center.
 
+## The level editor
+
+`#edit&level=undermine/level01` opens that level in the editor; the setup
+screen's EDIT (shown with DEBUG checked) opens the level picked. The editor
+is the game in another state: the level is loaded into the room exactly as
+it is for play, nothing runs, and the camera flies anywhere, so what shows
+is what the game draws. Its code (`src/edit/`) is loaded only then. A name
+with no file yet starts a new level: one segment, with the ship's start.
+
+- Right mouse held looks; W A S D, Space and C, Q and E fly as the ship does
+  (Shift: fast).
+- 1 2 3 4 choose what a click picks: sides, segments, points, or paint (each
+  click textures a side; Alt+click takes its texture instead). Shift+click
+  picks more. Alt+click picks an opening, not the wall behind it. An entity
+  under the pointer is picked before either.
+- The arrows at what's picked move it, by the grid (L: along the picked side
+  instead of the world's axes). The outline follows the mouse; the picture
+  catches up when it's let go.
+- X extrudes the picked walls into new segments, their textures carrying on;
+  B bridges two picked walls with a new segment; J joins two walls into one
+  opening (the second's corners move to the first's); U closes an opening up;
+  Del deletes the picked segments, or the picked entity.
+- T puts the chosen texture on the picked sides (as the side's own, or laid
+  over it) and G takes the picked side's. The panel lists the textures (find
+  them by name) and has the side's texture coordinates (fit, turn, flip,
+  scale, shift) and its light.
+- The panel also has the segment's kind and the rock it's full of, an
+  opening's barrier (door, blastable, illusion, closed: its animation, lock
+  and key), the exit, what to place (the start, the reactor, hostages,
+  robots, powerups, lights: R turns the picked one to face as the camera
+  does), and what's wrong with the level (click one to go there).
+- Ctrl+Z and Ctrl+Y undo and redo, a step at a time. F flies to what's
+  picked, H to the start.
+- P plays the level as it is, from its start (Shift+P: from where the camera
+  is). Esc comes back to the editor, where the ship had got to.
+- Ctrl+S saves. Levels are saved in the undermine mission, by the game
+  server's file store (`server/levels.js`, at `/levels`: IIS forwards it, as
+  `/play`). It wants the key in `server/editor.key` (made up when the server
+  first starts; not in git), which the editor asks for once and keeps in the
+  browser. Without the key, or the server, the file is downloaded instead.
+  The file it replaces is kept beside it as `.bak`. Every step is also kept
+  in the browser until it's saved, and offered again if the page was closed
+  first.
+- READ .RDL reads an `.rdl` file in, in place of the level there.
+
+Each change loads the level again (about a third of a second for 340
+segments), so the editor always shows exactly what the game makes of it.
+
 ## Controls
 
 | Input | Action |
@@ -352,7 +401,9 @@ hostages are lost with the ship.
 |---|---|
 | `src/level.js` | The level format: what a `.level.json` holds, the sides' corners, and how it's written (a record a line). Pure JS. |
 | `src/compile.js` | Makes the level the game runs from one as it's kept: neighbour links, point-in-segment lookup, walls, doors, events, player starts, spawns. Pure JS. |
-| `src/edit/rdl.js` | Reads `.rdl` level files and makes them levels (`utils/rdl2level.mjs`). Not loaded by the game. Pure JS. |
+| `src/edit/rdl.js` | Reads `.rdl` level files and makes them levels (`utils/rdl2level.mjs`, and the editor's READ .RDL). Not loaded by the game. Pure JS. |
+| `src/edit/ops.js` | The editor's changes to a level, each one a step that can be undone (`Draft`): move, extrude, bridge, join, delete, textures, barriers, entities; and its checks. Pure JS. |
+| `src/edit/editor.js` | The level editor (`#edit`): its camera, picking, the arrows, the panel, saving and play. Loaded only there. |
 | `src/levelutil.js` | Seeded random numbers, segment path distances (BFS) and the step down them, powerup kinds, face geometry. Pure JS. |
 | `src/collision.js` | Static-world collision. A spatial hash of triangles, sphere sliding (`moveSphere`), and raycasts (`raycast`, `lineClear`); `levelCollision` builds it for a level. Pure JS. |
 | `src/world.js` | Builds the render meshes and collision from a level, with the one material walls and doors share (`levelMaterial`): editor light per vertex, overlays in the same pass. |
@@ -385,6 +436,7 @@ hostages are lost with the ship.
 | `src/net/mirror.js` | Online, the page's room kept as the server's from its snapshots, in the same lists the room keeps offline, so it's drawn the same way. Robots and the other ships are drawn 100 ms behind, between snapshots; shots fly on to the ship's own time, ahead of the server's: the page's own fired shots give way to the server's, and others' new ones ease in from the gun. |
 | `src/net/online.js` | The page's side of online play: the connection, the ship flown and its guns fired at once and corrected from snapshots, and the lag simulator. |
 | `server/main.js`, `server/rooms.js`, `server/env.js` | The game server (Node). `main.js`: WebSockets at `/play`, the lobby (the games: who hosts them, who may join), and for local development the game's files. `rooms.js`: the games' rooms, run by the clock in worker threads (one per core but the main one's; `WORKERS=0`: in the main one), each new game on the thread with fewest; their snapshots and the sector's end. `env.js` lets the game's modules run in Node: it maps `three`, and reads assets and PNGs (pngjs) from disk. |
+| `server/levels.js` | The editor's file store, on the game server at `/levels`: lists and saves the undermine mission's levels, for whoever has the key (`server/editor.key`). |
 
 ## Tests
 
@@ -394,6 +446,7 @@ node test/ship.test.mjs
 node test/room.test.mjs
 node test/rock.test.mjs
 node test/noise.test.mjs
+node test/edit.test.mjs
 node test/online.test.mjs
 ```
 
@@ -401,6 +454,11 @@ For every `assets/missions/descent/*.level.json`, the tests check that it compil
 texture id is in `gamedata.json`, every segment is reachable, the start is
 clear, walls face inward, and that 1,000 high-speed collisions never let a
 ship escape the level.
+
+The edit test makes a level with the editor's operations (extrude, bridge,
+join, doors, textures, entities, delete): each must leave a level that
+compiles cleanly, and undo must put everything back. It also names any
+segment of any level file that's folded over.
 
 The ship test flies a ship in Node from fixed commands, the way a server
 will: its top speeds, its turning, and the same commands flying the same path.

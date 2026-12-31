@@ -20,6 +20,7 @@ import { Worker } from 'node:worker_threads';
 import { WebSocketServer } from 'ws';
 import { host, log, FIRST } from './rooms.js'; // (here too: --watch watches what's imported here)
 import { files, FILES } from './files.js';
+import { levels, LEVELS } from './levels.js';
 const { RULES } = await import('../public/src/room.js');
 const { cleanName, cleanText, CHAT_MAX } = await import('../public/src/net/protocol.js');
 const { DIFFICULTIES } = await import('../public/src/robots.js');
@@ -32,13 +33,15 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 	'.json': 'application/json', '.png': 'image/png', '.ico': 'image/x-icon', '.gltf': 'model/gltf+json', '.wav': 'audio/wav', '.ogg': 'audio/ogg' };
 
 // The game's files (public/: on the web server IIS serves them and forwards
-// only /play and the music's files here), /status: the games, as JSON, and
-// the music's file manager (files.js).
+// only /play, the music's files and the editor's here), /status: the games,
+// as JSON, the music's file manager (files.js) and the editor's file store
+// (levels.js).
 const server = http.createServer((req, res) => {
 	const reply = (code, type = 'text/plain', body = '') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-cache' }); res.end(body); };
 	const url = new URL(req.url, 'http://localhost');
 	if (url.pathname === '/status') return reply(200, 'application/json', JSON.stringify(lobby()));
 	if (url.pathname === `/${FILES}` || url.pathname.startsWith(`/${FILES}/`)) return files(req, res, url, reply); // (the music's files: files.js)
+	if (url.pathname.startsWith(`/${LEVELS}/`)) return levels(req, res, url, reply); // (the editor's: levels.js)
 	let file;
 	try { file = path.join(ROOT, decodeURIComponent(url.pathname)); } catch { return reply(400); }
 	if (!file.startsWith(ROOT)) return reply(404);

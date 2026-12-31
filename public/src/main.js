@@ -43,6 +43,8 @@ const route = new URLSearchParams(location.hash.slice(1));
 const SERVER = new URL('play', location.href).href.replace(/^http/, 'ws');
 const net = route.has('online') ? new Online(SERVER, { lag: Number(params.get('lag')) || 0, jitter: Number(params.get('jitter')) || 0 }) : null;
 document.body.classList.toggle('online', !!net); // (no settings: offline's are kept)
+// #edit&level=undermine/level01: the level editor (edit/editor.js; startEditor), loaded only then.
+let editor = null;
 let otherShip = null; // player_ship's model: the other ships online, and the page's own destroyed (the death view)
 let wreck = null;     // (that, for the page's own)
 
@@ -105,7 +107,7 @@ const game = {
 	depth: 1,
 	secret: 0, // offline: in the mission's Nth secret level (from sector depth's secret exit), or 0
 	seed: Number(params.get('seed')) || (Math.random() * 1e9) | 0,
-	state: 'intro', // intro | setup | title (online) | playing | paused | dead | exiting | mineBlast | loading | complete
+	state: 'intro', // intro | setup | title (online) | playing | paused | dead | exiting | mineBlast | loading | complete | edit
 	player, camera, arsenal: null, enemies: null,
 };
 
@@ -208,55 +210,32 @@ function warmTextures() {
 	if (debugOn()) console.log(`textures: ${texs.size} sent in ${(performance.now() - t0).toFixed(0)} ms`);
 }
 
-async function loadSector() {
-	loading = true;
+// Level `name` loaded into the room, and its walls into the scene with
+// every texture, in place of the last level's.
+async function buildSector(name) {
 	sfx.stopAll(); // the last sector's sounds end with it
-	levelMusic = null;
 	mapLight.value = 1; // and its countdown's dimming (dimLights)
 	trails.clear();
-	// Offline it starts as soon as it's loaded (the ready screen if the
-	// mouse isn't held by then). Online the waiting room shows while it
-	// loads; then the ship waits at its start for the room's countdown (launch).
-	if (net) { setState('room'); document.exitPointerLock?.(); } else setState('loading');
-	goAt = Infinity;
-	hud.message('LOADING');
 	if (levelMeshes) {
 		scene.remove(levelMeshes);
 		levelMeshes.traverse(o => { if (o.geometry) o.geometry.dispose(); });
 		levelMeshes = null;
 	}
 	if (segLabels) { scene.remove(segLabels); segLabels.children.forEach(s => { s.material.map.dispose(); s.material.dispose(); }); segLabels = null; }
-	const t0 = performance.now();
-	const gd = await gameData();
-	sfx.sounds = gd.sounds ?? null;
-	const shipLoaded = modelCopy(gd.player_ship?.model);
-	// The room loads the level; its walls are drawn here, with every texture.
-	try {
-		const name = net ? net.level : game.secret ? mission.secrets[game.secret - 1].level : levelName(game.depth);
-		if (!name) throw new Error(`no level for sector ${game.depth}`);
-		if (!net) setRoute(`#offline&level=${name}`, game.depth > 1 || game.secret > 0);
-		await room.load(name, game.depth, async lvl => {
-			const named = await loadNamedTextures([
-				...lvl.walls.flatMap(w => [w.texture, w.overlay]),
-				...lvl.doors.flatMap(d => d.sides.flatMap(s => [s.texture, s.overlay])),
-				...[...rockKinds(lvl).values()].map(k => k.texture),
-			].filter(Boolean));
-			if (debugOn() && named.size) console.info('level texture files:', [...named.keys()].join(', '));
-			const built = buildWorld(lvl, named);
-			levelMeshes = built.meshes;
-			levelMeshes.add(await buildDecals(lvl));
-			levelFog.load(lvl);
-			bloom.heat.load(lvl);
-			return { world: built.collision, named };
-		});
-	} catch (err) {
-		console.error('could not load the level:', err);
-		hud.message(`SECTOR ${game.depth} FAILED TO LOAD<small>${err.message}</small>`);
-		if (net) toFoyer(`SECTOR ${game.depth} FAILED TO LOAD`);
-		// Offline, back to the setup screen to pick another.
-		if (!net) { document.exitPointerLock?.(); setState('setup'); errorEl.textContent = `SECTOR ${game.depth} FAILED TO LOAD: ${err.message}`; }
-		return;
-	}
+	await room.load(name, game.depth, async lvl => {
+		const named = await loadNamedTextures([
+			...lvl.walls.flatMap(w => [w.texture, w.overlay]),
+			...lvl.doors.flatMap(d => d.sides.flatMap(s => [s.texture, s.overlay])),
+			...[...rockKinds(lvl).values()].map(k => k.texture),
+		].filter(Boolean));
+		if (debugOn() && named.size) console.info('level texture files:', [...named.keys()].join(', '));
+		const built = buildWorld(lvl, named);
+		levelMeshes = built.meshes;
+		levelMeshes.add(await buildDecals(lvl));
+		levelFog.load(lvl);
+		bloom.heat.load(lvl);
+		return { world: built.collision, named };
+	});
 	({ level, world, projectiles, pickups, enemies, doors, wallEffects, matcens } = room);
 	enemies.lightAt = (p, out) => dynamicLighting.lightAt(p, out);
 	pickups.viewer = player;
@@ -270,6 +249,36 @@ async function loadSector() {
 	scene.add(levelMeshes);
 	game.enemies = enemies;
 	game.arsenal = net ? net.arsenal : pilot.arsenal;
+}
+const warm = () => warmShaders([...room.weapons.weapons.values(), ...robotShots().map(s => ({ model: shotModel(s) })), { model: otherShip }]);
+
+async function loadSector() {
+	loading = true;
+	levelMusic = null;
+	// Offline it starts as soon as it's loaded (the ready screen if the
+	// mouse isn't held by then). Online the waiting room shows while it
+	// loads; then the ship waits at its start for the room's countdown (launch).
+	if (net) { setState('room'); document.exitPointerLock?.(); } else setState('loading');
+	goAt = Infinity;
+	hud.message('LOADING');
+	const t0 = performance.now();
+	const gd = await gameData();
+	sfx.sounds = gd.sounds ?? null;
+	const shipLoaded = modelCopy(gd.player_ship?.model);
+	// The room loads the level; its walls are drawn here.
+	try {
+		const name = net ? net.level : game.secret ? mission.secrets[game.secret - 1].level : levelName(game.depth);
+		if (!name) throw new Error(`no level for sector ${game.depth}`);
+		if (!net && !editor) setRoute(`#offline&level=${name}`, game.depth > 1 || game.secret > 0);
+		await buildSector(name);
+	} catch (err) {
+		console.error('could not load the level:', err);
+		hud.message(`SECTOR ${game.depth} FAILED TO LOAD<small>${err.message}</small>`);
+		if (net) toFoyer(`SECTOR ${game.depth} FAILED TO LOAD`);
+		// Offline, back to the setup screen to pick another.
+		if (!net) { document.exitPointerLock?.(); setState('setup'); errorEl.textContent = `SECTOR ${game.depth} FAILED TO LOAD: ${err.message}`; }
+		return;
+	}
 	wasCounting = false;
 	lastCountdown = 0;
 	// Online the server says where the ship starts (its first snapshot).
@@ -286,12 +295,12 @@ async function loadSector() {
 	placeCamera();
 
 	trackAnimatedIn(scene); // (animated textures switch these materials between frames)
-	await warmShaders([...room.weapons.weapons.values(), ...robotShots().map(s => ({ model: shotModel(s) })), { model: otherShip }]);
+	await warm();
 
 	if (debugOn()) console.log(`sector ${game.depth} (${level.name}): ${level.segments.length} segments, ${level.walls.length} walls, ` +
 		`${level.spawns.length} robots, built in ${(performance.now() - t0).toFixed(0)} ms`);
 	const bossLevel = enemies.list.some(e => e.def.boss);
-	sectorText = `${game.secret ? `SECRET SECTOR ${game.secret}` : `SECTOR ${game.depth}`}<small>${net ? `Online ${RULE_NAMES[net.rules]} Â· ` : ''}Destroy the ${bossLevel ? 'boss' : 'reactor'}</small>`;
+	sectorText = `${game.secret ? `SECRET SECTOR ${game.secret}` : `SECTOR ${game.depth}`}<small>${net ? `Online ${RULE_NAMES[net.rules]} · ` : ''}Destroy the ${bossLevel ? 'boss' : 'reactor'}</small>`;
 	if (!net) hud.message(sectorText, 3);
 	// Out of the black (the exit, the mine's end) at once: seen behind the title screen.
 	fadeEl.style.opacity = 0;
@@ -300,6 +309,70 @@ async function loadSector() {
 	musicOf(room.name);
 	loading = false;
 	setState(net ? 'title' : input.locked || testing ? 'playing' : 'paused');
+}
+
+// The editor: the page in state 'edit', where nothing runs and the editor
+// has the camera (editFrame) and the level, loaded into the room again after
+// each change it makes (build). play(name, from, test): its level played, as
+// the editor has it (data.js setLevelData), from the level's start or from
+// `from` ({ position, quaternion }; test: without the mouse); the game going
+// to any screen but the one it may start on ends that (setState): Esc, the
+// ship destroyed, the level over.
+async function startEditor() {
+	setState('loading');
+	hud.message('LOADING');
+	const { Editor } = await import('./edit/editor.js');
+	let warmed = false;
+	editor = new Editor({
+		scene, camera, renderer, input, room, game, sfx, setRoute, setState,
+		async build(name) {
+			loading = true;
+			game.depth = 1;
+			fadeEl.style.opacity = redEl.style.opacity = 0;
+			hud.message('');
+			if (automap?.active) setAutomap(false);
+			exitRun = mineRun = null;
+			dead.active = false;
+			if (wreck) wreck.visible = false;
+			await buildSector(name);
+			trackAnimatedIn(scene);
+			if (!warmed) { warmed = true; await warm(); }
+			loading = false;
+		},
+		async play(name, from, test) {
+			mission = { id: name.split('/')[0], name: '', levels: [name], secrets: [] };
+			Object.assign(game, { depth: 1, secret: 0 });
+			room.difficulty = settings.difficulty;
+			Object.assign(player, { alive: false, score: 0 });
+			testing = !!test;
+			if (!test) input.requestLock();
+			await loadSector();
+			if (!from || game.state === 'edit') return;
+			const seg = level.segmentAt(from.position.x, from.position.y, from.position.z);
+			if (seg < 0) return; // (the camera's outside the mine: from the level's start)
+			player.position.copy(from.position);
+			player.quaternion.copy(from.quaternion);
+			player.segment = seg;
+			shipWas.copy(player.position);
+		},
+	});
+	await editor.open(route.get('level'));
+}
+function editFrame(dt) {
+	time += dt;
+	if (editor.frame(dt) && !loading) { // (false: its level isn't there yet: the last picture stays)
+		levelFog.update(camera.position);
+		effects.update(dt, camera.position, room.world);
+		cullRobots(null);
+		doors.cull(null);
+		bloom.haze.update(dt, effects.dynamicLights(), null, level, camera, levelFog.at);
+		bloom.heat.update(dt, null, camera);
+		updateAnimatedTextures(time);
+		dynamicLighting.update(effects.dynamicLights(), [], OBJECT_LIGHT_RANGE, camera);
+		draw();
+	}
+	input.endTick();
+	input.endFrame();
 }
 
 // Music (assets/music, uploaded with server/files.js), each frame as the
@@ -362,6 +435,8 @@ const MENUS = ['intro', 'setup', 'room', 'paused'];
 let testing = false; // (game.start: no pointer lock)
 let pausedAt = 0;
 function setState(s) {
+	// The editor's level being played: any screen but the one it starts on ends it.
+	if (editor && (['setup', 'intro', 'complete'].includes(s) || s === 'paused' && game.state !== 'loading')) { editor.resume(); return; }
 	game.state = s;
 	if (s === 'paused') pausedAt = performance.now();
 	if (s === 'setup') pick(settings.mission, settings.level).then(() => picked(levelEl.selectedIndex));
@@ -375,7 +450,7 @@ function setState(s) {
 		adminEl.hidden = !(net && roomNow?.host === net.id);
 		adminEl.querySelector('button').disabled = room.counting || !!room.ended; // (the level already ending)
 	}
-	document.body.classList.toggle('menu', MENUS.includes(s)); // (no HUD)
+	document.body.classList.toggle('menu', MENUS.includes(s) || s === 'edit'); // (no HUD)
 	document.body.classList.remove('letterbox'); // (placeCamera's)
 	document.body.classList.toggle('launching', s === 'title'); // (the view dimmed, as the pause screen dims it)
 }
@@ -383,7 +458,8 @@ function setState(s) {
 // Where the page is, in its address (to copy, and come back to): nothing
 // for the foyer, #offline for the setup screen, #offline&level=
 // descent/level05 for a game on that level (kept up to date as the game goes
-// on; opened, the game starts there, with the settings kept), and
+// on; opened, the game starts there, with the settings kept), #edit&level=
+// undermine/level01 for that level in the editor, and
 // #online&game=482915 for online game 482915 (opened, the page joins it;
 // #online&new makes a new one: see join). One changed by hand (or Back,
 // Forward) reloads the page, which goes there.
@@ -522,6 +598,7 @@ overlay.addEventListener('click', e => {
 	if (act === 'setup') setState('setup');
 	else if (act === 'create') location.hash = '#online&new';
 	else if (act === 'play') play();
+	else if (act === 'edit') fillPicks().then(list => { location.hash = `#edit&level=${list[missionEl.selectedIndex].levels[levelEl.selectedIndex]}`; });
 	else if (act === 'abort') abort();
 	else if (act === 'yes') quit();
 	else if (act === 'no') confirmEl.hidden = true;
@@ -559,7 +636,7 @@ addEventListener('keydown', e => {
 // puts it back, from any screen (savegame.js).
 const SAVE_KEY = 'undermine-save';
 addEventListener('keydown', e => {
-	if (net || !['F2', 'F3'].includes(e.code) || e.target.type === 'text') return;
+	if (net || editor || !['F2', 'F3'].includes(e.code) || e.target.type === 'text') return;
 	e.preventDefault(); // (F3 is the browser's find)
 	if (e.repeat) return;
 	if (e.code === 'F2') saveGame(); else restoreGame();
@@ -674,7 +751,7 @@ document.addEventListener('pointerlockchange', () => {
 		if (!loading && game.state === 'paused') setState('playing'); // (online, from the title state: launch)
 	} else if (game.state === 'playing' || game.state === 'dead') setState('paused');
 });
-renderer.domElement.addEventListener('click', () => { if (!loading && !input.locked) input.requestLock(); });
+renderer.domElement.addEventListener('click', () => { if (!loading && !input.locked && game.state !== 'edit') input.requestLock(); });
 
 // The foyer: the games on the game server, listed every 2 s while it shows
 // (a list-only connection), each by its host, mode, status, mission, level,
@@ -793,6 +870,7 @@ function showRoom(r) {
 	Object.assign(playEl, { textContent: !hosting ? 'WAITING FOR THE HOST' : r.forming ? 'START' : 'NEXT LEVEL', disabled: !hosting || !r.ready });
 }
 if (net) { setState('room'); join(); }
+else if (route.has('edit')) startEditor();
 else if (route.get('level')) { setState('loading'); newRun(route.get('level')); }
 else setState(route.has('offline') ? 'setup' : 'intro');
 listGames();
@@ -830,6 +908,7 @@ function frame(now) {
 	// last step left them, don't hitch as its frames drift across the steps.
 	// (Online the steps keep to the clock, as the server's do.)
 	if (!net && Math.abs(dt - TICK) < 0.001) dt = TICK;
+	if (game.state === 'edit') { editFrame(dt); return; }
 	if (net && !loading) net.receive(player, world, shipWas, ownFlight());
 
 	// Tab: the automap, while flying. Offline the game waits while it's up,
@@ -1545,7 +1624,7 @@ Object.defineProperties(game, {
 	setAutomap: { value: setAutomap }, sfx: { value: sfx }, wallEffects: { get: () => wallEffects }, pickups: { get: () => pickups }, matcens: { get: () => matcens }, dynamicLighting: { value: dynamicLighting },
 	settings: { value: settings },
 	start: { value: () => { testing = true; setState('loading'); newRun(); } }, // offline, the level picked (settings), with no pointer lock (automated tests)
-	net: { value: net }, room: { value: room },
+	net: { value: net }, room: { value: room }, editor: { get: () => editor },
 	noclip: { get: () => noclip, set: on => { noclip = !!on; } }, // (the ship's own noclip is each command's)
 });
 window.game = game;
