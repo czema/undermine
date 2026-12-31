@@ -1,7 +1,8 @@
 // Explosions and sparks (particles.js), the vclips that stay sprites, played
 // once, and the dynamic lights of explosions and shots. The lights are only
 // data, { position, color, intensity, distance, decay } (dynamicLights()):
-// dynlight.js lights the level with them, per pixel.
+// dynlight.js lights the level with them, per pixel. And the shocks of the
+// larger blasts, data too: distort.js bends the view by them.
 import * as THREE from 'three';
 import { glows } from './bloom.js';
 import { BURSTS, Particles } from './particles.js';
@@ -11,6 +12,9 @@ const BOLT_RANGE = 60;
 // Flares light a wide area: linear falloff and a long reach, not a hot spot
 // (weapons.js turns their power down to match: FLARE_LIGHT_SCALE).
 const FLARE_RANGE = 180, FLARE_DECAY = 1;
+// A lit explosion this big or bigger (its radius) sends out a shock: a shell
+// that grows to SHOCK_REACH[0] + SHOCK_REACH[1] x its size, at SHOCK_SPEED units a second.
+const SHOCK_SIZE = 6, SHOCK_REACH = [6, 2], SHOCK_SPEED = 70;
 
 // Sprite `s` (or a plane) sized to radius `r` for texture `tex`: the longer
 // side of the image spans 2r.
@@ -29,6 +33,7 @@ export class Effects {
 		this.playing = [];
 		this.flashes = []; // lights that die away: { ...light, power, life, max }
 		this.tracked = new Set(); // lights that follow something: { ...light, follow }
+		this.shocks = []; // blasts' shells: { position, reach, power, age, life }
 	}
 
 	// Every dynamic light now on.
@@ -83,6 +88,10 @@ export class Effects {
 		// Its sound (gamedata.json vclips' sound), as the original's explosions.
 		if (c.sound && !silent) this.sfx?.playFile(c.sound, pos);
 		if (c.light > 0) this.flash(pos, 0xffbb77, 250 * c.light * Math.max(1, size / 8), life);
+		if (c.light > 0 && size >= SHOCK_SIZE) {
+			const reach = SHOCK_REACH[0] + SHOCK_REACH[1] * size;
+			this.shocks.push({ position: pos.clone(), reach, power: Math.min(1.5, size / 10), age: 0, life: reach / SHOCK_SPEED });
+		}
 		return true;
 	}
 
@@ -107,6 +116,8 @@ export class Effects {
 			const k = l.life / l.max;
 			l.intensity = l.power * k * k;
 		}
+		for (const s of this.shocks) s.age += dt;
+		if (this.shocks.length) this.shocks = this.shocks.filter(s => s.age < s.life);
 	}
 
 	clear() {
@@ -114,6 +125,7 @@ export class Effects {
 		for (const p of this.playing) { this.scene.remove(p.sprite); p.sprite.material.dispose(); }
 		this.playing.length = 0;
 		this.flashes.length = 0;
+		this.shocks.length = 0;
 		this.tracked.clear();
 	}
 }

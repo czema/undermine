@@ -8,7 +8,7 @@
 // that keeps piled up explosions from hiding the view.
 import * as THREE from 'three';
 import { Haze } from './haze.js';
-import { Heat } from './heat.js';
+import { Distortion } from './distort.js';
 
 const STRENGTH = 1.1; // how bright the spill is (while playing: game.bloom.strength.value)
 const SPREAD = 0.85; // each wider blur's brightness, of the one before
@@ -34,7 +34,7 @@ export class Bloom {
 		this.scene.isXRRenderTarget = true;
 		this.scene.depthTexture = new THREE.DepthTexture(1, 1);
 		this.haze = new Haze(this.scene.depthTexture);
-		this.heat = new Heat(this.scene.depthTexture);
+		this.distort = new Distortion(this.scene.depthTexture);
 		this.blurs = Array.from({ length: SIZES }, () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }));
 		this.size = new THREE.Vector2();
 		this.strength = { value: STRENGTH };
@@ -56,8 +56,8 @@ void main() { gl_FragColor = vec4( 0.25 * ( lit( tap( -1.0, -1.0 ) ) + lit( tap(
 		// turning them into linear light and back took ten times as long.
 		const show = `void main() {
 	vec2 p = at;
-	#ifdef HEAT
-	p += texture2D( heat, at ).xy;
+	#ifdef DISTORT
+	p += texture2D( shift, at ).xy;
 	#endif
 	vec3 c = max( texture2D( from, p ).rgb, 0.0 ), b = clamp( texture2D( blur, p ).rgb * strength, 0.0, 1.0 );
 	c += b * max( 1.0 - c, 0.0 );
@@ -68,8 +68,8 @@ void main() { gl_FragColor = vec4( 0.25 * ( lit( tap( -1.0, -1.0 ) ) + lit( tap(
 	gl_FragColor = vec4( mix( c * shown / max( peak, 1e-4 ), vec3( shown ), over / ( over + 6.0 ) ) + grain / 255.0, 1.0 );
 }`.replaceAll('KNEE', KNEE.toFixed(2));
 		this.show = pass(show);
-		this.showHeat = pass(`uniform sampler2D heat;\n${show}`, { defines: { HEAT: '' } });
-		this.showHeat.uniforms.heat = { value: this.heat.target.texture };
+		this.showShifted = pass(`uniform sampler2D shift;\n${show}`, { defines: { DISTORT: '' } });
+		this.showShifted.uniforms.shift = { value: this.distort.target.texture };
 		this.quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)));
 		this.quad.frustumCulled = false;
 		this.stage = new THREE.Scene().add(this.quad);
@@ -80,7 +80,7 @@ void main() { gl_FragColor = vec4( 0.25 * ( lit( tap( -1.0, -1.0 ) ) + lit( tap(
 		const r = this.renderer, { x, y } = r.getDrawingBufferSize(this.size), b = this.blurs;
 		if (this.scene.width !== x || this.scene.height !== y) {
 			this.scene.setSize(x, y);
-			this.heat.target.setSize(Math.max(1, x >> 3), Math.max(1, y >> 3));
+			this.distort.target.setSize(Math.max(1, x >> 3), Math.max(1, y >> 3));
 			b.forEach((t, i) => t.setSize(Math.max(1, x >> i + 2), Math.max(1, y >> i + 2)));
 		}
 		r.setRenderTarget(this.scene);
@@ -91,8 +91,8 @@ void main() { gl_FragColor = vec4( 0.25 * ( lit( tap( -1.0, -1.0 ) ) + lit( tap(
 		for (let i = 1; i < SIZES; i++) this._pass(this.down, b[i - 1], b[i]);
 		for (let i = SIZES - 1; i > 0; i--) this._pass(this.up, b[i], b[i - 1]);
 		this._pass(this.haze.material, this.scene, b[0]);
-		const show = this.heat.seen ? this.showHeat : this.show; // (heat costs nothing where there's none)
-		if (this.heat.seen) this.heat.render(r, camera);
+		const shifted = this.distort.seen, show = shifted ? this.showShifted : this.show; // (it costs nothing where there's none)
+		if (shifted) this.distort.render(r, camera);
 		show.uniforms.blur.value = b[0].texture;
 		this._pass(show, this.scene, null);
 		r.autoClear = auto;

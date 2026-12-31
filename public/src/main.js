@@ -233,7 +233,7 @@ async function buildSector(name) {
 		levelMeshes = built.meshes;
 		levelMeshes.add(await buildDecals(lvl));
 		levelFog.load(lvl);
-		bloom.heat.load(lvl);
+		bloom.distort.load(lvl);
 		return { world: built.collision, named };
 	});
 	({ level, world, projectiles, pickups, enemies, doors, wallEffects, matcens } = room);
@@ -366,7 +366,7 @@ function editFrame(dt) {
 		cullRobots(null);
 		doors.cull(null);
 		bloom.haze.update(dt, effects.dynamicLights(), null, level, camera, levelFog.at);
-		bloom.heat.update(dt, null, camera);
+		bloom.distort.update(dt, null, camera);
 		updateAnimatedTextures(time);
 		dynamicLighting.update(effects.dynamicLights(), [], OBJECT_LIGHT_RANGE, camera);
 		draw();
@@ -1573,7 +1573,7 @@ function view(dt) {
 	const lit = vis && new Set(vis);
 	if (vis) for (const s of vis) walkOnce(s, n => lit.add(n));
 	bloom.haze.update(dt, effects.dynamicLights(), lit, level, camera, levelFog.at);
-	bloom.heat.update(dt, lit, camera);
+	bloom.distort.update(dt, lit, camera, effects.shocks);
 
 	headlight.intensity = player.alive && !exitRun?.eye ? HEADLIGHT.power : HEADLIGHT.dead; // dimmed in the views from outside: destroyed, or on the way out
 	hud.update(dt, game);
@@ -1620,7 +1620,7 @@ frame();
 // Handy for poking at things from the dev console.
 Object.defineProperties(game, {
 	level: { get: () => level }, world: { get: () => world }, doors: { get: () => doors },
-	scene: { value: scene }, renderer: { value: renderer }, bloom: { value: bloom }, haze: { value: bloom.haze }, heat: { value: bloom.heat }, headlight: { value: Object.assign(HEADLIGHT, { light: headlight }) }, hitboxes: { value: hitboxes }, automap: { get: () => automap },
+	scene: { value: scene }, renderer: { value: renderer }, bloom: { value: bloom }, haze: { value: bloom.haze }, distort: { value: bloom.distort }, headlight: { value: Object.assign(HEADLIGHT, { light: headlight }) }, hitboxes: { value: hitboxes }, automap: { get: () => automap },
 	setAutomap: { value: setAutomap }, sfx: { value: sfx }, wallEffects: { get: () => wallEffects }, pickups: { get: () => pickups }, matcens: { get: () => matcens }, dynamicLighting: { value: dynamicLighting },
 	settings: { value: settings },
 	start: { value: () => { testing = true; setState('loading'); newRun(); } }, // offline, the level picked (settings), with no pointer lock (automated tests)

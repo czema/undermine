@@ -26,6 +26,7 @@ import { bfs, downhill, centroid, powerupKind, clock } from './levelutil.js';
 import { loadGltf } from './gltf.js';
 import { trackAnimated, animateModelTexture } from './textures.js';
 import { glows } from './bloom.js';
+import { cloaked } from './distort.js';
 import { MaskedMaterial } from './glowmask.js';
 import { gameData, ASSETS } from './data.js';
 import { PRIMARIES, SECONDARIES, LASER_LEVELS, VULCAN_MAX, VULCAN_PICKUP, ROBOT_CHILDREN, weaponStats } from './weapons.js';
@@ -1315,8 +1316,11 @@ export function cloakModel(obj, amount, time, hit = false) {
 		for (const m of c.meshes) { m.o.material = m.own; m.fade.dispose(); }
 		c.black.dispose();
 		ud.cloakLook = null;
+		cloaked.delete(obj);
 		return;
 	}
+	cloaked.add(obj); // (distort.js: what's behind it wavers)
+	c.amount = amount;
 	if (hit && !c.hit) c.start = time;
 	c.hit = hit;
 	if (amount >= 1) {
