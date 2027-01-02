@@ -24,7 +24,7 @@
 //
 // The shared state is the room's gameplay (gameplay.js): the room calls
 // reconcile() whenever it changes, and doors match it — idempotent, desired
-// against actual, so a region entered again comes out the same. A shot on a
+// against actual, so a level entered again comes out the same. A shot on a
 // plain wall goes to the room's onWallShot (side `hit` handlers); flying
 // through sides is watched by the room too. `ships` below are the room's
 // ships in play.

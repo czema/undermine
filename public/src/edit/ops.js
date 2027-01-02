@@ -8,7 +8,7 @@
 // Pure JS, so it's tested in node (test/edit.test.mjs).
 import { SIDE_VERTS, OPPOSITE, newId, portalsBySide, emptyLevel } from '../level.js';
 import { checkHandlers, checkConds } from '../gameplay.js';
-import { withRegionVariables } from '../campaign.js';
+import { withLevelVariables } from '../campaign.js';
 
 export class Draft {
 	constructor(level, campaign = null) {
@@ -399,7 +399,7 @@ export function check(level, compiled, campaign = null) {
 	// own variables (gameplay.js): unknown variables, types, endings...
 	if (campaign) {
 		const merged = [];
-		const c = withRegionVariables(campaign, level.variables, merged);
+		const c = withLevelVariables(campaign, level.variables, merged);
 		// (What an action names in the level itself.)
 		const names = (list, where) => (Array.isArray(list) ? list.flat() : []).flatMap(a =>
 			typeof a.object === 'number' && !level.entities[a.object] ? [`${where}: no entity ${a.object} in this level`]

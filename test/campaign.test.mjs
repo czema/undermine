@@ -1,7 +1,7 @@
 // Run with: node test/campaign.test.mjs
 // The campaign's pure parts: definitions and their checks (campaign.js), the
 // gameplay state (gameplay.js) and the inventory (inventory.js).
-import { openCampaign, withRegionVariables } from '../public/src/campaign.js';
+import { openCampaign, withLevelVariables } from '../public/src/campaign.js';
 import { Gameplay } from '../public/src/gameplay.js';
 import * as inv from '../public/src/inventory.js';
 
@@ -28,9 +28,10 @@ const c = openCampaign({
 ok(c.warnings.length === 0, 'no warnings: ' + c.warnings.join('; '));
 ok(c.ship.maxEnergy === 200 && c.ship.initial.laser === 1, 'ship defaults');
 ok(c.variables.offer.initial === 'Available', 'enum initial');
+ok(openCampaign({ format: 'undermine-campaign', regions: { a: { name: 'A' } } }, 'old').levels.a.name === 'A', 'levels under their old name, regions');
 {
-	const notes = [], both = withRegionVariables(c, { offer: { type: 'boolean' }, door1: { type: 'boolean' } }, notes);
-	ok(both.variables.offer === c.variables.offer && both.variables.door1.scope === 'shared' && notes.length === 1, 'a region adds its variables, but not over the campaign\'s');
+	const notes = [], both = withLevelVariables(c, { offer: { type: 'boolean' }, door1: { type: 'boolean' } }, notes);
+	ok(both.variables.offer === c.variables.offer && both.variables.door1.scope === 'shared' && notes.length === 1, 'a level adds its variables, but not over the campaign\'s');
 }
 
 // ---- variables, timers, revisions
@@ -123,7 +124,7 @@ ok(!g.eval([{ timer: 'gate_override', active: true }]), 'released at 50');
 		p: { scope: 'personal', type: 'number', expired: [[]] } } }, 'bad').warnings;
 	ok(['inventory', 'give needs a player', 'inc p needs a player', 'can run out in any level', 'only a timer'].every(x => bad.some(w => w.includes(x))) && bad.length === 5, 'what a timer\'s handlers cannot do is told: ' + bad.join('; '));
 	const notes = [];
-	withRegionVariables(c, { door: { type: 'timer', expired: [[{ do: 'remove', object: 5 }, { do: 'release', object: 'it' }]] } }, notes);
+	withLevelVariables(c, { door: { type: 'timer', expired: [[{ do: 'remove', object: 5 }, { do: 'release', object: 'it' }]] } }, notes);
 	ok(notes.length === 1 && notes[0].includes('no object'), 'a level\'s own may name its things, but not "it"');
 }
 

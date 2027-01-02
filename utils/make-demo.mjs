@@ -1,4 +1,4 @@
-// Builds the two campaign demo regions, undermine/demo01 ("Relay Outpost")
+// Builds the two campaign demo levels, undermine/demo01 ("Relay Outpost")
 // and undermine/demo02 ("Supply Cave"), with the editor's operations
 // (public/src/edit/ops.js), and writes them to public/assets/missions/
 // undermine/. They exercise the gameplay architecture's worked scenarios
@@ -65,7 +65,7 @@ function makeDemo01(demo02Arrival) {
 	const dock = extrude(d, [CH, 2], 16);                             // the receiver, off the core hall
 	const pad = extrude(d, [s1, 0], 16);                              // the transport pad, off services
 
-	// The gate override is this region's own variable; reactor_down and
+	// The gate override is this level's own variable; reactor_down and
 	// core_installed are the campaign's (campaign.json refers to them).
 	L.variables = {
 		gate_override: { name: 'Gate override', type: 'timer' },

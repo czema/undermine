@@ -1,6 +1,6 @@
 // The full session save and restore, live: accept the job on demo01, F2,
 // ride to demo02, F3 — back on demo01 with the offer accepted and the
-// other region's state intact.
+// other level's state intact.
 export default async function ({ evaluate, shot, sleep }) {
 	const until = async (expr, s = 120) => { for (let i = 0; i < s && await evaluate(expr) !== true; i++) await sleep(500); return evaluate(expr); };
 	const key = code => evaluate(`(dispatchEvent(new KeyboardEvent('keydown', { code: '${code}' })), dispatchEvent(new KeyboardEvent('keyup', { code: '${code}' })), true)`);
@@ -11,7 +11,7 @@ export default async function ({ evaluate, shot, sleep }) {
 	if (await until(`game.state === 'playing'`) !== true) { console.log('NOT PLAYING'); return; }
 	await sleep(1000);
 
-	// Take the job, hurt a robot in demo01 for region state, then save.
+	// Take the job, hurt a robot in demo01 for level state, then save.
 	await evaluate(`(o => game.room.gameplay.run(o.options[0].selected, { event: 'OptionSelected', player: 0, ship: game.player }))(game.room.campaign.messages.job_offer)`);
 	await evaluate(`(e => e && (e.hp = 5))(game.room.enemies.list.find(e => e.robotId === 4))`);
 	await key('F2');

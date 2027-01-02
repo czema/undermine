@@ -37,9 +37,9 @@ export function saveRoom(room, pilot) {
 	return {
 		room: { levelTime: room.levelTime, ...plain(room, ['seed', 'rules', 'mirror', 'solo', 'difficulty', 'tick', 'time', 'startedAt', 'levelTime', 'depth', 'name']) },
 		gameplay: room.gameplay?.save(),
-		// The region's own variables (a region snapshot puts them back without
+		// The level's own variables (a level snapshot puts them back without
 		// touching the campaign-wide state: restoreRoom gameplay: false).
-		regionShared: [...room.regionVars ?? []].map(id => [id, room.gameplay?.shared.get(id)]),
+		levelShared: [...room.levelVars ?? []].map(id => [id, room.gameplay?.shared.get(id)]),
 		ship: { ...plain(s, SHIP_SKIP), quaternion: s.quaternion.toArray(), inventory: [...s.inventory] },
 		arsenal: { primary: pilot.arsenal.primary, secondary: pilot.arsenal.secondary },
 		checkpoint: pilot.checkpoint ?? null,
@@ -58,17 +58,17 @@ export function saveRoom(room, pilot) {
 	};
 }
 
-// `save` (saveRoom) over `room`, just loaded with the same level. A region
+// `save` (saveRoom) over `room`, just loaded with the same level. A level
 // snapshot (coming back through a transport) skips the ship and the
-// campaign-wide gameplay state, putting back only the region's own variables.
+// campaign-wide gameplay state, putting back only the level's own variables.
 export function restoreRoom(room, pilot, save, { ship: withShip = true, gameplay: withGameplay = true } = {}) {
 	const { enemies, pickups, doors, matcens, level, wallEffects } = room, s = pilot.ship;
 	unplain(room, save.room);
 	room.startedAt = room.time - save.room.levelTime;
 	if (withGameplay && save.gameplay) room.gameplay?.restore(save.gameplay);
 	else if (room.gameplay) {
-		for (const [id, v] of save.regionShared ?? []) room.gameplay._write(id, null, v);
-		room.gameplay.regionClock = save.gameplay.regionClock ?? save.gameplay.clock; // (its timers that ran out since have handlers to run)
+		for (const [id, v] of save.levelShared ?? save.regionShared ?? []) room.gameplay._write(id, null, v);
+		room.gameplay.levelClock = save.gameplay.levelClock ?? save.gameplay.regionClock ?? save.gameplay.clock; // (its timers that ran out since have handlers to run; region...: the names in saves until 2027-01-02)
 	}
 
 	if (withShip) {

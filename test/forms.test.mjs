@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { opened, stringify, portalsBySide } from '../public/src/level.js';
-import { openCampaign, withRegionVariables, stringifyCampaign } from '../public/src/campaign.js';
+import { openCampaign, withLevelVariables, stringifyCampaign } from '../public/src/campaign.js';
 import { compileLevel } from '../public/src/compile.js';
 import { Draft, newLevel, extrude, addEntity, check } from '../public/src/edit/ops.js';
 import { Forms, put, lift, get } from '../public/src/edit/forms.js';
@@ -62,10 +62,10 @@ d.cancel();
 {
 	const level = { ...newLevel('Timers'), variables: { own: { type: 'timer' } } }, ids = ['all', 'each'];
 	const doc = { format: 'undermine-campaign', variables: { all: { scope: 'shared', type: 'timer' }, each: { scope: 'personal', type: 'timer' }, n: { scope: 'personal', type: 'number' } } };
-	const campaign = withRegionVariables(openCampaign(doc, 'timers'), level.variables);
-	const f = new Forms({ level, doc, campaign, gd, regions: [], weapons: [], texture: '', open: new Set(['variables', 'variables|own', 'c:variables', ...ids.map(id => `c:variables|${id}`)]), find: '', here: 0 });
+	const campaign = withLevelVariables(openCampaign(doc, 'timers'), level.variables);
+	const f = new Forms({ level, doc, campaign, gd, levels: [], weapons: [], texture: '', open: new Set(['variables', 'variables|own', 'c:variables', ...ids.map(id => `c:variables|${id}`)]), find: '', here: 0 });
 	const does = (html, at) => { const s = html.split(`data-at="${at}|expired|0|0"`)[1].split('</select>')[0]; return ['set', 'start timer', 'remove object', 'give item', 'add to', 'end the game'].filter(x => s.includes(`>${x}</option>`)).join(); };
-	assert.equal(does(f.region(), 'variables|own'), 'set,start timer,remove object,add to');
+	assert.equal(does(f.ownThings(), 'variables|own'), 'set,start timer,remove object,add to');
 	assert.equal(does(f.tables(), 'c:variables|all'), 'set,start timer,add to');
 	assert.equal(does(f.tables(), 'c:variables|each'), 'set,start timer,give item,add to,end the game');
 	// An action can name anything in play: not a start or a light, which are places.
@@ -73,7 +73,7 @@ d.cancel();
 	for (const [what, e] of Object.entries({ robot: { robot: { id: 3 } }, reactor: { reactor: {} }, hostage: { hostage: { size: 5 } }, powerup: { powerup: { id: 2 } }, light: { light: {} } })) id[what] = addEntity(d, e, [0, 0, 0], Number(Object.keys(level.segments)[0]));
 	const start = Number(Object.entries(level.entities).find(([, e]) => e.start)[0]);
 	d.set('variables', 'own', { type: 'timer', expired: [[{ do: 'remove', object: id.reactor }]] });
-	const named = new Forms({ ...f, level }).region().split('data-at="variables|own|expired|0|0|object"')[1].split('</select>')[0];
+	const named = new Forms({ ...f, level }).ownThings().split('data-at="variables|own|expired|0|0|object"')[1].split('</select>')[0];
 	for (const [what, n] of Object.entries({ ...id, start })) assert.equal(named.includes(`value="${n}"`), !['light', 'start'].includes(what), what);
 	const told = n => { d.set('variables', 'own', { type: 'timer', expired: [[{ do: 'remove', object: n }]] }); return check(level, compileLevel(level), campaign).some(p => /is a place/.test(p.text)); };
 	assert.ok(told(start) && told(id.light) && !told(id.reactor) && !told(id.robot));
@@ -83,11 +83,11 @@ d.cancel();
 let forms = 0;
 const lost = html => { const m = /[^>]*\(not found\)/.exec(html); assert.ok(!m, `lost: ${m?.[0]}`); return html; };
 for (const file of fs.readdirSync(DIR).filter(f => f.endsWith('.level.json'))) {
-	const L = opened(read(file)), c = withRegionVariables(campaign, L.variables), at = portalsBySide(L), before = stringify(L);
+	const L = opened(read(file)), c = withLevelVariables(campaign, L.variables), at = portalsBySide(L), before = stringify(L);
 	const open = new Set(['down', 'placed', 'ship', 'names', 'variables', ...Object.keys(L.variables).map(v => `variables|${v}`)]);
 	for (const [t, r] of Object.entries(doc)) if (typeof r === 'object' && !Array.isArray(r)) { open.add(`c:${t}`); for (const id of Object.keys(r)) open.add(`c:${t}|${id}`); }
-	const f = new Forms({ level: L, doc, campaign: c, gd, regions: ['undermine/demo01', 'undermine/demo02'], weapons: [[0, 'laser']], texture: 'rock001', open, find: '', here: 9 });
-	const all = [f.region()];
+	const f = new Forms({ level: L, doc, campaign: c, gd, levels: ['undermine/demo01', 'undermine/demo02'], weapons: [[0, 'laser']], texture: 'rock001', open, find: '', here: 9 });
+	const all = [f.ownThings()];
 	// (A campaign's message may name a thing of another level: demo01's.)
 	if (file === 'demo01.level.json') all.push(f.tables()); else assert.ok(f.tables().length > 1000);
 	for (const [id, e] of Object.entries(L.entities)) all.push(f.entity(id, e));

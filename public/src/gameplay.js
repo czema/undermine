@@ -28,8 +28,8 @@ export class Gameplay {
 	constructor(campaign) {
 		this.campaign = campaign;
 		this.clock = 0;
-		this.regionVars = new Set(); // the ids that are the region's own (the room says), and
-		this.regionClock = 0; // the clock when its timers were last looked at (advance)
+		this.levelVars = new Set(); // the ids that are the level's own (the room says), and
+		this.levelClock = 0; // the clock when its timers were last looked at (advance)
 		this.shared = new Map();
 		this.personal = new Map(); // player id -> Map(var -> value)
 		this.sharedRev = 1; // bumped on actual changes to shared variables
@@ -109,10 +109,10 @@ export class Gameplay {
 	}
 
 	// ---- the clock. Each tick: advance, and catch the timers it has passed
-	// since the last one: each once. A region's own were last looked at when
-	// it was last played (regionClock), so one that ran out while the player was
+	// since the last one: each once. A level's own were last looked at when
+	// it was last played (levelClock), so one that ran out while the player was
 	// elsewhere is caught on their return. By its value a timer is: running (past
-	// the clock), run out with its handlers still to run (past regionClock), or
+	// the clock), run out with its handlers still to run (past levelClock), or
 	// over. They go in the order they ran out (at the same moment, in the order
 	// declared), each looked at again first: one before it may have cancelled it
 	// or started it again. `expired` (id, its definition, whose it is: null for a
@@ -121,13 +121,13 @@ export class Gameplay {
 	advance(dt, expired = null) {
 		const was = this.clock, now = this.clock += dt, vars = this.campaign.variables, due = [];
 		for (const id in vars) {
-			const d = vars[id], since = this.regionVars.has(id) ? this.regionClock : was;
+			const d = vars[id], since = this.levelVars.has(id) ? this.levelClock : was;
 			if (d.type !== 'timer') continue;
 			const look = (at, player) => { if (at > since && at <= now) due.push({ id, d, player, at }); };
 			if (d.scope === 'shared') look(this.shared.get(id), null);
 			else for (const [player, own] of this.personal) look(own.get(id), player);
 		}
-		this.regionClock = now;
+		this.levelClock = now;
 		for (const { id, d, player, at } of due.sort((a, b) => a.at - b.at)) {
 			if (this.get(id, player) !== at) continue;
 			if (player === null) this.sharedRev++;
@@ -176,7 +176,7 @@ export class Gameplay {
 	// ---- occurrences. Handlers run in authored order; each is an ordered
 	// list of actions; a failed require ends its handler only, keeping
 	// earlier changes. Actions can't dispatch events. occ is the immutable
-	// snapshot: { event, region, segment, side, category ('ship', 'robot',
+	// snapshot: { event, level, segment, side, category ('ship', 'robot',
 	// 'object', 'powerup', 'projectile', 'reactor'), objectType (a campaign object's
 	// type, a robot's or powerup's id), instance, player, weapon (its id), damage,
 	// timer (its id), ship (the responsible player's live ship, for conditions and inventory) }.
@@ -246,7 +246,7 @@ export class Gameplay {
 	// ---- saving (the campaign's share of a solo session save)
 	save() {
 		return {
-			clock: this.clock, regionClock: this.regionClock,
+			clock: this.clock, levelClock: this.levelClock,
 			shared: [...this.shared],
 			personal: [...this.personal].map(([p, vars]) => [p, [...vars]]),
 			ending: this.pendingEnding,
@@ -254,7 +254,7 @@ export class Gameplay {
 	}
 	restore(s) {
 		this.clock = s.clock;
-		this.regionClock = s.regionClock ?? s.clock;
+		this.levelClock = s.levelClock ?? s.regionClock ?? s.clock;
 		this.shared = new Map(s.shared);
 		this.personal = new Map(s.personal.map(([p, vars]) => [p, new Map(vars)]));
 		this.pendingEnding = s.ending ?? null;

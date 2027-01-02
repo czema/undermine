@@ -11,7 +11,7 @@ export default async function ({ evaluate, shot, sleep }) {
 	await evaluate(`game.start('undermine/demo01')`);
 	if (await until(`game.state === 'playing'`) !== true) { console.log('NOT PLAYING:', await evaluate('game.state')); await shot('demo-fail.png'); return; }
 	await sleep(1500);
-	console.log('region', await evaluate('game.room.name'), 'campaign', await evaluate('game.room.campaign?.id'),
+	console.log('level', await evaluate('game.room.name'), 'campaign', await evaluate('game.room.campaign?.id'),
 		'objects', await evaluate('game.room.objects.list.length'));
 	await shot('demo-start.png');
 
@@ -72,7 +72,7 @@ export default async function ({ evaluate, shot, sleep }) {
 		const f = p.forward(p.position.clone()); return n.map(k => { const c = [0, 1, 2].map(i => sg.sideCorners[k].reduce((s, q) => s + q[i], 0) / 4 - p.position.getComponent(i)); return (c[0] * f.x + c[1] * f.y + c[2] * f.z) / Math.hypot(...c); }).map(v => v.toFixed(2)).join(); })()`);
 	console.log('facing the opening (1)', await facing());
 
-	// And back: step off, step on, ride home; the region kept its state and
+	// And back: step off, step on, ride home; the level kept its state and
 	// the personal offer survived the travel.
 	const pad2 = await evaluate(`game.room.level.segments.findIndex(s => s.transport)`);
 	const pad2C = await evaluate(`game.room.level.segments[${pad2}].center`);

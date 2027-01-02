@@ -4,6 +4,8 @@
 
 This document defines the gameplay runtime, its authoring contract and acceptance criteria. It adds to the existing engine architecture. Rendering, network transport and asset formats remain outside its scope. Names below describe semantics. Examples use pseudocode and do not prescribe a serialization format.
 
+**Terms.** A *level* is a loadable component of a campaign, kept in a file of its own and loaded and simulated as a unit. *Region* has no technical meaning: informally, it is some part of a level.
+
 **Core rule.** Players share one physical world. Each player owns their progress, knowledge and possessions. Gameplay occurrences execute finite lists of actions. Variables hold data. Conditions read data. Changing a variable never dispatches an event.
 
 **Reading guide**
@@ -23,7 +25,7 @@ This document defines the gameplay runtime, its authoring contract and acceptanc
 
 ### Campaign initialization
 
-Load the campaign manifest, variable dictionary, region references and global transforms, object and pickup definitions, environmental damage identifiers, materials, channels, messages, endings and resource references. Resolve IDs before simulation. Use stable authored instance IDs within each region and collision-free runtime IDs for created objects. Preserve runtime identity through unloading and restoration.
+Load the campaign manifest, variable dictionary, level references and global transforms, object and pickup definitions, environmental damage identifiers, materials, channels, messages, endings and resource references. Resolve IDs before simulation. Use stable authored instance IDs within each level and collision-free runtime IDs for created objects. Preserve runtime identity through unloading and restoration.
 
 The campaign specifies `start_level`, ship defaults and separate initial and respawn loadouts including energy, shields and item quantities. Initialize shared variables once and personal variables once per participant. Assign placed `player_start` objects in stable order by player index modulo start count. Require at least one start. Use its transform for the first checkpoint. Warn about potential overlap when the intended player count exceeds the available starts.
 
@@ -31,14 +33,14 @@ Solo, competitive campaign and anarchy use the same simulation. Anarchy uses pur
 
 ### Ownership and persistence
 
-- **Campaign** owns the clock, shared variables, regional state, active regions and pending ending.
+- **Campaign** owns the clock, shared variables, each level's state, active levels and pending ending.
 - **Player** owns personal variables, inbox and read status, automap knowledge and markers, checkpoint and association with a ship. Preserve these across ordinary death.
 - **Ship** owns position, motion, energy, shields, inventory, temporary effects and active equipment interactions.
-- **Region** owns physical instances, robot health, position and provocation, dropped items, consumed or removed placements, structural changes and resumable machinery state. Store enough motion and AI state to resume consistently. Derived values can be recomputed.
+- **Level** owns physical instances, robot health, position and provocation, dropped items, consumed or removed placements, structural changes and resumable machinery state. Store enough motion and AI state to resume consistently. Derived values can be recomputed.
 
 Initialize geometry and placements from the level once. On subsequent loads restore the persisted state, including removals, before evaluating shared environmental conditions. Initialize driven surfaces and doors to the correct state before releasing the player. Never reintroduce consumed pickups or destroyed robots by reapplying original placements.
 
-Simulate a region while at least one player occupies it. The server may simulate several concurrently. Suspend physical simulation when the last player leaves. Do not integrate missed physics, replenish unattended resources or run background AI. An active destination retains its current simulation when another player arrives.
+Simulate a level while at least one player occupies it. The server may simulate several concurrently. Suspend physical simulation when the last player leaves. Do not integrate missed physics, replenish unattended resources or run background AI. An active destination retains its current simulation when another player arrives.
 
 There is one campaign simulation clock. In-game maps, messages and terminals leave it running. Explicit solo pause conceals the play view and suspends simulation. Multiplayer play continues. Save the clock with the world. Offline wall-clock time does not consume saved durations.
 
@@ -65,11 +67,11 @@ Evaluate requirements at execution, robot eligibility at acquisition, access on 
 
 ### Environmental revision
 
-Keep one shared revision and one last-evaluated revision per active region. Increment the shared revision on actual changes to shared variables. Detect shared timer expiration once per active-to-inactive transition, even in ticks without writes. Scanning active timers is sufficient. A restarted timer must invalidate its former expiration. Personal timer checks can read the clock directly.
+Keep one shared revision and one last-evaluated revision per active level. Increment the shared revision on actual changes to shared variables. Detect shared timer expiration once per active-to-inactive transition, even in ticks without writes. Scanning active timers is sufficient. A restarted timer must invalidate its former expiration. Personal timer checks can read the clock directly.
 
-On load, force a complete evaluation of the region's conditional properties. During play compare revisions each simulation tick and reevaluate the region's conditional properties only on mismatch. Multiple writes can coalesce. Update the recorded revision after evaluation. Personal changes never drive shared geometry.
+On load, force a complete evaluation of the level's conditional properties. During play compare revisions each simulation tick and reevaluate the level's conditional properties only on mismatch. Multiple writes can coalesce. Update the recorded revision after evaluation. Personal changes never drive shared geometry.
 
-A practical tick order is to advance the clock and reconcile expirations, resolve gameplay occurrences with their handlers, reconcile any further dirty regions, then commit a pending ending. Ensure expired conditions are current before relevant physics decisions. Handler reads see prior variable writes immediately. Environmental reconciliation only updates desired physical properties. It cannot write variables, dispatch handlers or replay a door animation when the desired state is unchanged.
+A practical tick order is to advance the clock and reconcile expirations, resolve gameplay occurrences with their handlers, reconcile any further dirty levels, then commit a pending ending. Ensure expired conditions are current before relevant physics decisions. Handler reads see prior variable writes immediately. Environmental reconciliation only updates desired physical properties. It cannot write variables, dispatch handlers or replay a door animation when the desired state is unchanged.
 
 ## 2. Event contract
 
@@ -88,7 +90,7 @@ For SideCrossed, default `allow_non_player_objects` to false. When true, include
 
 ### Execution and context
 
-Capture immutable occurrence data before running handlers. Include the triggering region, segment and side, relevant object IDs and types, source, affected or crossing object, responsible player where available, and applicable weapon and damage information. Present role-specific selectors such as “crossing object” in the editor. Bind the responsible player once for the occurrence. Object identity survives in the snapshot even if its live instance is removed.
+Capture immutable occurrence data before running handlers. Include the triggering level, segment and side, relevant object IDs and types, source, affected or crossing object, responsible player where available, and applicable weapon and damage information. Present role-specific selectors such as “crossing object” in the editor. Bind the responsible player once for the occurrence. Object identity survives in the snapshot even if its live instance is removed.
 
 1. Dispatch handlers in authored order. Finish one occurrence before processing the next.
 2. Evaluate each action against current live state and the immutable occurrence. Earlier changes are visible to later actions and handlers.
@@ -96,7 +98,7 @@ Capture immutable occurrence data before running handlers. Include the triggerin
 4. Skip a player-dependent action without valid context and log a diagnostic. Never choose a substitute player or broadcast the effect. Unavailable live object targets produce a diagnostic and no operation.
 5. Actions cannot dispatch events, directly or indirectly. No event invocation, variable-change handlers, loops, branches or delayed event queues. Later simulation occurrences remain valid, a timer running out among them. For example, adding inventory never fires OnCollected. A newly created pickup can be collected on a subsequent physics update.
 
-Direct physical targets must belong to the triggering region. A shared variable can affect other regions through declarative properties. Never load another region solely to run an action.
+Direct physical targets must belong to the triggering level. A shared variable can affect other levels through declarative properties. Never load another level solely to run an action.
 
 ### Action reference
 
@@ -114,7 +116,7 @@ Parameters below use symbolic IDs. Validate scope, type and applicable target ro
 - `AddInventory(type, count)` and `RemoveInventory(type, count)` transfer a positive quantity directly. Apply all or none. Insufficient capacity or quantity leaves inventory unchanged and execution continues. No world pickup, ejection or collection event. No capacity-test condition. A subsequent reward flag can therefore be set even if the player forfeits the item.
 - `ModifyEnergy(delta)` and `ModifyShields(delta)` apply signed adjustments bounded by zero and the effective maximum. Zero is the floor for direct adjustment. Keep direct adjustments outside the combat damage and destruction pipeline.
 - `DeliverMessage(shipMessageId)` adds the referenced notification to the responsible player's inbox.
-- `AutomapShowObject(instance)` records a current-region object's location for that player without revealing geometry.
+- `AutomapShowObject(instance)` records a current-level object's location for that player without revealing geometry.
 
 **Physical objects**
 
@@ -176,7 +178,7 @@ Possession immediately confers the mode's capability. No installation, equipment
 
 While the pickup is possessed, rear view indicates the nearest eligible visible target in a short engine-defined range with clear line of sight. Require the towable flag and no existing tow owner. A flagged robot qualifies. Firing in rear view attaches the indicated target or releases the existing one. Give visual feedback while attached. Leaving rear view preserves the tow. No energy cost.
 
-Keep one target per towing ship and one owner per target. Resolve simultaneous claims through authoritative ordering. Aim for a short fixed offset behind the ship, use normal swept collision and sliding, and avoid pulling through walls. Increase drag with mass without a designed maximum mass. Release on excessive separation, ship destruction, equipment loss, target removal or transport. Leave cargo in the origin region on travel.
+Keep one target per towing ship and one owner per target. Resolve simultaneous claims through authoritative ordering. Aim for a short fixed offset behind the ship, use normal swept collision and sliding, and avoid pulling through walls. Increase drag with mass without a designed maximum mass. Release on excessive separation, ship destruction, equipment loss, target removal or transport. Leave cargo in the origin level on travel.
 
 Ordinary pushing remains available. Route actual side transitions through the same detection regardless of movement source. No sustained pressure-plate simulation or special delivery subsystem.
 
@@ -186,7 +188,7 @@ Ordinary pushing remains available. Route actual side transitions through the sa
 
 Define an optional target condition on the robot type. Different types may share the same assets. No per-instance allegiance override, faction entity or spatial affiliation zone. At ordinary acquisition evaluate prospective players independently. A player qualifies if permanently recorded as a provocateur, if there is no filter, or if the filter succeeds. Awareness, line of sight and normal target choice still apply. Reputation does not rank targets.
 
-Keep the current target until ordinary disengagement. Changes to variables do not interrupt pursuit. Reevaluate on acquisition. Damage strictly greater than 10 in one attributed occurrence provokes the individual robot against that player permanently for that robot's lifetime, including across player deaths and region reloads. Do not accumulate smaller hits. Splash qualifies. No automatic reputation adjustment or collective response. Robots never deliberately target robots or wage independent faction combat.
+Keep the current target until ordinary disengagement. Changes to variables do not interrupt pursuit. Reevaluate on acquisition. Damage strictly greater than 10 in one attributed occurrence provokes the individual robot against that player permanently for that robot's lifetime, including across player deaths and level reloads. Do not accumulate smaller hits. Splash qualifies. No automatic reputation adjustment or collective response. Robots never deliberately target robots or wage independent faction combat.
 
 ### Responsibility
 
@@ -201,7 +203,7 @@ Use a nullable player identity. Preserve causal attribution across damage chains
 
 ### Messages
 
-Keep text and optional graphics in campaign resources addressed by stable ID. Definitions may span files. Load definitions independently of region simulation and resolve referenced graphics on demand.
+Keep text and optional graphics in campaign resources addressed by stable ID. Definitions may span files. Load definitions independently of level simulation and resolve referenced graphics on demand.
 
 **Ship messages** are short receive-only pager notifications with sender, text and optional graphic. No subject, choices or outbound transmission. Deliver by ID. Persist the individual inbox and read status. Text can name undiscovered places without changing map knowledge.
 
@@ -215,25 +217,25 @@ Represent factions through authored variables, messages, assets and consequences
 
 Keep discovery independent per player. Prefer reusing actual visible segments from the existing visibility traversal, including valid views through grates. Use traversal-based discovery if accurate visibility reuse proves impractical. No scripted tunnel revelation. Record observed map-relevant changes separately from shared geometry. A player returning to an old map sees the last observed wall until rediscovery. Color observed blastable walls distinctly. After observed destruction show the revealed passage and remove the old wall.
 
-Object definitions or placements control ordinary map visibility. Explicit revelation may show a floating marker in unexplored space within the current region. Record location at revelation. Retain the last observation until direct observation corrects it, including discovering a removed object is gone. Do not track other players through carried objects. A hotkey toggles a personal marker in the current segment. No arbitrary point selection or annotations.
+Object definitions or placements control ordinary map visibility. Explicit revelation may show a floating marker in unexplored space within the current level. Record location at revelation. Retain the last observation until direct observation corrects it, including discovering a removed object is gone. Do not track other players through carried objects. A hotkey toggles a personal marker in the current segment. No arbitrary point selection or annotations.
 
-A hotkey switches between regional and global views. Transform known regional maps using campaign position and orientation. Draw discovered directed transportation links from their known endpoints. Permit inspecting any explored region's personal map without loading its simulation. Presenting a route prompt reveals that direction, the destination name and global location even if declined. Never infer a reverse route or reveal unexplored destination geometry.
+A hotkey switches between a view of the current level and a global one. Transform the maps of known levels using campaign position and orientation. Draw discovered directed transportation links from their known endpoints. Permit inspecting any explored level's personal map without loading its simulation. Presenting a route prompt reveals that direction, the destination name and global location even if declined. Never infer a reverse route or reveal unexplored destination geometry.
 
 ### Transport
 
-A transport segment has one destination region and segment. Use ordinary doors ahead of the segment for access restrictions. Return paths, alternate exits and hubs are authored independently. Show destination on entry and request confirmation. Declining leaves the ship in place. Avoid repeated prompts until reentry.
+A transport segment has one destination level and segment. Use ordinary doors ahead of the segment for access restrictions. Return paths, alternate exits and hubs are authored independently. Show destination on entry and request confirmation. Declining leaves the ship in place. Avoid repeated prompts until reentry.
 
 On acceptance release any tow, fade to black, activate or load the destination, place the ship at the target segment center and establish the arrival checkpoint. Use the destination's local outward orientation when defined, otherwise a stable segment-relative orientation. Fade back in. Do not affect other players' views. Avoid immediate return prompts caused solely by placement. Detailed capture, launch and arrival choreography is deferred.
 
 ## 7. Death and restoration
 
-A designated side sets a player's checkpoint upon directional crossing. Store region, safe position inside the destination and orientation. Prefer forward from the crossed side toward the destination interior and orthogonalize local up against it. If the geometry cannot supply a stable basis, retain the crossing ship's rotation. Do not snapshot ship resources, world state or inventory in a checkpoint.
+A designated side sets a player's checkpoint upon directional crossing. Store level, safe position inside the destination and orientation. Prefer forward from the crossed side toward the destination interior and orthogonalize local up against it. If the geometry cannot supply a stable basis, retain the crossing ship's rotation. Do not snapshot ship resources, world state or inventory in a checkpoint.
 
 On ship destruction release tow, expire temporary effects and apply exactly one disposition per inventory type. **Spew** ejects physical pickups using available denominations. **Destroy** discards the quantity. **Retain** transfers it to the replacement ship. Previously dropped objects remain indefinitely until affected by ordinary gameplay. No private recovery rights.
 
 Respawn at the last checkpoint. Merge retained and configured respawn quantities by taking the greater per type, respecting limits. Recompute capabilities before applying respawn energy and shields. Preserve earned personal progress, shared world changes and robot provocation. Ensure configured mandatory and retainable items can fit together when authoring loadouts. Designers control scarcity, potential farming and recovery routes. A checkpoint beyond a thermal barrier can enable equipment recovery after death.
 
-Solo save stations capture the entire restorable session including all regions, player and ship state, variables, checkpoint, map knowledge, inbox, running durations and clock. Saving alone does not move the checkpoint. Restore consistently and rebuild derived state. Disable save stations and session save/restore in multiplayer. Regional suspension still operates there.
+Solo save stations capture the entire restorable session including all levels, player and ship state, variables, checkpoint, map knowledge, inbox, running durations and clock. Saving alone does not move the checkpoint. Restore consistently and rebuild derived state. Disable save stations and session save/restore in multiplayer. Levels without players are still suspended there.
 
 ## 8. Authoring and diagnostics
 
@@ -241,13 +243,13 @@ Run gameplay in the main window. Keep manipulation tools, variable inspector, de
 
 **Validation before play**
 
-- Resolve variable, region, segment, side, placed object, type, material, resistance, message, channel and ending references. Check start locations, destination validity, object quantities, timer durations, numeric bounds and enumeration membership.
+- Resolve variable, level, segment, side, placed object, type, material, resistance, message, channel and ending references. Check start locations, destination validity, object quantities, timer durations, numeric bounds and enumeration membership.
 - Check slot compatibility, action parameter types, outgoing side bindings, valid context selectors and local physical targets. Reject personal variables, inventory or player properties in shared environmental conditions. Allow player conditions in interaction contexts. Identify potentially missing player context on non-player crossings without forbidding attributed towing.
 - Check ship-message IDs in DeliverMessage and channel compatibility in terminal definitions. Accept unconditional messages. Support one-way routes. Do not attempt automatic proof of campaign solvability.
 
 **Debugger**
 
-Inspect and edit all declared variables for the selected scope and player. Change region and segment, inventory and quantities. Use normal state-write paths so revisions and derived capabilities remain correct. Provide one hotkey to store the current test configuration in local storage and another to retrieve and reset from it. Include the selected player's location, inventory, variable values and timer remainders. Keep this distinct from a full save. Validate IDs on restore.
+Inspect and edit all declared variables for the selected scope and player. Change level and segment, inventory and quantities. Use normal state-write paths so revisions and derived capabilities remain correct. Provide one hotkey to store the current test configuration in local storage and another to retrieve and reset from it. Include the selected player's location, inventory, variable values and timer remainders. Keep this distinct from a full save. Validate IDs on restore.
 
 Trace event name, context, responsible player, handler order, each requirement and result, actions executed, old and new state values, skipped actions and failures. A failed requirement should identify where that handler stopped. Include the originating variable or timer in diagnostics for unexpected environmental state. An independent later physical occurrence receives its own trace.
 
@@ -319,13 +321,13 @@ Use these cases as implementation checks. They are expected outcomes, not report
 1. **Directional crossing.** Fly A to B and back. Only the exited side fires each way. A projectile is ignored by default. Enable non-player crossings and verify the same projectile type now qualifies.
 2. **Flat execution.** Write a variable, fail Require, then read that write in a later handler. The write persists. No variable event occurs. Removing a delivered object never fires OnDestroyed.
 3. **Shared gate.** A qualified player opens a restricted door by projectile. Another player passes through. An unauthorized shot at the closed door fails. An emergency hold overrides ordinary access. Release it with a ship obstructing closure.
-4. **Expiration.** Start a 30-second timer, restart at second 20 and verify release at second 50. Repeat with the region unloaded. SetTimer with zero releases immediately on reconciliation and does not fire OnExpired. Running out fires it once, with the owner as responsible player for a personal timer and no player for a shared one. A region's timer that ran out while the region was unloaded fires once on return, and not again after another save, restore or reload. Of two that run out in one tick, the earlier can cancel the later. Restoring a solo save preserves remaining duration.
-5. **Persistence.** Leave a damaged robot, a destroyed robot, a dropped weapon and a blasted tunnel. Unload and reload. Preserve all four outcomes. With another player present the region instead continues running.
+4. **Expiration.** Start a 30-second timer, restart at second 20 and verify release at second 50. Repeat with the level unloaded. SetTimer with zero releases immediately on reconciliation and does not fire OnExpired. Running out fires it once, with the owner as responsible player for a personal timer and no player for a shared one. A level's timer that ran out while the level was unloaded fires once on return, and not again after another save, restore or reload. Of two that run out in one tick, the earlier can cancel the later. Restoring a solo save preserves remaining duration.
+5. **Persistence.** Leave a damaged robot, a destroyed robot, a dropped weapon and a blasted tunnel. Unload and reload. Preserve all four outcomes. With another player present the level instead continues running.
 6. **Independent knowledge.** One player blasts a wall outside the other's view. Verify stale geometry until observation. Decline transport and verify the destination location appears without geometry or an inferred return link.
 7. **Pickup boundaries.** At 18 of 20 missiles reject a four-pack intact. At 16 accept it. Reject a 30-second cloak with 16 seconds remaining and accept it at 15. Drop a shield upgrade and clamp excess without creating pickups.
 8. **Death.** Verify five missiles spew as four plus one and five four-pack-only mines spew as four. Retain eight against a respawn minimum of five and keep eight. Retain three and receive five total. Preserve the player's inbox, checkpoint and political consequences.
 9. **Attribution.** A missile destroys a robot whose explosion destroys a reactor. Credit the shooter throughout. An independently fired robot projectile carries no prior attacker's identity. A playerless crossing skips personal writes and retains valid shared writes.
-10. **Provocation.** Ten damage does not provoke. A single hit above ten does. Keep hostility local to the attacker through region reload and death. A reputation change alone takes effect at the next acquisition.
+10. **Provocation.** Ten damage does not provoke. A single hit above ten does. Keep hostility local to the attacker through level reload and death. A reputation change alone takes effect at the next acquisition.
 11. **Concurrent ending.** Two handlers request different endings. Verify later actions run, the first valid winner is preserved and all players finish together at tick end.
 12. **Terminal safety.** Withdraw an offer while another player is reading it. Reject stale selection. Verify an unconditional message passes validation and an ignored message remains eligible.
 13. **Resources.** Cross a hot chamber with matching protection. Suppress heat damage while retaining a negative energy rate and initial contact impulse. Sustained contact does not repeat the impulse every frame.
@@ -343,13 +345,13 @@ What applies when the author writes nothing, consolidated from the sections abov
 
 ### Variables and timers
 
-- Scope defaults to shared for variables declared by a region; a campaign declaration states its scope. Region declarations of a campaign variable ID warn and are ignored.
+- Scope defaults to shared for variables declared by a level; a campaign declaration states its scope. Level declarations of a campaign variable ID warn and are ignored.
 - Initial values: Boolean false, number 0, timer 0 (inactive), unless declared. Numeric writes clamp to declared inclusive bounds.
-- A timer stores its absolute expiration on the campaign clock and is active exactly while that exceeds the clock. SetTimer 0 deactivates immediately. A region's timer keeps expiring while the region is unloaded. A timer's initial value is a duration: it runs from the campaign's start, or for a region's timer from the first time the region is entered.
-- OnExpired runs at the start of the tick in which the clock passes the expiration, exactly once for each time the timer runs out, and never for SetTimer 0. Saving, restoring, reloading a region and later ticks do not run it again. Its handler may start the same timer again, which makes it repeat.
-- Timers that run out in the same tick run in the order they ran out, and at the same moment in the order they are declared (the campaign's before the region's, and a personal timer's players in the order they joined). Each is checked again before its turn: one that a handler before it cancelled or started again does not run.
+- A timer stores its absolute expiration on the campaign clock and is active exactly while that exceeds the clock. SetTimer 0 deactivates immediately. A level's timer keeps expiring while the level is unloaded. A timer's initial value is a duration: it runs from the campaign's start, or for a level's timer from the first time the level is entered.
+- OnExpired runs at the start of the tick in which the clock passes the expiration, exactly once for each time the timer runs out, and never for SetTimer 0. Saving, restoring, reloading a level and later ticks do not run it again. Its handler may start the same timer again, which makes it repeat.
+- Timers that run out in the same tick run in the order they ran out, and at the same moment in the order they are declared (the campaign's before the level's, and a personal timer's players in the order they joined). Each is checked again before its turn: one that a handler before it cancelled or started again does not run.
 - A shared timer's handlers have no responsible player: actions that need one (items, energy, shields, ship messages, map marks, endings, personal variables) are skipped, and the editor neither offers them nor lets them pass unflagged. A personal timer's act for its owner.
-- A region's timer is active, inactive, or run out with its handlers still to run. Two stored times tell which: the timer's expiration, and the campaign clock when the region's timers were last checked. One that runs out while the player is elsewhere runs its handlers in the first tick after their return, once, however long ago that was; a timer its handler starts then runs from the return. A campaign's timer runs them on time in any region, so it cannot name a region's objects or segments.
+- A level's timer is active, inactive, or run out with its handlers still to run. Two stored times tell which: the timer's expiration, and the campaign clock when the level's timers were last checked. One that runs out while the player is elsewhere runs its handlers in the first tick after their return, once, however long ago that was; a timer its handler starts then runs from the return. A campaign's timer runs them on time in any level, so it cannot name a level's objects or segments.
 - ModifyShields floors at 1 (zero means dead and is reserved for weapons). ModifyEnergy floors at 0.
 - Zero energy is a state of its own: energy no longer trickles back (below 25 it otherwise does, slowly) until a pickup, an action or an energizing segment restores some. Only the mission can put a ship there, through ModifyEnergy or a draining segment. Weapons, flares and the afterburner never take the last unit. A segment draining energy suppresses the trickle while occupied.
 
@@ -385,20 +387,20 @@ What applies when the author writes nothing, consolidated from the sections abov
 ### Combat and robots
 
 - Damage attribution follows the projectile's shooter, through splash. A robot's score and its destruction occurrences credit the last attributed hit.
-- More than 10 damage in one attributed blow provokes, permanently and per attacker; provocation rides region saves. Eligibility (`targetWhen`) applies at target acquisition; a standing engagement is not re-examined mid-fight.
+- More than 10 damage in one attributed blow provokes, permanently and per attacker; provocation rides level saves. Eligibility (`targetWhen`) applies at target acquisition; a standing engagement is not re-examined mid-fight.
 - Towing: the beam searches a narrow cone straight out the back of the ship (25 units, about 11 degrees either side), shown as a light blue shimmer in the rear view. Rear view indicates the nearest eligible target in it with line of sight; fire takes or releases it. The tow follows behind, slower the heavier, and snaps beyond the break range. Death, removal, exit or losing the beam releases it.
 
 ### Progress and travel
 
 - The first valid EndGame wins; the tick still finishes, and everyone ends together at tick end.
-- Transports prompt once per entry into the pad segment; declining requires leaving and returning. Arrival sets a checkpoint and never re-prompts in place. The ship arrives facing into the region: toward the arrival segment's opening, one without a door first, or the `side` the transport names.
+- Transports prompt once per entry into the pad segment; declining requires leaving and returning. Arrival sets a checkpoint and never re-prompts in place. The ship arrives facing into the level: toward the arrival segment's opening, one without a door first, or the `side` the transport names.
 - A ship message shows in the HUD as it arrives (sender - text) and stays in the inbox (M).
-- Checkpoints are marked sides; crossing one stores the ship's own pose just inside. Death restores at the checkpoint, traveling first when it lies in another region.
+- Checkpoints are marked sides; crossing one stores the ship's own pose just inside. Death restores at the checkpoint, traveling first when it lies in another level.
 - Terminals list messages whose channel the object carries and whose conditions hold, and re-check at selection; stale options refuse without running.
-- Regions snapshot on leaving: robots (health, provocation), dropped items, objects, doors, machinery, structural changes and the region's own variables come back exactly; the campaign clock and campaign-scope variables never rewind.
+- Levels snapshot on leaving: robots (health, provocation), dropped items, objects, doors, machinery, structural changes and the level's own variables come back exactly; the campaign clock and campaign-scope variables never rewind.
 
 ### Diagnostics
 
-- The editor validates every gameplay binding against the campaign and the level's variables after each change, in the PROBLEMS panel, and each transport's destination against the region it goes to.
+- The editor validates every gameplay binding against the campaign and the level's variables after each change, in the PROBLEMS panel, and each transport's destination against the level it goes to.
 - While a level is played from the editor with its panels undocked, RUN shows every variable and the ship's inventory, each editable through the normal writes, and the log of occurrences: what each action did, with the value it left, and where a Require stopped a handler.
 - With debug on, every occurrence that runs handlers logs the occurrence and each action's outcome to the console.

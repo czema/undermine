@@ -16,7 +16,7 @@
 //   Ctrl+A            pick everything (of what a click picks)
 import * as THREE from 'three';
 import { levelData, setLevelData, gameData, textureTable, missionData, readAsset } from '../data.js';
-import { openCampaign, withRegionVariables, setCampaignData, stringifyCampaign, FORMAT } from '../campaign.js';
+import { openCampaign, withLevelVariables, setCampaignData, stringifyCampaign, FORMAT } from '../campaign.js';
 import { stringify, SIDE_VERTS, SIDE_NAMES, portalsBySide, BARRIERS } from '../level.js';
 import { powerupKind, clock } from '../levelutil.js';
 import { recompute } from '../inventory.js';
@@ -179,7 +179,7 @@ export class Editor {
 		this.draft = new ops.Draft(level ?? ops.newLevel(file), carriedToo ?? campaign);
 		this.draft.dirty = fresh || !!carried;
 		this.draft.campaignDirty = !!carriedToo;
-		this.regions = await this._names();
+		this.levels = await this._names();
 		this._panel();
 		this.app.setState('edit');
 		this.app.setRoute(`#edit&level=${this.name}`, true);
@@ -200,11 +200,11 @@ export class Editor {
 		this.problems = [...ops.check(this.level, this.compiled, this.campaign), ...this.campaign.warnings.map(text => ({ text: `campaign: ${text}` }))];
 		for (const [id, { transport: t }] of Object.entries(this.level.segments)) {
 			if (!t?.to) continue;
-			const there = await levelData(this._region(t.to)).catch(() => null);
+			const there = await levelData(this._fullName(t.to)).catch(() => null);
 			if (!there?.segments[t.segment]) this.problems.push({ text: `segment ${id}: its transport goes to ${there ? `no segment of ${t.to}` : `${t.to}, which isn't there`}`, segment: Number(id) });
 		}
 	}
-	_region(name) { return name.includes('/') ? name : `${this.name.split('/')[0]}/${name}`; }
+	_fullName(name) { return name.includes('/') ? name : `${this.name.split('/')[0]}/${name}`; }
 
 	// The room loads the level as it is now. A change that leaves it unloadable is taken back.
 	async rebuild() {
@@ -782,7 +782,7 @@ export class Editor {
 		const box = (set, text, on) => `<label><input type="checkbox" data-set="${set}"${on ? ' checked' : ''}> ${text}</label>`;
 		const num = (set, value) => `<input type="text" data-set="${set}" value="${esc(value ?? '')}">`;
 		const e = L.entities[s.entity], c = this.cur;
-		const forms = new Forms({ level: L, doc: this.draft.campaign, campaign: withRegionVariables(this.campaign, L.variables), gd: this.gd, regions: this.regions, weapons: WEAPONS, texture: this.texture, open: this.unfolded, find: this.find, here: c?.[0] ?? e?.segment });
+		const forms = new Forms({ level: L, doc: this.draft.campaign, campaign: withLevelVariables(this.campaign, L.variables), gd: this.gd, levels: this.levels, weapons: WEAPONS, texture: this.texture, open: this.unfolded, find: this.find, here: c?.[0] ?? e?.segment });
 		if (e) {
 			const kind = kindOf(e);
 			out.push(`<h3>ENTITY ${s.entity}: ${kind.toUpperCase()}</h3>`, `<div>At ${e.at.map((x, i) => num(`at${i}`, x)).join('')}</div>`);
@@ -827,7 +827,7 @@ export class Editor {
 		out.push(`<h3>PLACE <small>in the picked segment, or before the camera</small></h3><div><select id="edWhat">${[['start', 'Ship\'s start'], ['reactor', 'Reactor'], ['hostage', 'Hostage'], ['light', 'Light']].map(x => option(...x)).join('')}<optgroup label="The campaign's objects">${forms.objects.map(id => option(`object:${id}`, id)).join('')}</optgroup><optgroup label="Robots">${forms.robots.map(id => option(`robot:${id}`, `Robot ${id}`)).join('')}</optgroup><optgroup label="Powerups">${Object.keys(this.gd.powerups ?? {}).filter(id => powerupKind(id)).map(id => option(`powerup:${id}`, powerupKind(id).label ?? powerupKind(id).kind.toUpperCase())).join('')}</optgroup></select><button data-act="place">PLACE</button></div>`);
 		const level = [`<label>Title <input type="text" class="wide" data-set="title" value="${esc(L.name ?? '')}"></label>`, '<div><button data-act="open">OPEN...</button><button data-act="rdl">READ .RDL...</button></div>',
 			box('rock', 'Rock shown in blastable segments', this.rock), box('headlight', 'Headlight', this.headlight), `<label>Glowing textures' light x ${num('lamps', L.settings.lamps ?? 1)}</label>`,
-			box('baked', 'Sides\' light is an old level\'s <small>(its lights\' share comes off)</small>', L.settings.baked), forms.region()];
+			box('baked', 'Sides\' light is an old level\'s <small>(its lights\' share comes off)</small>', L.settings.baked), forms.ownThings()];
 		// What's being typed in, and how far it's got, carries on in the field's new self.
 		const was = this.root.ownerDocument.activeElement, now = was && this.root.contains(was) ? { ...was.dataset } : null, by = ['at', 'set', 'new'].find(k => now?.[k]);
 		const typed = by && /^text/.test(was.type) ? { value: was.value, changed: was.value !== was.defaultValue, from: was.selectionStart, to: was.selectionEnd } : null;
@@ -893,7 +893,7 @@ export class Editor {
 	async _names() {
 		const listed = localStorage.getItem(KEY_AT) ? await fetch('levels/list', { headers: { 'X-Editor-Key': localStorage.getItem(KEY_AT) } }).then(r => r.ok ? r.json() : []).catch(() => []) : [];
 		const m = await missionData('undermine').catch(() => ({ levels: [] }));
-		return [...new Set([...listed.map(l => `undermine/${l.name}`), ...m.levels, ...Object.keys(this.draft?.campaign?.regions ?? {}), this.name.startsWith('undermine/') ? this.name : []].flat())].sort();
+		return [...new Set([...listed.map(l => `undermine/${l.name}`), ...m.levels, ...Object.keys(this.draft?.campaign?.levels ?? {}), this.name.startsWith('undermine/') ? this.name : []].flat())].sort();
 	}
 
 	// A field of forms.js's changed: its value, as what its data-as says it is, goes where its data-at says.
@@ -913,8 +913,8 @@ export class Editor {
 		if (as === 'num' && Number.isNaN(value)) { this.say(`${v} isn't a number`); el.value = el.defaultValue; return; }
 		// A transport starts out going to the pad that comes back here, or to that level's start.
 		if (at.endsWith('|transport') && value && value.segment === undefined) {
-			const there = await levelData(this._region(value.to)).catch(() => null);
-			const pad = Object.entries(there?.segments ?? {}).find(([, S]) => S.transport && this._region(S.transport.to) === this.name)?.[0] ?? Object.values(there?.entities ?? {}).find(x => x.start)?.segment;
+			const there = await levelData(this._fullName(value.to)).catch(() => null);
+			const pad = Object.entries(there?.segments ?? {}).find(([, S]) => S.transport && this._fullName(S.transport.to) === this.name)?.[0] ?? Object.values(there?.entities ?? {}).find(x => x.start)?.segment;
 			if (pad !== undefined) value = { ...value, segment: Number(pad) };
 		}
 		put(this.draft, at, value, this._also(at));

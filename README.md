@@ -522,12 +522,12 @@ ship escape the level.
 The gameplay architecture (docs/Gameplay-Architecture.md): `campaign` tests its
 pure parts (definitions, variables, inventory), `gameplay` what they do in a
 room, `acceptance` the document's own tests (§10), `session` leaving and coming
-back to a region, and `demo` the demo campaign. `levels` checks every shipped
+back to a level, and `demo` the demo campaign. `levels` checks every shipped
 level's handlers and conditions, and `levels-run` runs each for a second.
 
 Live, in a headless browser (test/cdp.mjs): `steps-demo` (the demo campaign),
 `steps-sheets` (the panels over the game), `steps-tow` (the tractor beam),
-`steps-save` (F2 and F3 across regions) and `steps-editor` (the editor's panels,
+`steps-save` (F2 and F3 across levels) and `steps-editor` (the editor's panels,
 their window, and a try with them open; it saves nothing).
 
 The edit test makes a level with the editor's operations (extrude, bridge,

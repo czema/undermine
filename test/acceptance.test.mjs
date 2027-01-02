@@ -1,6 +1,6 @@
 // Run with: node test/acceptance.test.mjs
 // The acceptance tests of docs/Gameplay-Architecture.md §10, by number. Not
-// here: 6 (each player's own map knowledge) and 5's shared region, which wait
+// here: 6 (each player's own map knowledge) and 5's shared level, which wait
 // for the campaign online.
 import '../server/env.js';
 const THREE = await import('three');
@@ -67,7 +67,7 @@ console.log('-- 2 flat execution');
 	gA.run([
 		[{ do: 'set', var: 'f2a', value: true }, { do: 'require', if: [{ var: 'f2a', is: '==', value: false }] }, { do: 'set', var: 'f2b', value: true }],
 		[{ do: 'require', if: [{ var: 'f2a', is: '==', value: true }] }, { do: 'set', var: 'f2c', value: true }],
-	], { event: 'Test', region: roomA.name, player: 1, ship: sA });
+	], { event: 'Test', level: roomA.name, player: 1, ship: sA });
 	assert(gA.get('f2a') === true, 'the write before the failed Require persists');
 	assert(gA.get('f2b') === false, 'the failed Require stops its own handler');
 	assert(gA.get('f2c') === true, 'a later handler reads the write');
@@ -250,7 +250,7 @@ console.log('-- 14 debug reproduction');
 	grant(sA, 'tractor', 1, roomA.campaign);
 	gA.set('p14', true, 1);
 	sA.inventory.set('concussion', 20);
-	gA.run([[{ do: 'give', type: 'concussion', count: 1000 }, { do: 'set', var: 'f14', value: true }]], { event: 'Test', region: roomA.name, player: 1, ship: sA });
+	gA.run([[{ do: 'give', type: 'concussion', count: 1000 }, { do: 'set', var: 'f14', value: true }]], { event: 'Test', level: roomA.name, player: 1, ship: sA });
 	assert(sA.inventory.get('concussion') === 20, 'a failed grant leaves inventory unchanged');
 	assert(gA.get('f14') === true, 'and the next action runs');
 	const text = toJSON(saveRoom(roomA, pilotA));
@@ -297,7 +297,7 @@ console.log('-- 5 persistence');
 	assert(!roomL2.enemies.list.some(e => e.id === killed.id), 'the destroyed robot stays gone');
 	assert(roomL2.pickups.list.some(p => p.powerup === 18), 'the dropped weapon lies where it fell');
 	assert(roomL2.level.segments[rocky].rock === null, 'the blasted tunnel stays open');
-	// (A region with another player present staying live is multiplayer: deferred.)
+	// (A level with another player present staying live is multiplayer: deferred.)
 }
 
 // ---- 4, 11, 12 + 2b on the demo campaign
@@ -310,7 +310,7 @@ roomD.step();
 {
 	const active = () => gD.eval([{ timer: 'gate_override', active: true }]);
 	const c0 = gD.clock;
-	const occ = { event: 'Test', region: roomD.name, player: 1, ship: sD };
+	const occ = { event: 'Test', level: roomD.name, player: 1, ship: sD };
 	gD.run([[{ do: 'timer', var: 'gate_override', seconds: 30 }]], occ);
 	gD.clock = c0 + 20;
 	assert(active(), 'the timer runs at second 20');
@@ -319,11 +319,11 @@ roomD.step();
 	assert(active(), 'restarted, it still runs at 49');
 	gD.clock = c0 + 50;
 	assert(!active(), 'and releases at 50');
-	// The same with the region unloaded: the absolute expiry rides the
-	// region snapshot while the campaign clock runs on.
+	// The same with the level unloaded: the absolute expiry rides the
+	// level snapshot while the campaign clock runs on.
 	gD.clock = c0 + 20;
 	gD.run([[{ do: 'timer', var: 'gate_override', seconds: 30 }]], occ); // (expires at 50)
-	const snap = saveRoom(roomD, pilotD).regionShared;
+	const snap = saveRoom(roomD, pilotD).levelShared;
 	gD.clock = c0 + 100;
 	for (const [id, v] of snap) gD._write(id, null, v);
 	assert(!active(), 'unloaded meanwhile, it expired on the campaign clock');
@@ -359,7 +359,7 @@ console.log('-- 2b removal is silent');
 	decl(roomD, 'x2');
 	const c = roomD.objects.spawn('core', center(roomD, sD.segment), sD.segment, { key: 't2core', on: { destroyed: [[{ do: 'set', var: 'x2', value: true }]] } });
 	assert(c, 'a delivered object stands in');
-	gD.run([[{ do: 'remove', object: 't2core' }]], { event: 'Test', region: roomD.name, player: 1, ship: sD });
+	gD.run([[{ do: 'remove', object: 't2core' }]], { event: 'Test', level: roomD.name, player: 1, ship: sD });
 	assert(!roomD.objects.list.includes(c), 'RemoveObject takes it away');
 	assert(gD.get('x2') === false, 'without ever firing OnDestroyed');
 }
@@ -383,7 +383,7 @@ console.log('-- 11 concurrent ending');
 		[{ do: 'end', ending: 'delivered' }],
 		[{ do: 'set', var: 'f11', value: true }],
 		[{ do: 'end', ending: 'second' }],
-	], { event: 'Test', region: roomD.name, player: 1, ship: sD });
+	], { event: 'Test', level: roomD.name, player: 1, ship: sD });
 	assert(gD.pendingEnding?.ending === 'delivered', 'the first valid ending wins');
 	assert(gD.get('f11') === true, 'later actions still run');
 	assert(roomD.ended !== 'ending', 'nothing ends mid-tick');

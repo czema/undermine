@@ -1,8 +1,8 @@
-// A campaign: the gameplay definitions a mission's levels (its regions) are
-// played under (docs/Gameplay-Architecture.md §1). Kept in the mission's
-// folder as campaign.json and read like level data, in the browser or on a
-// server. A level played without one (a fresh editor level) gets the
-// implicit campaign: the classic ship and no declared variables.
+// A campaign: the gameplay definitions a mission's levels are played under
+// (docs/Gameplay-Architecture.md §1). Kept in the mission's folder as
+// campaign.json and read like level data, in the browser or on a server. A
+// level played without one (a fresh editor level) gets the implicit campaign:
+// the classic ship and no declared variables.
 //
 // Pure JS: no DOM, no three.js.
 import { readAsset } from './data.js';
@@ -26,7 +26,7 @@ const VAR_TYPES = ['boolean', 'number', 'enum', 'timer'];
 const VAR_INITIAL = { boolean: false, number: 0, timer: 0 };
 
 // The file's text from `doc`: a record a line, as a level's (level.js stringify).
-const TABLES = ['variables', 'materials', 'inventory', 'pickups', 'objects', 'messages', 'endings', 'robots', 'regions'];
+const TABLES = ['variables', 'materials', 'inventory', 'pickups', 'objects', 'messages', 'endings', 'robots', 'levels'];
 export function stringifyCampaign(doc) {
 	const line = JSON.stringify, table = t => `{\n${Object.entries(t).map(([id, r]) => `${line(id)}: ${line(r)}`).join(',\n')}\n}`;
 	return `{\n${Object.entries({ format: FORMAT, version: VERSION, ...doc }).map(([k, v]) => `${line(k)}: ${TABLES.includes(k) ? table(v) : line(v)}`).join(',\n')}\n}\n`;
@@ -39,10 +39,11 @@ export function openCampaign(doc, id = 'implicit') {
 	const warnings = [];
 	if (doc && doc.format !== FORMAT) { warnings.push('not a campaign file; using the implicit campaign'); doc = null; }
 	doc ??= {};
+	if (doc.regions) { doc.levels = doc.regions; delete doc.regions; } // (its name until 2027-01-02)
 	const c = {
 		id, name: doc.name ?? id,
 		start: doc.start ?? null, // the start level (null: the mission's first)
-		regions: doc.regions ?? {}, // level name -> { next, secret }: where its exit (and secret exit) leads; next null ends the campaign
+		levels: doc.levels ?? {}, // level name -> { next, secret }: where its exit (and secret exit) leads; next null ends the campaign
 		ship: { ...SHIP_DEFAULTS, ...doc.ship },
 		variables: {}, damageTypes: doc.damageTypes ?? [],
 		materials: doc.materials ?? {}, // texture name -> { type, impulse, damage? (gamedata's if absent) }
@@ -74,14 +75,14 @@ function normalizeVariable(vid, v, warnings) {
 	return d;
 }
 
-// The campaign as a region sees it: the region's own declared variables
+// The campaign as a level sees it: the level's own declared variables
 // (level.js `variables`, always shared) joined onto the dictionary. A
 // campaign id redeclared is a warning, and the campaign's stays.
-export function withRegionVariables(campaign, vars, warnings = []) {
+export function withLevelVariables(campaign, vars, warnings = []) {
 	if (!vars || !Object.keys(vars).length) return campaign;
 	const variables = { ...campaign.variables };
 	for (const [vid, v] of Object.entries(vars)) {
-		if (campaign.variables[vid]) { warnings.push(`variable ${vid}: the campaign has one of that name, the region's is ignored`); continue; }
+		if (campaign.variables[vid]) { warnings.push(`variable ${vid}: the campaign has one of that name, the level's is ignored`); continue; }
 		variables[vid] = normalizeVariable(vid, { ...v, scope: 'shared' }, warnings);
 	}
 	const c = { ...campaign, variables };

@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { opened, stringify } from '../public/src/level.js';
 import { compileLevel } from '../public/src/compile.js';
 import { checkHandlers, checkConds } from '../public/src/gameplay.js';
-import { openCampaign, withRegionVariables } from '../public/src/campaign.js';
+import { openCampaign, withLevelVariables } from '../public/src/campaign.js';
 
 const base = new URL('../public/assets/missions', import.meta.url).pathname.replace(/^\/(?=\w:)/, '');
 const missions = ['descent', 'chet', 'minerva', 'undermine'];
@@ -28,7 +28,7 @@ for (const m of missions) {
 		sides += Object.keys(doc.sides).length;
 		// Validate every handler and condition against the campaign + level vars.
 		const mergeWarnings = [];
-		const c = withRegionVariables(camp, doc.variables, mergeWarnings);
+		const c = withLevelVariables(camp, doc.variables, mergeWarnings);
 		const complain = w => { console.log(`  ${m}/${f}: ${w}`); warned++; };
 		mergeWarnings.forEach(complain);
 		for (const [at, s] of Object.entries(doc.sides)) {

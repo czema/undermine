@@ -1,5 +1,5 @@
 // The editor's forms for gameplay (docs/Gameplay-Architecture.md): what's
-// picked's handlers, conditions and environment, a region's variables, and
+// picked's handlers, conditions and environment, a level's variables, and
 // the campaign's tables. They're HTML text made from the records; each field
 // names what it changes in its data-at, 'table|id|path...' (the level's, or
 // the campaign's 'c:' tables: ops.js Draft), and put() makes the change. So
@@ -87,7 +87,7 @@ export const entityName = (id, e) => {
 
 export class Forms {
 	// of: { level, doc: the campaign's file (null: it has none), campaign: it opened, with the level's own
-	// variables in it, gd: gamedata.json, regions: [level names], weapons: [[id, name]], texture: the one to paint with,
+	// variables in it, gd: gamedata.json, levels: [level names], weapons: [[id, name]], texture: the one to paint with,
 	// open: a Set of what's unfolded, find: only records with this in their id or name, here: the picked segment }
 	constructor(of) {
 		Object.assign(this, of);
@@ -188,7 +188,7 @@ export class Forms {
 		if (h) out.push(this.conds(`${at}|hazard|when`, h.when, '<small>always, or only</small>', true));
 		out.push(row('Refills or drains', pick(`${at}|resource`, [[undefined, 'nothing'], ...['energy', 'shields'].map(x => [{ rate: 10, ...r, type: x }, x, r?.type === x])], r), r ? `${num(`${at}|resource|rate`, r.rate)} a second <small>(- drains)</small>` : ''),
 			row('Speed limit', num(`${at}|limit`, S.limit), '<small>units a second (none: empty)</small>'),
-			row('Transport to', pick(`${at}|transport`, [[undefined, 'nowhere'], ...this.regions.map(x => [{ to: x }, x, t?.to === x])], t), t ? `segment ${num(`${at}|transport|segment`, t.segment)} facing ${pick(`${at}|transport|side`, [[undefined, 'into it'], ...SIDE_NAMES.map((n, k) => [k, `side ${k} (${n})`])], t.side)}` : ''));
+			row('Transport to', pick(`${at}|transport`, [[undefined, 'nowhere'], ...this.levels.map(x => [{ to: x }, x, t?.to === x])], t), t ? `segment ${num(`${at}|transport|segment`, t.segment)} facing ${pick(`${at}|transport|side`, [[undefined, 'into it'], ...SIDE_NAMES.map((n, k) => [k, `side ${k} (${n})`])], t.side)}` : ''));
 		if (S.kind === 'matcen') out.push(S.active === false ? row('<small>Never makes any.</small>', cut(`${at}|active`, 'let it')) : this.conds(`${at}|active`, S.active, '<small>makes robots always, or only</small>', true));
 		return out.join('');
 	}
@@ -239,7 +239,7 @@ export class Forms {
 		}, own ? { type: 'boolean' } : { scope: 'shared', type: 'boolean' });
 	}
 	// What the level has of its own, past its looks.
-	region() {
+	ownThings() {
 		const { level } = this, reactor = Object.values(level.entities).some(e => e.reactor);
 		return this.variables('variables', 'THIS LEVEL\'S VARIABLES', level.variables)
 			+ (reactor && !level.settings.onReactorDown ? '' : this.fold('down', 'THE LAST BOSS DESTROYED', () => this.handlers('settings|onReactorDown', level.settings.onReactorDown, 'THEN')))
@@ -250,7 +250,7 @@ export class Forms {
 		const { doc, campaign } = this;
 		if (!doc) return '<small>Only the undermine mission has a campaign to edit.</small>';
 		const graphic = (at, r) => row('Picture', text(`${at}|graphic`, r.graphic, 'a file in the mission\'s folder'));
-		const levels = [[undefined, 'the mission\'s next'], [null, 'the end of the campaign'], ...plain(this.regions)];
+		const levels = [[undefined, 'the mission\'s next'], [null, 'the end of the campaign'], ...plain(this.levels)];
 		return [
 			this.variables('c:variables', 'VARIABLES', doc.variables),
 			this._records('c:messages', 'MESSAGES', doc.messages, (at, m) => [
@@ -277,7 +277,7 @@ export class Forms {
 			this._records('c:endings', 'ENDINGS', doc.endings, (at, e) => row('Title', text(`${at}|title`, e.title)) + long(`${at}|text`, e.text) + graphic(at, e), { title: 'THE END', text: '...' }),
 			this._records('c:robots', 'ROBOTS', doc.robots, (at, r) => row(tick(`${at}|towable`, 'can be towed', r.towable)) + this.conds(`${at}|targetWhen`, r.targetWhen, '<small>goes after everyone, or only</small>'), {}, this.robots.map(String)),
 			this._records('c:materials', 'TEXTURES THAT HURT', doc.materials, (at, m) => row('Kind', pick(`${at}|type`, plain(campaign.damageTypes), m.type), num(`${at}|damage`, m.damage), 'shields a second, pushes', num(`${at}|impulse`, m.impulse)), { type: campaign.damageTypes[0] }),
-			this._records('c:regions', 'WHERE EXITS LEAD', doc.regions, (at, r) => row('Exit', pick(`${at}|next`, levels, r.next)) + row('Secret exit', pick(`${at}|secret`, levels, r.secret)), { next: null }, this.regions),
+			this._records('c:levels', 'WHERE EXITS LEAD', doc.levels, (at, r) => row('Exit', pick(`${at}|next`, levels, r.next)) + row('Secret exit', pick(`${at}|secret`, levels, r.secret)), { next: null }, this.levels),
 			this.fold('ship', 'THE SHIP', () => this._ship(doc.ship ?? {})),
 			this.fold('names', 'NAMES', () => row('Campaign', text('c:|name', doc.name)) + row('Channels', list('c:|channels', doc.channels, 'public, security')) + row('Damage', list('c:|damageTypes', doc.damageTypes, 'heat, cold'))),
 		].join('');

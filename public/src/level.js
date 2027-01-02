@@ -1,7 +1,7 @@
 // A level as its designer made it: assets/missions/<mission>/<name>.level.json,
 // written by the editor (edit/) and by the converter from .rdl files
-// (edit/rdl.js). compile.js makes the level the game runs from it. A level is
-// one region of its mission's campaign (campaign.js).
+// (edit/rdl.js). compile.js makes the level the game runs from it. A campaign
+// (campaign.js) is played across its mission's levels.
 //
 // Every record has an id that stays its own for good (a number, the key it's
 // kept under); `last` is the highest ever given, so none comes back. Right
@@ -27,7 +27,7 @@
 //               resource: { type: 'energy' | 'shields', rate: units per second, + or - },
 //               limit: ships in it fly at most this fast (units/s),
 //               transport: { to: 'mission/level', segment: the arrival segment's id there,
-//                 side: of that segment, the way to face on arrival (absent: into the region) } }
+//                 side: of that segment, the way to face on arrival (absent: into the level) } }
 //   portals   id -> { a: [segment, side], b: [segment, side] }: the two are one opening, or
 //               { a, exit: true }: the mine's exit. With barrier: { type: 'door' | 'blastable' |
 //               'illusion' | 'closed' | 'forcefield' (doors.js), clip (gamedata.json wall_anims), hp, auto: it
@@ -51,9 +51,9 @@
 //               others: non-player objects cross it too (default false),
 //               hit: handlers for a shot hitting it (a wall switch),
 //               checkpoint: crossing it sets the player's checkpoint,
-//               exit: 'normal' | 'secret': crossing it leaves the region (the classic exit),
+//               exit: 'normal' | 'secret': crossing it leaves the level (the classic exit),
 //               alt: { m: the wall's other texture, when: shared conditions } }
-//   variables region-declared shared variables: id -> { type: 'boolean' | 'number' |
+//   variables the level's own shared variables: id -> { type: 'boolean' | 'number' |
 //               'enum' | 'timer', initial, min, max, values, name, expired: a
 //               timer's handlers, run when it runs out } — the campaign
 //               dictionary's shape, always shared scope (campaign.js owns the rest)

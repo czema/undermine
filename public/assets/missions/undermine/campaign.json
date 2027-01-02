@@ -74,7 +74,7 @@
 	"3": { "towable": true },
 	"4": { "targetWhen": [{ "var": "reactor_down", "is": "==", "value": false }] }
 },
-"regions": {
+"levels": {
 	"undermine/demo01": { "next": null },
 	"undermine/demo02": { "next": null }
 }

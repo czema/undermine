@@ -40,7 +40,7 @@ import { Matcens, MORPH_CLIP, PLAYER_HIT_CLIP } from './matcens.js';
 import { Objects } from './objects.js';
 import { DEFAULT_DIFFICULTY } from './robots.js';
 import { Gameplay } from './gameplay.js';
-import { campaignOf, withRegionVariables } from './campaign.js';
+import { campaignOf, withLevelVariables } from './campaign.js';
 import { grant, take, loadout, onDeath, recompute, drop, KEY_TYPES } from './inventory.js';
 
 export const TICK = 1 / 60;
@@ -161,29 +161,29 @@ export class Room {
 		const level = await playableLevel(data, name);
 		for (const w of level.warnings) console.warn(`${name}: ${w}`);
 		Object.assign(this, { name, depth });
-		// The campaign (campaign.js), with this region's own variables joined
+		// The campaign (campaign.js), with this level's own variables joined
 		// on, and the gameplay state (gameplay.js). The state lives as long as
-		// the campaign: a new region keeps the clock and the shared variables,
+		// the campaign: a new level keeps the clock and the shared variables,
 		// only its own start fresh.
 		const campaignWarnings = [];
 		const base = await campaignOf(name);
-		const campaign = this.campaign = withRegionVariables(base, data.variables, campaignWarnings);
+		const campaign = this.campaign = withLevelVariables(base, data.variables, campaignWarnings);
 		for (const w of [...base.warnings, ...campaignWarnings]) console.warn(`${base.id}: ${w}`);
-		this.regionVars = new Set(Object.keys(data.variables ?? {}).filter(id => !base.variables[id]));
+		this.levelVars = new Set(Object.keys(data.variables ?? {}).filter(id => !base.variables[id]));
 		if (!this.gameplay || this._campaignId !== base.id) {
 			this.gameplay = new Gameplay(campaign);
 			this._campaignId = base.id;
 		} else {
 			this.gameplay.campaign = campaign;
-			// This region's variables start from their initial values (a region
+			// This level's variables start from their initial values (a level
 			// state snapshot may put its last values back: savegame.js).
 			for (const [id, v] of Object.entries(campaign.variables)) {
-				if (!this.regionVars.has(id) || v.scope !== 'shared') continue;
+				if (!this.levelVars.has(id) || v.scope !== 'shared') continue;
 				this.gameplay.shared.set(id, this.gameplay.first(v));
 			}
 			this.gameplay.sharedRev++;
 		}
-		Object.assign(this.gameplay, { hooks: this._hooks(), regionVars: this.regionVars, regionClock: this.gameplay.clock });
+		Object.assign(this.gameplay, { hooks: this._hooks(), levelVars: this.levelVars, levelClock: this.gameplay.clock });
 		// What placed robots carry (see Enemies._leave) is loaded with them.
 		const carried = level.spawns.map(s => s.contains).filter(Boolean);
 		const robotsLoaded = loadRobotModels([...level.spawns.map(s => s.id), ...carried.filter(c => c.type === 'robot').map(c => c.id), ...level.matcens.flatMap(m => m.robots)]);
@@ -343,8 +343,8 @@ export class Room {
 		this.gameplay.join(p.id);
 		const starts = level.starts.length ? level.starts : [level.start];
 		s.startAt(starts[p.start % starts.length]); // (reset() leaves the classic fallback inventory)
-		// A checkpoint crossed in this region: a replacement ship respawns there
-		// (solo, when a checkpoint in another region, the page travels first).
+		// A checkpoint crossed in this level: a replacement ship respawns there
+		// (solo, when a checkpoint in another level, the page travels first).
 		if (!carry && p.checkpoint) {
 			s.position.fromArray(p.checkpoint.position);
 			s.quaternion.fromArray(p.checkpoint.quaternion);
@@ -406,7 +406,7 @@ export class Room {
 		}
 		if (this.mineBlown) return; // (it's over: nothing moves)
 		// (The campaign clock runs whenever the room steps.)
-		this.gameplay.advance(TICK, (timer, d, player) => this.gameplay.run(d.expired, { event: 'TimerExpired', region: this.name, timer, player, ship: this.pilots.get(player)?.ship ?? null }));
+		this.gameplay.advance(TICK, (timer, d, player) => this.gameplay.run(d.expired, { event: 'TimerExpired', level: this.name, timer, player, ship: this.pilots.get(player)?.ship ?? null }));
 		const ships = this.ships, dt = TICK;
 		if (ships.length) { // (all out through the exit: the mine stands still, doors and robots too)
 			if (this.rules === 'anarchy') this._limits();
@@ -510,7 +510,7 @@ export class Room {
 	_wallShot(wall, p) {
 		const sd = this.level.sides.get(wall.segment * 6 + wall.dir);
 		if (!sd?.hit || !p.ship?.isShip) return;
-		this.gameplay.run(sd.hit, { event: 'SideHit', region: this.name, segment: this.level.segments[wall.segment].key, side: wall.dir,
+		this.gameplay.run(sd.hit, { event: 'SideHit', level: this.name, segment: this.level.segments[wall.segment].key, side: wall.dir,
 			player: p.ship.id, ship: p.ship, weapon: p.weapon, damage: p.damage });
 	}
 
@@ -524,7 +524,7 @@ export class Room {
 				const k = segments[s.lastSeg].neighbors.indexOf(seg);
 				const sd = k >= 0 ? sides.get(s.lastSeg * 6 + k) : null;
 				if (sd) {
-					if (sd.crossed) this.gameplay.run(sd.crossed, { event: 'SideCrossed', region: this.name, segment: segments[s.lastSeg].key, side: k, category: 'ship', player: s.id, ship: s });
+					if (sd.crossed) this.gameplay.run(sd.crossed, { event: 'SideCrossed', level: this.name, segment: segments[s.lastSeg].key, side: k, category: 'ship', player: s.id, ship: s });
 					if (sd.checkpoint) {
 						// Respawns come back here (the ship's own pose: it's just inside).
 						const p = this.pilots.get(s.id);
@@ -543,7 +543,7 @@ export class Room {
 				const k = segments[e.lastSeg].neighbors.indexOf(seg);
 				const sd = k >= 0 ? sides.get(e.lastSeg * 6 + k) : null;
 				// A robot knocked through by a player's shot crosses as that player.
-				if (sd?.others && sd.crossed) this.gameplay.run(sd.crossed, { event: 'SideCrossed', region: this.name, segment: segments[e.lastSeg].key, side: k,
+				if (sd?.others && sd.crossed) this.gameplay.run(sd.crossed, { event: 'SideCrossed', level: this.name, segment: segments[e.lastSeg].key, side: k,
 					player: e.movedBy?.id ?? null, ship: e.movedBy ?? undefined, category: 'robot', objectType: e.robotId, instance: instanceOf(e) });
 			}
 			if (seg >= 0) e.lastSeg = seg;
@@ -556,7 +556,7 @@ export class Room {
 				const sd = k >= 0 ? sides.get(o.lastSeg * 6 + k) : null;
 				if (sd?.others && sd.crossed) {
 					const by = o.towedBy ?? o.movedBy;
-					this.gameplay.run(sd.crossed, { event: 'SideCrossed', region: this.name, segment: segments[o.lastSeg].key, side: k,
+					this.gameplay.run(sd.crossed, { event: 'SideCrossed', level: this.name, segment: segments[o.lastSeg].key, side: k,
 						player: by?.id ?? null, ship: by ?? undefined, category: 'object', objectType: o.type, instance: instanceOf(o) });
 				}
 			}
@@ -568,7 +568,7 @@ export class Room {
 			if (seg >= 0 && p._seg >= 0 && seg !== p._seg) {
 				const k = segments[p._seg].neighbors.indexOf(seg);
 				const sd = k >= 0 ? sides.get(p._seg * 6 + k) : null;
-				if (sd?.others && sd.crossed) this.gameplay.run(sd.crossed, { event: 'SideCrossed', region: this.name, segment: segments[p._seg].key, side: k,
+				if (sd?.others && sd.crossed) this.gameplay.run(sd.crossed, { event: 'SideCrossed', level: this.name, segment: segments[p._seg].key, side: k,
 					player: p.ship?.id ?? null, ship: p.ship ?? undefined, category: 'projectile', weapon: p.weapon, damage: p.damage, instance: null });
 			}
 			p._seg = seg;
@@ -582,7 +582,7 @@ export class Room {
 		const handlers = o.on?.[slot];
 		if (!handlers?.length) return;
 		const event = { contact: 'ObjectContact', hit: 'ObjectHit', destroyed: 'ObjectDestroyed', collected: 'ObjectCollected' }[slot];
-		this.gameplay.run(handlers, { event, region: this.name, segment: this.level.segments[o.segment]?.key,
+		this.gameplay.run(handlers, { event, level: this.name, segment: this.level.segments[o.segment]?.key,
 			category: o.isObject ? 'object' : o.robotId !== undefined ? 'robot' : 'powerup', objectType: o.type ?? o.robotId ?? o.powerup,
 			instance: instanceOf(o), player: ship?.id ?? null, ship: ship ?? undefined, ...detail });
 	}
@@ -790,7 +790,7 @@ export class Room {
 	_reactorDestroyed(by) {
 		const handlers = [...this.level.reactor?.on?.destroyed ?? [], ...this.level.settings.onReactorDown ?? []];
 		const ship = by?.isShip ? by : null;
-		this.gameplay.run(handlers, { event: 'ObjectDestroyed', category: 'reactor', region: this.name, instance: this.level.reactor?.key, player: ship?.id ?? null, ship });
+		this.gameplay.run(handlers, { event: 'ObjectDestroyed', category: 'reactor', level: this.name, instance: this.level.reactor?.key, player: ship?.id ?? null, ship });
 		this.countdown = this.countdownTime;
 		this.counting = true;
 		this.reactorDown = true;

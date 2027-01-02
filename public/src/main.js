@@ -128,14 +128,14 @@ if (net) {
 }
 
 // ---------------------------------------------------------------- campaign (solo)
-// The campaign session: what the player keeps across a mission's regions
-// (docs/Gameplay-Architecture.md). A region left keeps its state (robots,
-// doors, drops, its own variables) in `regions`, put back on return; the
+// The campaign session: what the player keeps across a mission's levels
+// (docs/Gameplay-Architecture.md). A level left keeps its state (robots,
+// doors, drops, its own variables) in `levels`, put back on return; the
 // campaign-wide state lives in the room's Gameplay and never leaves. The
-// checkpoint is where a replacement ship appears, whatever region it's in.
-const session = { regions: new Map(), checkpoint: null, inbox: [], markers: new Map(), links: [] };
-const markersOf = region => { let m = session.markers.get(region); if (!m) session.markers.set(region, m = []); return m; };
-let travelName = null;          // what loadSector loads next (a transport, a cross-region respawn), instead of the mission order
+// checkpoint is where a replacement ship appears, whatever level it's in.
+const session = { levels: new Map(), checkpoint: null, inbox: [], markers: new Map(), links: [] };
+const markersOf = name => { let m = session.markers.get(name); if (!m) session.markers.set(name, m = []); return m; };
+let travelName = null;          // what loadSector loads next (a transport, a cross-level respawn), instead of the mission order
 let transportPromptAt = -1;     // the transport segment already prompted (not again until reentry)
 let terminalClosed = null;      // a terminal closed while still touching it (not again until contact ends)
 let stationSavedAt = -Infinity; // a save station bumps every second or so: one save per visit
@@ -187,7 +187,7 @@ if (!net) {
 		if (was >= 0) marks.splice(was, 1); // (marked again, it may have moved)
 		marks.push({ at: o.position.toArray(), instance });
 	};
-	room.onCheckpoint = ship => { if (ship === player && pilot.checkpoint) session.checkpoint = { region: room.name, ...pilot.checkpoint }; };
+	room.onCheckpoint = ship => { if (ship === player && pilot.checkpoint) session.checkpoint = { level: room.name, ...pilot.checkpoint }; };
 	room.onTerminal = (ship, o) => { if (ship === player) openTerminal(o); };
 	room.onSaveStation = ship => {
 		if (ship !== player || time - stationSavedAt < 5) return;
@@ -351,21 +351,21 @@ async function loadSector(levelOverride = null) {
 		if (!name) throw new Error(`no level for sector ${game.depth}`);
 		if (!net && !editor) setRoute(`#offline&level=${name}`, game.depth > 1 || game.secret > 0 || !!travelName);
 		await buildSector(name);
-		// A region visited before gets its state back (robots, doors, drops,
-		// its own variables); the checkpoint applies only in its own region.
+		// A level visited before gets its state back (robots, doors, drops,
+		// its own variables); the checkpoint applies only in its own level.
 		if (!net) {
 			closeSheet();
 			transportPromptAt = -1;
 			terminalClosed = null;
-			const back = session.regions.get(name);
+			const back = session.levels.get(name);
 			if (back) {
 				restoreRoom(room, pilot, back.room, { ship: false, gameplay: false });
 				automap.see(back.seen);
 			}
 			const at = mission?.levels.indexOf(name) ?? -1;
-			if (at >= 0) game.depth = at + 1; // (a region in the mission order shows as its sector)
+			if (at >= 0) game.depth = at + 1; // (a level in the mission order shows as its sector)
 			const cp = session.checkpoint;
-			pilot.checkpoint = cp?.region === name ? { position: cp.position, quaternion: cp.quaternion, segment: cp.segment } : null;
+			pilot.checkpoint = cp?.level === name ? { position: cp.position, quaternion: cp.quaternion, segment: cp.segment } : null;
 			// The event console: with ?debug, every occurrence that ran handlers,
 			// with each action's outcome, in the browser console (and the editor's RUNNING panel).
 			if (debugOn() || editor) room.gameplay.trace = t => { if (debugOn()) console.log(`gameplay ${t.event}`, t); editor?.traced(t); };
@@ -399,7 +399,7 @@ async function loadSector(levelOverride = null) {
 	if (debugOn()) console.log(`sector ${game.depth} (${level.name}): ${level.segments.length} segments, ${level.walls.length} walls, ` +
 		`${level.spawns.length} robots, built in ${(performance.now() - t0).toFixed(0)} ms`);
 	const bossLevel = enemies.list.some(e => e.def.boss);
-	// A region with nothing to destroy (a campaign place) announces its name.
+	// A level with nothing to destroy (a campaign place) announces its name.
 	sectorText = !bossLevel && !level.reactor
 		? `${(level.title || level.name).toUpperCase()}${net ? `<small>Online ${RULE_NAMES[net.rules]}</small>` : ''}`
 		: `${game.secret ? `SECRET SECTOR ${game.secret}` : `SECTOR ${game.depth}`}<small>${net ? `Online ${RULE_NAMES[net.rules]} · ` : ''}Destroy the ${bossLevel ? 'boss' : 'reactor'}</small>`;
@@ -651,7 +651,7 @@ difficultyEl.onchange = () => {
 
 // Nothing of the last campaign carries over.
 function freshCampaign() {
-	session.regions.clear();
+	session.levels.clear();
 	session.checkpoint = null;
 	session.inbox.length = 0;
 	session.markers.clear();
@@ -674,7 +674,7 @@ async function newRun(name) {
 	player.score = 0;
 	freshCampaign();
 	// A level its mission's list doesn't carry (a demo, a transport-only
-	// region) is still playable by name.
+	// level) is still playable by name.
 	loadSector(name && start < 0 && !game.secret ? name : null);
 }
 
@@ -697,8 +697,8 @@ function play() {
 	if (game.state === 'setup') { errorEl.textContent = ''; setState('loading'); newRun(); }
 	else if (!net && !player.alive && dead.said) {
 		if (dead.lost) nextSector();
-		// The checkpoint is in another region: the replacement ship appears there.
-		else if (session.checkpoint && session.checkpoint.region !== room.name) { respawnAt(session.checkpoint); return; }
+		// The checkpoint is in another level: the replacement ship appears there.
+		else if (session.checkpoint && session.checkpoint.level !== room.name) { respawnAt(session.checkpoint); return; }
 		else dead.back = true;
 	}
 	input.requestLock();
@@ -775,9 +775,9 @@ function saveGame() {
 	const text = toJSON({
 		mission: mission.id, depth: game.depth, secret: game.secret, difficulty: room.difficulty, level: room.name,
 		room: saveRoom(room, pilot), seen: [...automap.seen],
-		// The campaign session: the other regions as they were left, the
+		// The campaign session: the other levels as they were left, the
 		// checkpoint, the inbox, the map's markers and known routes.
-		session: { regions: [...session.regions].filter(([n]) => n !== room.name), checkpoint: session.checkpoint, inbox: session.inbox, markers: [...session.markers], links: session.links },
+		session: { levels: [...session.levels].filter(([n]) => n !== room.name), checkpoint: session.checkpoint, inbox: session.inbox, markers: [...session.markers], links: session.links },
 	});
 	localStorage.setItem(SAVE_KEY, text);
 	say('GAME SAVED');
@@ -807,12 +807,13 @@ async function restoreGame() {
 	exitRun = mineRun = null;
 	dead.active = false;
 	// The campaign session back first: loadSector reads it.
-	session.regions = new Map(save.session?.regions ?? []);
-	session.checkpoint = save.session?.checkpoint ?? null;
+	session.levels = new Map(save.session?.levels ?? save.session?.regions ?? []); // (regions, region: the names in saves until 2027-01-02)
+	const cp = save.session?.checkpoint;
+	session.checkpoint = cp ? { ...cp, level: cp.level ?? cp.region } : null;
 	session.inbox = save.session?.inbox ?? [];
 	session.markers = new Map(save.session?.markers ?? []);
 	session.links = save.session?.links ?? [];
-	travelName = save.level; // (a region off the mission order can be where it was saved)
+	travelName = save.level; // (a level off the mission order can be where it was saved)
 	await loadSector();
 	travelName = null;
 	if (!room.level || room.name !== save.level) return; // (loadSector has said why)
@@ -1206,7 +1207,7 @@ function selectOption(id, i) {
 	if (!terminalAt) return;
 	const m = room.campaign.messages[id], opt = m?.options?.[i];
 	if (!opt || !(terminalAt.def.channels ?? []).includes(m.channel) || !room.gameplay.eval(m.when, { player: player.id, ship: player })) say('NO LONGER AVAILABLE');
-	else room.gameplay.run(opt.selected ?? [], { event: 'OptionSelected', region: room.name, message: id, option: opt.label, player: player.id, ship: player });
+	else room.gameplay.run(opt.selected ?? [], { event: 'OptionSelected', level: room.name, message: id, option: opt.label, player: player.id, ship: player });
 	renderTerminal(); // (either way, what's eligible may have changed)
 }
 
@@ -1253,20 +1254,20 @@ function checkTransport() {
 document.getElementById('transportGo').onclick = () => { const t = transportTo; closeSheet(); if (t) travel(t.name, t.segment, t.side); };
 document.getElementById('transportNo').onclick = () => closeSheet();
 
-// The state this region is left in, kept for a return (savegame.js; the
+// The state this level is left in, kept for a return (savegame.js; the
 // ship and the campaign-wide gameplay state travel with the player instead).
-function snapshotRegion() {
+function snapshotLevel() {
 	if (net || !room.level) return;
-	session.regions.set(room.name, { room: saveRoom(room, pilot), seen: [...automap?.seen ?? []] });
+	session.levels.set(room.name, { room: saveRoom(room, pilot), seen: [...automap?.seen ?? []] });
 }
 
-// Region `name`, the ship arriving at segment `segKey`'s centre, facing out
-// of side `side` of it (if not given, the way into the region: an opening,
+// Level `name`, the ship arriving at segment `segKey`'s centre, facing out
+// of side `side` of it (if not given, the way into the level: an opening,
 // one with no door if there is one): a transport ride. What's towed stays
 // behind; arrival sets the checkpoint.
 async function travel(name, segKey, side) {
 	if (pilot.tow) room._releaseTow(pilot);
-	snapshotRegion();
+	snapshotLevel();
 	setState('loading');
 	travelName = name;
 	await loadSector();
@@ -1278,7 +1279,7 @@ async function travel(name, segKey, side) {
 		const k = side ?? [0, 1, 2, 3, 4, 5].sort((a, b) => level.doorAt.has(i * 6 + a) - level.doorAt.has(i * 6 + b)).find(k => neighbors[k] >= 0);
 		player.position.fromArray(center);
 		if (k !== undefined) {
-			// (up: the region's, or in a shaft, the ship's own)
+			// (up: the level's, or in a shaft, the ship's own)
 			const back = new THREE.Vector3(...center).sub(new THREE.Vector3(...centroid(level.segments[i].sideCorners[k]))).normalize();
 			const up = Math.abs(back.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1);
 			faceAlong(player.quaternion, back, up);
@@ -1289,20 +1290,20 @@ async function travel(name, segKey, side) {
 		placeCamera();
 	}
 	pilot.checkpoint = { position: player.position.toArray(), quaternion: player.quaternion.toArray(), segment: player.segment };
-	session.checkpoint = { region: room.name, ...pilot.checkpoint };
+	session.checkpoint = { level: room.name, ...pilot.checkpoint };
 	transportPromptAt = player.segment; // (no prompt for standing on the arrival pad)
 }
 
-// Destroyed with the checkpoint in another region: the replacement ship
+// Destroyed with the checkpoint in another level: the replacement ship
 // appears there (the room gave it the respawn loadout at load).
 async function respawnAt(cp) {
-	snapshotRegion();
+	snapshotLevel();
 	setState('loading');
 	dead.active = false;
-	travelName = cp.region;
+	travelName = cp.level;
 	await loadSector();
 	travelName = null;
-	if (room.name !== cp.region) return;
+	if (room.name !== cp.level) return;
 	player.position.fromArray(cp.position);
 	player.quaternion.fromArray(cp.quaternion);
 	player.segment = player.lastSeg = cp.segment;
@@ -1516,10 +1517,10 @@ function tickMineBlast(dt) {
 // level is next (if it has one), and after it the sector after this one.
 function nextSector(secret = false) {
 	setState('loading');
-	snapshotRegion(); // (a region left keeps its state: a transport may come back)
-	// A campaign may say where this region's exit leads (null: the campaign is
+	snapshotLevel(); // (a level left keeps its state: a transport may come back)
+	// A campaign may say where this level's exit leads (null: the campaign is
 	// done); without a word, the mission's order decides.
-	const reg = room.campaign?.regions?.[room.name], to = secret ? reg?.secret : reg?.next;
+	const reg = room.campaign?.levels?.[room.name], to = secret ? reg?.secret : reg?.next;
 	if (to !== undefined) {
 		if (to === null) { allClear(player.score); return; }
 		travelName = to.includes('/') ? to : `${mission.id}/${to}`;
