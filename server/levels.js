@@ -3,6 +3,7 @@
 //   GET  LEVELS/list            [{ name, size, time }]
 //   POST LEVELS/save?name=x     the request's body is x.level.json from now on
 //                               (the file it replaces is kept beside it, as .bak)
+//   POST LEVELS/campaign        the same for the mission's campaign.json
 // Both want the key: the X-Editor-Key header must be what server/editor.key
 // holds (made up the first time the server starts; it's not in the repository).
 // (POST: IIS's WebDAV, where it's on, takes PUT for itself.)
@@ -32,7 +33,8 @@ export function levels(req, res, url, reply) {
 		});
 		return reply(200, 'application/json', JSON.stringify(list));
 	}
-	if (req.method !== 'POST' || what !== '/save' || !fine(name)) return reply(400, 'text/plain', 'bad request');
+	const campaign = what === '/campaign';
+	if (req.method !== 'POST' || !campaign && (what !== '/save' || !fine(name))) return reply(400, 'text/plain', 'bad request');
 	if (Number(req.headers['content-length']) > MAX) return reply(413, 'text/plain', 'too big');
 	const chunks = [];
 	let size = 0;
@@ -40,10 +42,10 @@ export function levels(req, res, url, reply) {
 	req.on('end', () => {
 		const body = Buffer.concat(chunks);
 		try {
-			if (JSON.parse(body).format !== 'undermine-level') throw 0;
-		} catch { return reply(400, 'text/plain', 'not a level file'); }
+			if (JSON.parse(body).format !== (campaign ? 'undermine-campaign' : 'undermine-level')) throw 0;
+		} catch { return reply(400, 'text/plain', `not a ${campaign ? 'campaign' : 'level'} file`); }
 		// Into a hidden file first: a failed write doesn't leave half a level under the name.
-		const file = path.join(DIR, name + END), part = path.join(DIR, `.${name}.part`);
+		const file = path.join(DIR, campaign ? 'campaign.json' : name + END), part = path.join(DIR, `.${name || 'campaign'}.part`);
 		try {
 			fs.writeFileSync(part, body);
 			if (fs.existsSync(file)) fs.copyFileSync(file, file + '.bak');

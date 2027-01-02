@@ -13,8 +13,8 @@
 // with visibleSegments()).
 // Shown on top: the ship (an arrow), and the keys and hostages wherever they are.
 import * as THREE from 'three';
-import { SEG_ENERGY, SEG_REACTOR, SEG_ROBOTMAKER } from './level.js';
-import { faceNormal, KEYS } from './levelutil.js';
+import { SEG_ENERGY, SEG_BLAST, SEG_REACTOR, SEG_ROBOTMAKER } from './level.js';
+import { faceNormal } from './levelutil.js';
 import { steer, thrustInput, boosting } from './player.js';
 
 // Colours on the original's 0-31 scale, and their priority on a shared edge.
@@ -22,6 +22,7 @@ const C = (r, g, b) => [r / 31, g / 31, b / 31];
 const WALL = { color: C(29, 29, 29), rank: 0 };
 const SEGMENT_COLORS = {
 	[SEG_ENERGY]: { color: C(29, 27, 13), rank: 1 },
+	[SEG_BLAST]: { color: C(24, 14, 5), rank: 1 }, // blastable rock, its own brown
 	[SEG_REACTOR]: { color: C(29, 0, 0), rank: 1 },
 	[SEG_ROBOTMAKER]: { color: C(29, 0, 31), rank: 1 },
 };
@@ -29,7 +30,9 @@ const START = { color: C(31, 0, 31), rank: 1 };
 const DOOR = { color: C(21, 31, 11), rank: 2, defining: true };
 const KEY_DOOR = { rank: 3, defining: true, noFade: true };
 const KEY_DOORS = { blue: { ...KEY_DOOR, color: C(0, 0, 31) }, red: { ...KEY_DOOR, color: C(31, 0, 0) }, gold: { ...KEY_DOOR, color: C(31, 31, 0) } };
-const GRATE = { color: WALL.color, rank: 0, defining: true };
+const GRATE = { color: WALL.color, rank: 0, defining: true, cross: true };
+const BLAST_FACE = { ...SEGMENT_COLORS[SEG_BLAST], rank: 2, defining: true, cross: true }; // rock still standing, seen from the open side
+const MARKER_COLOR = 0xff8800, PERSONAL_MARKER_COLOR = 0x00ffc8;
 const KEY_COLORS = { blue: 0x2244ff, red: 0xff2222, gold: 0xffee00 };
 const HOSTAGE_COLOR = 0x22ff44; // hostages: green blobs, as keys are shown
 
@@ -75,8 +78,9 @@ export class Automap {
 				if (!e) edges.set(k, e = { a, b, faces: [] });
 				e.faces.push(face);
 			}
-			// A grate is drawn as an X across it too.
-			if (look === GRATE) for (const [i, j] of [[0, 2], [1, 3]]) edges.set(`x${faces.length}:${i}`, { a: corners[i], b: corners[j], faces: [face] });
+			// A grate (and a blastable face) is drawn as an X across it too.
+			if (look.cross) for (const [i, j] of [[0, 2], [1, 3]]) edges.set(`x${faces.length}:${i}`, { a: corners[i], b: corners[j], faces: [face] });
+			return face;
 		};
 		const segLook = s => (s.id === level.start.segment ? START : SEGMENT_COLORS[s.special]) || WALL;
 		for (const w of level.walls) addFace(w.segment, w.corners, segLook(level.segments[w.segment]));
@@ -87,11 +91,21 @@ export class Automap {
 				if (def.type === 'closed') look = GRATE;
 				else if ((def.type === 'door' || def.type === 'blastable') && !d?.anim?.flags?.includes('hidden')) {
 					// (A secret door, its animation marked hidden, looks like a wall.)
-					look = KEY_DOORS[KEYS.find(k => s.keys.includes(k.name))?.name] || DOOR;
+					const key = def.access?.map(c => typeof c.inv === 'string' && c.inv.startsWith('key_') ? c.inv.slice(4) : null).find(Boolean);
+					look = KEY_DOORS[key] || DOOR;
 				}
 				addFace(s.segment, s.corners, look);
 			}
 		}
+		// Blastable rock: while it stands (rock.js keeps segment.rock; blasting
+		// refreshes the map), its face to each open segment shows from there.
+		level.segments.forEach((s, i) => {
+			if (!s.fill) return;
+			s.neighbors.forEach((n, k) => {
+				if (n < 0 || level.segments[n].fill) return;
+				addFace(n, s.sideCorners[k], BLAST_FACE).rockOf = i;
+			});
+		});
 
 		// Per edge: the two most different face normals (for silhouettes),
 		// and whether its faces aren't all flat to each other.
@@ -163,7 +177,10 @@ export class Automap {
 		const segs = this.level.segments, seen = { has: s => this.seen.has(s) && !segs[s].rock }; // (not what's still full of rock: rock.js)
 		this.edges.forEach((e, i) => {
 			let look = null;
-			for (const f of e.faces) if (seen.has(f.seg) && (!look || f.look.rank > look.rank)) look = f.look;
+			for (const f of e.faces) {
+				if (f.rockOf !== undefined && !segs[f.rockOf].rock) continue; // (blasted through: an opening now)
+				if (seen.has(f.seg) && (!look || f.look.rank > look.rank)) look = f.look;
+			}
 			const shown = look ? 1 : 0;
 			const defining = e.defining || !!look?.defining;
 			for (let v = 0; v < 2; v++) {
@@ -198,7 +215,25 @@ export class Automap {
 		this.keyGeo = new THREE.SphereGeometry(2.5, 12, 8);
 		this.keys = new THREE.Group();
 		this.scene.add(this.keys);
+		// Revealed objects (AutomapShowObject) and the personal marker: octahedra
+		// where they were last observed, whether or not the place has been seen.
+		this.markerGeo = new THREE.OctahedronGeometry(4);
+		this.marks = new THREE.Group();
+		this.scene.add(this.marks);
 		this.clock = 0;
+	}
+
+	// `markers`: [{ at: [x,y,z], personal }], placed on open().
+	placeMarkers(markers) {
+		for (const m of this.marks.children) m.material.dispose();
+		this.marks.clear();
+		for (const mk of markers ?? []) {
+			const m = new THREE.Mesh(this.markerGeo, new THREE.MeshBasicMaterial({
+				color: mk.personal ? PERSONAL_MARKER_COLOR : MARKER_COLOR, wireframe: true, depthTest: false, transparent: true }));
+			m.position.fromArray(mk.at);
+			m.renderOrder = 1;
+			this.marks.add(m);
+		}
 	}
 
 	_placeKeys(pickups) {
@@ -217,10 +252,11 @@ export class Automap {
 
 	// ---- open, fly, draw
 
-	open(player, pickups) {
+	open(player, pickups, markers) {
 		this.active = true;
 		if (this.changed) this._refresh();
 		this._placeKeys(pickups);
+		this.placeMarkers(markers);
 		this.ship.position.copy(player.position);
 		this.ship.quaternion.copy(player.quaternion);
 		// Start behind and above the ship, looking at it, upright as it is.
@@ -255,6 +291,7 @@ export class Automap {
 	dispose() {
 		this.geo.dispose();
 		this.keyGeo.dispose();
+		this.markerGeo.dispose();
 	}
 }
 

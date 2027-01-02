@@ -2,21 +2,26 @@
 // level and what's been done to it: a change puts a new record in a table or
 // takes one out (a record itself is never changed in place), a step is the
 // changes between two commits, and steps can be taken back and made again.
+// The campaign's file (campaign.js) is changed the same way, by the same
+// steps: its tables are 'c:variables' and so on.
 // The operations below make their changes on a draft; the editor commits.
 // Pure JS, so it's tested in node (test/edit.test.mjs).
 import { SIDE_VERTS, OPPOSITE, newId, portalsBySide, emptyLevel } from '../level.js';
+import { checkHandlers, checkConds } from '../gameplay.js';
+import { withRegionVariables } from '../campaign.js';
 
 export class Draft {
-	constructor(level) {
+	constructor(level, campaign = null) {
 		this.level = level;
+		this.campaign = campaign;
 		this.done = []; // steps: { label, changes: [[table, id, before, after]] }
 		this.undone = [];
 		this.open = new Map(); // this step's so far: 'table/id' -> [table, id, before]
-		this.dirty = false; // changed since it was saved (the editor's to clear)
+		this.dirty = this.campaignDirty = false; // changed since it was saved (the editor's to clear)
 	}
 
 	// Record `id` of `table` is `record` from now on (undefined: gone). The
-	// level's own values go the same way: table 'settings', or '' for its name.
+	// level's own values go the same way: table 'settings', or '' for its name ('c:' for the campaign's).
 	set(table, id, record) {
 		const key = `${table}/${id}`, t = this._table(table);
 		if (!this.open.has(key)) this.open.set(key, [table, id, t[id]]);
@@ -31,7 +36,8 @@ export class Draft {
 		if (!changes.length) return false;
 		this.done.push({ label, changes });
 		this.undone.length = 0;
-		return this.dirty = true;
+		this._changed(changes);
+		return true;
 	}
 	// The step so far is dropped (a drag given up).
 	cancel() {
@@ -47,10 +53,16 @@ export class Draft {
 		if (!step) return null;
 		for (const c of step.changes) this._put(c[0], c[1], c[which]);
 		to.push(step);
-		this.dirty = true;
+		this._changed(step.changes);
 		return step.label;
 	}
-	_table(t) { return t ? this.level[t] : this.level; }
+	_changed(changes) {
+		for (const c of changes) this[c[0].startsWith('c:') ? 'campaignDirty' : 'dirty'] = true;
+	}
+	_table(t) {
+		const doc = t.startsWith('c:') ? this.campaign : this.level, name = t.replace('c:', '');
+		return name ? doc[name] ??= {} : doc;
+	}
 	_put(t, id, record) { if (record === undefined) delete this._table(t)[id]; else this._table(t)[id] = record; }
 }
 
@@ -263,16 +275,11 @@ export function joinTouching(d) {
 	return made;
 }
 
-// What's left pointing at segments or portals that are gone: events, and the fog's entrances.
+// What's left pointing at segments that are gone: their scripted sides, and
+// the fog's entrances. (A variable nothing references any more is harmless.)
 function dropRefs(d, segs, portals) {
 	const L = d.level;
-	for (const [id, e] of Object.entries(L.events)) {
-		if (e.on === 'side' && segs.has(e.side[0])) { d.del('events', id); continue; }
-		const actions = e.actions.map(a => ({ ...a, ...a.portals && { portals: a.portals.filter(p => !portals.has(p)) }, ...a.segments && { segments: a.segments.filter(s => !segs.has(s)) } }))
-			.filter(a => a.portals?.length !== 0 && a.segments?.length !== 0);
-		if (JSON.stringify(actions) === JSON.stringify(e.actions)) continue;
-		if (actions.length) d.set('events', id, { ...e, actions }); else d.del('events', id);
-	}
+	for (const at of Object.keys(L.sides)) if (segs.has(Number(at.split('/')[0]))) d.del('sides', at);
 	const fog = L.settings.fog;
 	if (fog?.regions?.some(r => r.entrances.some(e => segs.has(e[0])))) d.set('settings', 'fog', { ...fog, regions: fog.regions.map(r => ({ ...r, entrances: r.entrances.filter(e => !segs.has(e[0])) })).filter(r => r.entrances.length) });
 }
@@ -377,7 +384,7 @@ export function addEntity(d, what, at, segment, facing = {}) {
 const NEAR = CUBE.map((_, i) => [0, 1, 4].map(k => ACROSS[k][i])); // each corner's three neighbours: across, up or down, along
 const turn = (p, [a, b, c]) => dot(sub(a, p), cross(sub(b, p), sub(c, p)));
 const SQUARE = NEAR.map((n, i) => Math.sign(turn(CUBE[i], n.map(j => CUBE[j]))));
-export function check(level, compiled) {
+export function check(level, compiled, campaign = null) {
 	const out = compiled.warnings.map(text => ({ text }));
 	for (const [id, S] of Object.entries(level.segments)) {
 		const p = S.v.map(v => level.vertices[v]), vol = NEAR.map((n, i) => turn(p[i], n.map(j => p[j])) * SQUARE[i]), most = Math.max(...vol.map(Math.abs));
@@ -385,5 +392,40 @@ export function check(level, compiled) {
 	}
 	if (!Object.values(level.entities).some(e => e.start)) out.push({ text: 'no start for the ship' });
 	if (!compiled.segments.some(s => s.exit >= 0)) out.push({ text: 'no exit yet (a wall marked as the mine\'s exit)' });
+	// The gameplay bindings, validated against the campaign and the level's
+	// own variables (gameplay.js): unknown variables, types, endings...
+	if (campaign) {
+		const merged = [];
+		const c = withRegionVariables(campaign, level.variables, merged);
+		// (What an action names in the level itself.)
+		const handlers = (list, c, where) => [...checkHandlers(list, c, where), ...(Array.isArray(list) ? list.flat() : []).flatMap(a =>
+			typeof a.object === 'number' && !level.entities[a.object] ? [`${where}: no entity ${a.object} in this level`]
+				: a.do === 'create' && !level.segments[a.segment] ? [`${where}: no segment ${a.segment} to create it in`] : [])];
+		const warn = (texts, segment) => { for (const text of texts) out.push(segment === undefined ? { text } : { text, segment }); };
+		warn(merged);
+		for (const [at, s] of Object.entries(level.sides ?? {})) {
+			const segment = Number(at.split('/')[0]);
+			for (const slot of ['crossed', 'hit']) if (s[slot]) warn(handlers(s[slot], c, `side ${at} ${slot}`), segment);
+			if (s.alt?.when) warn(checkConds(s.alt.when, c, 'shared', `side ${at} alt`), segment);
+		}
+		for (const p of Object.values(level.portals ?? {})) {
+			const b = p.barrier;
+			if (!b) continue;
+			if (b.hold) warn(checkConds(b.hold, c, 'shared', 'portal hold'), p.a[0]);
+			if (b.access) warn(checkConds(b.access, c, 'interaction', 'portal access'), p.a[0]);
+			if (b.shownWhen) warn(checkConds(b.shownWhen, c, 'shared', 'portal shownWhen'), p.a[0]);
+		}
+		for (const [id, S] of Object.entries(level.segments)) {
+			if (S.active && S.active !== true) warn(checkConds(S.active, c, 'shared', `matcen ${id}`), Number(id));
+			if (S.hazard && !c.damageTypes.includes(S.hazard.type)) warn([`segment ${id}: damage type ${S.hazard.type} isn't declared`], Number(id));
+			if (S.hazard?.when) warn(checkConds(S.hazard.when, c, 'shared', `segment ${id} hazard`), Number(id));
+			if (S.transport && !S.transport.to) warn([`segment ${id}: a transport with nowhere to go`], Number(id));
+		}
+		for (const [id, e] of Object.entries(level.entities)) {
+			if (e.object && !c.objects?.[e.object.id]) warn([`entity ${id}: no object type ${e.object.id} in the campaign`], e.segment);
+			for (const [slot, hs] of Object.entries(e.on ?? {})) warn(handlers(hs, c, `entity ${id} ${slot}`), e.segment);
+		}
+		if (level.settings.onReactorDown) warn(handlers(level.settings.onReactorDown, c, 'onReactorDown'));
+	}
 	return out;
 }

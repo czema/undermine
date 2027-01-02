@@ -5,7 +5,8 @@
 // ships keep, ships safe until their pilots launch), and anarchy's.
 import assert from 'node:assert/strict';
 import '../server/env.js';
-const { Room, TICK, MINE_GRACE, shipDrops } = await import('../public/src/room.js');
+const { Room, TICK, MINE_GRACE } = await import('../public/src/room.js');
+const { onDeath } = await import('../public/src/inventory.js');
 const { Vector3, Quaternion } = await import('three');
 
 let failures = 0;
@@ -65,7 +66,7 @@ await test('ships start at different player starts', () => {
 	room.leave(3);
 });
 
-await test('one ship\'s key opens a door for the other', () => {
+await test('a key is its picker\'s own; the door it opens is open to all', () => {
 	const door = room.doors.list[1], side = door.sides[0];
 	const at = door.center.clone().addScaledVector(side.normal, ship.B.radius + 0.2);
 	put(room, ship.B, at);
@@ -75,8 +76,12 @@ await test('one ship\'s key opens a door for the other', () => {
 	const key = room.pickups.list.find(p => p.kind === 'key' && p.key === 'red');
 	put(room, ship.A, key.object.position);
 	run(room, 0.1);
-	assert.ok(ship.B.keys.has('red'), 'B hasn\'t the key A picked up');
+	assert.ok(ship.A.keys.has('red') && !ship.B.keys.has('red'));
 	put(room, ship.B, at);
+	run(room, 0.2);
+	assert.equal(door.state, 'closed', 'opened for B');
+	put(room, ship.B, new Vector3().fromArray(room.level.starts[1].position));
+	put(room, ship.A, at);
 	run(room, 0.2);
 	assert.ok(door.state === 'opening' || door.state === 'open', door.state);
 });
@@ -101,7 +106,7 @@ await test('a robot goes after the ship that woke it, then a nearer one it sees'
 
 await test('a destroyed ship comes back once its pilot asks, from 4 seconds on, new, at its start', () => {
 	const life = B.life, score = ship.B.score = 1234;
-	ship.B.secondary[0] = 1;
+	ship.B.setSecondary(0, 1);
 	ship.B.invuln = 0; // (a new ship's moment of safety)
 	ship.B.damage(1e6);
 	run(room, 3.9, askBack);
@@ -114,7 +119,6 @@ await test('a destroyed ship comes back once its pilot asks, from 4 seconds on, 
 	assert.equal(ship.B.shields, 100);
 	assert.equal(ship.B.secondary[0], 6);
 	assert.equal(ship.B.score, score, 'its score is kept');
-	assert.equal(ship.B.keys, room.keys, 'it has the room\'s keys');
 });
 
 await test('the sector ends when every ship still flying is out', () => {
@@ -131,7 +135,7 @@ await test('the mine blows with a ship in it: that one starts over, the one out 
 	await room.load('descent/level01', 1);
 	room._exit(ship.A);
 	ship.A.shields = 150;
-	ship.A.secondary[0] = 1;
+	ship.A.setSecondary(0, 1);
 	room._reactorDestroyed();
 	run(room, room.countdownTime + MINE_GRACE + 0.1);
 	assert.equal(room.ended, 'blown');
@@ -212,12 +216,10 @@ await test('a destroyed ship tumbles 2 s, then blows up and spews what it carrie
 	const s = ship.B, far = room.level.segments.map(g => new Vector3().fromArray(g.center)).sort((a, b) => b.distanceTo(s.position) - a.distanceTo(s.position))[0];
 	put(room, ship.A, far); // (out of reach of what's spewed)
 	Object.assign(s, { invuln: 0, laserLevel: 3, quad: true, primaries: [true, true, false, true, false], vulcanAmmo: 1234, secondary: [5, 8, 5, 1, 4], cloak: 10 });
-	// Lasers 2, quad, plasma, the vulcan with its rounds, 4 of 5 concussion (a
-	// pack), 6 of 8 homing (a pack and 2), 5 proximity (2 packs), smart, 3 of 4 mega, cloak.
-	const drops = ['2', '1', '3', '3', '12', '15', '13:1234', '11', '19', '18', '18', '17', '17', '20', '21', '21', '21', '23'];
-	assert.deepEqual(shipDrops(s).map(d => d.join(':')), drops);
-	assert.deepEqual(shipDrops({ ...s, primaries: [true, false, false, false, false], quad: false, laserLevel: 1, vulcanAmmo: 201, secondary: [3, 0, 0, 0, 0], cloak: 0 })
-		.map(d => d.join(':')), ['2', '1', '22:200', '22:200', '10', '10', '10']);
+	// The orbs, lasers 3 (two: the first is the ship's own), quad, plasma, the vulcan and its rounds (a pack of
+	// 1000), 5 concussion (a pack and 1), 8 homing (2 packs), 5 proximity (a
+	// pack: the odd one lost), smart, 4 mega, cloak.
+	const drops = [1, 2, 3, 3, 10, 11, 12, 13, 15, 17, 19, 19, 20, 21, 21, 21, 21, 22, 23];
 	const before = new Set(room.pickups.list.map(p => p.id));
 	s.damage(1e6);
 	run(room, 1.9);
@@ -225,7 +227,7 @@ await test('a destroyed ship tumbles 2 s, then blows up and spews what it carrie
 	run(room, 0.2);
 	const spewed = room.pickups.list.filter(p => !before.has(p.id));
 	assert.ok(s.blown);
-	assert.equal(spewed.length, drops.length);
+	assert.deepEqual(spewed.map(p => p.powerup).sort((x, y) => x - y), drops);
 	assert.ok(spewed.every(p => p.vel && p.life === Infinity));
 	const start = spewed.map(p => p.object.position.clone());
 	run(room, 0.6);
@@ -252,10 +254,10 @@ await test('anarchy: no robots or hostages, 8 ships, and a ship destroyed scores
 
 await test('anarchy: every key from the start, the level\'s keys and hostages shields instead', async () => {
 	const ar = await Room.open('descent/level01', env(), { seed: 3, rules: 'anarchy' });
-	assert.deepEqual([...ar.keys].sort(), ['blue', 'gold', 'red']);
+	assert.deepEqual([...ar.join(1).ship.keys].sort(), ['blue', 'gold', 'red']);
 	assert.ok(!ar.pickups.list.some(p => p.kind === 'key'));
 	const co = await Room.open('descent/level01', env(), { seed: 3 }), keys = co.pickups.list.filter(p => p.kind === 'key').length;
-	assert.ok(keys > 0 && co.keys.size === 0);
+	assert.ok(keys > 0 && co.join(1).ship.keys.size === 0);
 	const hostages = co.pickups.list.filter(p => p.kind === 'hostage').length;
 	assert.ok(hostages > 0 && !ar.pickups.list.some(p => p.kind === 'hostage'));
 	assert.equal(ar.pickups.list.filter(p => p.powerup === 2).length, co.pickups.list.filter(p => p.powerup === 2).length + keys + hostages);
@@ -311,7 +313,7 @@ await test('a pilot who leaves: its ship spews what it carried, once launched; n
 	assert.equal(count(), before);
 	const s = co.join(3).ship;
 	run(co, 0.1);
-	const drops = shipDrops(s).length;
+	const drops = onDeath(s, co.campaign).spew.length + 2; // (and the orbs)
 	co.leave(3);
 	assert.equal(count(), before + drops);
 	assert.deepEqual([...co.pilots.keys()], [1]);
@@ -392,11 +394,11 @@ await test('homing missiles picked up with none on board switch from concussion;
 	const co = await Room.open('descent/level01', env(), { seed: 3 }), p = co.join(1), s = p.ship, a = p.arsenal;
 	run(co, 0.1);
 	s.secondary = [3, 0, 0, 0, 0];
-	s.secondary[1] = 4;
+	s.setSecondary(1, 4);
 	co._picked(s, 'secondary', 'HOMING', { slot: 1, count: 4 });
 	assert.equal(a.secondary, 1);
 	a.secondary = 0;
-	s.secondary[1] = 5;
+	s.setSecondary(1, 5);
 	co._picked(s, 'secondary', 'HOMING', { slot: 1, count: 1 }); // (had some: no switch)
 	assert.equal(a.secondary, 0);
 	s.secondary = [0, 2, 4, 1, 0];

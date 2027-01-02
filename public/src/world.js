@@ -22,7 +22,10 @@ export function buildWorld(level, named = new Map(), collision = levelCollision(
 	const groups = new Map();
 	for (const w of level.walls) {
 		const map = named.get(w.texture) || null, ovl = (w.overlay && named.get(w.overlay)) || null;
-		const own = ovl && w.destroy; // (walleffects.js changes its overlay)
+		// Its own mesh: walleffects.js changes a destroyable overlay, and a
+		// wall with an alternate material swaps the mesh's (the page, on
+		// reconciliation, by w.shownTexture).
+		const own = (ovl && w.destroy) || w.alt;
 		const key = [w.material, map && w.texture, ovl && w.overlay, own && `${w.segment}:${w.dir}`].join('|');
 		let g = groups.get(key);
 		if (!g) groups.set(key, g = {
@@ -35,6 +38,11 @@ export function buildWorld(level, named = new Map(), collision = levelCollision(
 	for (const g of groups.values()) {
 		const mesh = quadMesh(g.walls, g.material, g.flat);
 		if (g.wall) g.wall.mesh = mesh;
+		if (g.wall?.alt) { // (the alternate keeps the primary's glow)
+			g.wall.primaryMaterial = g.material;
+			g.wall.altMaterial = levelMaterial(named.get(g.wall.alt.m) || null, (g.wall.overlay && named.get(g.wall.overlay)) || null,
+				{ glow: g.wall.glow, ovlGlow: g.wall.overlayGlow, unlit: g.wall.material !== 'wall' });
+		}
 		meshes.add(mesh);
 	}
 	return { meshes, collision };

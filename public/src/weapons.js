@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { atDifficulty, DEFAULT_DIFFICULTY } from './robots.js';
 import { trackAnimated } from './textures.js';
 import { glows } from './bloom.js';
-import { ROBOT, dragRate } from './player.js';
+import { ROBOT, ENERGY_KEPT, dragRate } from './player.js';
 import { PLAYER_HIT_CLIP, PLAYER_HIT_SIZE } from './matcens.js';
 
 const MISSILE_RECOIL = 6; // units/s: the small kick of most missiles (see SECONDARIES)
@@ -60,7 +60,7 @@ const FLARE_FLICKER = 0.15;
 // out to its damage radius plus VOLATILE_RADIUS.
 export const VOLATILE_CLIP = 5;
 const VOLATILE_SIZE = 3, VOLATILE_DAMAGE = 10, VOLATILE_RADIUS = 30;
-export const VULCAN_MAX = 10000, VULCAN_PICKUP = 1000; // vulcan rounds
+export { VULCAN_MAX, VULCAN_PICKUP } from './inventory.js'; // vulcan rounds
 // The fusion cannon, as the original's (its charging isn't in the data).
 // Holding the trigger charges it while there's energy (FUSION_START to begin,
 // FUSION_DRAIN a second after); letting go, or running out, fires it, its
@@ -168,6 +168,7 @@ export class Projectiles {
 		this.lastId = 0;
 		this.lag = 0; // ticks the next shots fired are lag-compensated by (room.js)
 		this.at = t => t.position; // (t, lag): where robot or ship t was lag ticks ago
+		this.targets = null; // () -> more things a player's shots hit (the room's objects)
 	}
 
 	_spriteMat(color) {
@@ -324,7 +325,7 @@ export class Projectiles {
 				const ht = raySphere(p.pos, _d, p.lag ? this.at(t, p.lag) : t.position, t.radius + p.radius);
 				if (ht >= 0 && ht <= dist && ht < hitT) { hitT = ht; hitTarget = t; }
 			};
-			if (p.owner === 'player') enemies.list.forEach(test);
+			if (p.owner === 'player') { enemies.list.forEach(test); this.targets?.().forEach(test); } // (targets: the room's shootable objects)
 			ships.forEach(test);
 			// A bomb in the way: any shot (not another bomb) sets it off.
 			let hitBomb = null;
@@ -460,13 +461,13 @@ export class Projectiles {
 			// less the further from the blast. Ships' blasts hurt every ship
 			// (the one that fired too); robots' missiles don't hurt robots.
 			if (target?.isShip) target.damage(p.damage, true, p.ship ?? (p.owner === 'enemy' ? ROBOT : null));
-			else if (target) target.damage(p.damage, _push.copy(p.vel).multiplyScalar(p.mass), at, p.ship);
+			else if (target) target.damage(p.damage, _push.copy(p.vel).multiplyScalar(p.mass), at, p.ship, p.weapon);
 			this._splash(at, p.damage, p.splash, ships, p.owner === 'player' ? enemies : null, target, p.ship ?? (p.owner === 'enemy' ? ROBOT : null));
 			return;
 		}
 		if (target) {
 			if (target.isShip) target.damage(p.damage, true, p.ship ?? (p.owner === 'enemy' ? ROBOT : null));
-			else target.damage(p.damage, _push.copy(p.vel).multiplyScalar(p.mass), at, p.ship);
+			else target.damage(p.damage, _push.copy(p.vel).multiplyScalar(p.mass), at, p.ship, p.weapon);
 			if (!shown && !robot?.def?.hitClip) fx.sparks(at, null, p.color, 6, 30);
 			fx.flash(at, p.color, 300, 0.15);
 			if (!heard && (target.isShip || !target.def?.hitSound)) this.sfx.play('hit', at);
@@ -633,7 +634,7 @@ export class Arsenal {
 		const want = cmd.fire;
 		if (s && w.charge) this._fusion(dt, want, cmd.firePress, w, s, player);
 		else if (s && want && this.cooldown <= 0) {
-			const short = w.ammo ? player.vulcanAmmo < s.ammo : player.energy < s.energy;
+			const short = w.ammo ? player.vulcanAmmo < s.ammo : player.energy - ENERGY_KEPT < s.energy;
 			if (short) {
 				if (cmd.firePress) this.sfx.play('empty');
 			} else {
@@ -650,7 +651,7 @@ export class Arsenal {
 		if (cmd.bomb && this.missileCooldown <= 0) {
 			const b = PROXIMITY, bs = this.weapons.get(SECONDARIES[b].weapon);
 			if (player.secondary[b] > 0 && bs) {
-				player.secondary[b]--;
+				player.setSecondary(b, player.secondary[b] - 1);
 				this.missileCooldown = bs.wait;
 				this._fireSecondary(SECONDARIES[b], bs, player);
 				if (this.secondary === b) this._nextSecondary(player);
@@ -671,7 +672,7 @@ export class Arsenal {
 				if (missilePress) this.sfx.play('empty');
 				this.missileHold = false;
 			} else {
-				player.secondary[i]--;
+				player.setSecondary(i, player.secondary[i] - 1);
 				// The next one is due fire_wait later. While held, that's counted
 				// from when this one was due (at most a frame ago), so held fire
 				// keeps the data's rate.
@@ -697,16 +698,16 @@ export class Arsenal {
 	// fires, harder the longer it charged.
 	_fusion(dt, want, press, w, s, player) {
 		if (want && this.charge < 0 && this.cooldown <= 0) {
-			if (player.energy < FUSION_START) { if (press) this.sfx.play('empty'); return; }
+			if (player.energy - ENERGY_KEPT < FUSION_START) { if (press) this.sfx.play('empty'); return; }
 			player.energy -= FUSION_START;
 			this.charge = 0;
 			this.fusionTick = 0;
 		}
 		player.charging = this.charge >= 0;
 		if (this.charge < 0) return;
-		if (want && player.energy > 0) {
+		if (want && player.energy > ENERGY_KEPT) {
 			this.charge += dt;
-			player.energy = Math.max(0, player.energy - FUSION_DRAIN * dt);
+			player.energy = Math.max(ENERGY_KEPT, player.energy - FUSION_DRAIN * dt);
 			this.fusionTick -= dt;
 			if (this.fusionTick <= 0) {
 				const rand = this.rand;
@@ -718,7 +719,7 @@ export class Arsenal {
 				player.velocity.addScaledVector(_d, over ? FUSION_BUMP * this.charge : FUSION_BUMP);
 				player.jolt(FUSION_JOLT, 1, 0, 1); // (pitch and roll)
 			}
-			if (player.energy > 0) return;
+			if (player.energy > ENERGY_KEPT) return;
 		}
 		// Let go, or out of energy: fire, and the kick.
 		this.cooldown = s.wait;
@@ -784,7 +785,7 @@ export class Arsenal {
 	_fireFlare(player, clicked) {
 		const s = this.weapons.get(FLARE.weapon);
 		if (!s || this.flareCooldown > 0) return;
-		if (player.energy < s.energy) { if (clicked) this.sfx.play('empty'); return; }
+		if (player.energy - ENERGY_KEPT < s.energy) { if (clicked) this.sfx.play('empty'); return; }
 		player.energy -= s.energy;
 		this.flareCooldown = FLARE.wait;
 		const pos = this._muzzle(player, FLARE.guns[0], new THREE.Vector3());

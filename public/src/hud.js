@@ -82,7 +82,7 @@ export class Hud {
 		put(e.shield, 'textContent', Math.ceil(p.shields));
 		put(e.shieldBar.style, 'width', Math.min(100, p.shields / 2) + '%');
 		for (const el of [e.shield, e.shieldBar, e.shieldLabel]) el.classList.toggle('low', p.shields < LOW_SHIELDS);
-		put(e.energy, 'textContent', Math.floor(p.energy));
+		put(e.energy, 'textContent', p.energy > 0 ? Math.max(1, Math.floor(p.energy)) : 0); // (0 only when it's really out: it won't come back by itself)
 		put(e.energyBar.style, 'width', Math.min(100, p.energy / 2) + '%');
 		const a = g.arsenal, pi = a.primary;
 		put(e.weapon, 'textContent', pi === 0 ? `${p.quad ? 'QUAD ' : ''}LASER ${p.laserLevel}`

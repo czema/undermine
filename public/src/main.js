@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { toExit, downhill, centroid, faceNormal } from './levelutil.js';
+import { toExit, downhill, centroid, faceNormal, clock } from './levelutil.js';
 import { buildWorld } from './world.js';
 import { buildDecals } from './decals.js';
 import { LevelFog } from './fog.js';
@@ -9,9 +9,10 @@ import { Input } from './input.js';
 import { Sfx, SOUND_COUNTDOWN_0 } from './audio.js';
 import { Effects } from './effects.js';
 import { Trails } from './trails.js';
+import { TowCone } from './towcone.js';
 import { Bloom } from './bloom.js';
 import { Lighting, mapLight } from './lights.js';
-import { Player, thrustInput, boosting } from './player.js';
+import { Player, thrustInput, boosting, faceAlong } from './player.js';
 import { PRIMARIES, SECONDARIES } from './weapons.js';
 import { robotShots, shotModel, modelCopy, paintShip, cloakMaterial } from './enemies.js';
 import { DIFFICULTIES, DEFAULT_DIFFICULTY } from './robots.js';
@@ -81,11 +82,14 @@ camera.add(headlight);
 const lighting = new Lighting();
 let glowing = []; // robots and powerups giving off light, this frame (step)
 
-addEventListener('resize', () => {
-	camera.aspect = innerWidth / innerHeight;
+let viewShare = 1; // of the page's width (the editor's panels have the rest)
+function fitView() {
+	const w = Math.round(innerWidth * viewShare);
+	camera.aspect = w / innerHeight;
 	camera.updateProjectionMatrix();
-	renderer.setSize(innerWidth, innerHeight);
-});
+	renderer.setSize(w, innerHeight);
+}
+addEventListener('resize', fitView);
 
 // ---------------------------------------------------------------- systems
 const glow = loadGlowTexture();
@@ -93,6 +97,7 @@ const input = new Input(renderer.domElement);
 const sfx = new Sfx();
 const effects = new Effects(scene);
 const trails = new Trails(scene, effects.particles);
+const towCone = new TowCone(camera);
 const bloom = new Bloom(renderer);
 const draw = () => bloom.render(scene, camera);
 effects.sfx = sfx; // explosion clips play their sounds
@@ -120,6 +125,78 @@ const pilot = net ? null : room.join(0, player);
 if (net) {
 	player.predicted = true;
 	net.attach(room, { fx: effects, sfx, hud });
+}
+
+// ---------------------------------------------------------------- campaign (solo)
+// The campaign session: what the player keeps across a mission's regions
+// (docs/Gameplay-Architecture.md). A region left keeps its state (robots,
+// doors, drops, its own variables) in `regions`, put back on return; the
+// campaign-wide state lives in the room's Gameplay and never leaves. The
+// checkpoint is where a replacement ship appears, whatever region it's in.
+const session = { regions: new Map(), checkpoint: null, inbox: [], markers: new Map(), links: [] };
+const markersOf = region => { let m = session.markers.get(region); if (!m) session.markers.set(region, m = []); return m; };
+let travelName = null;          // what loadSector loads next (a transport, a cross-region respawn), instead of the mission order
+let transportPromptAt = -1;     // the transport segment already prompted (not again until reentry)
+let terminalClosed = null;      // a terminal closed while still touching it (not again until contact ends)
+let stationSavedAt = -Infinity; // a save station bumps every second or so: one save per visit
+
+// One sheet at a time over the running game: the inbox (M), a bumped
+// terminal, the inventory (V) or the transport prompt (solo; the panels and
+// what fills them: the sheets section below). The simulation runs on beneath
+// them; the mouse is freed to click; Esc, a click outside (or the key again) closes.
+const SHEETS = { inbox: document.getElementById('inbox'), terminal: document.getElementById('terminal'), inventory: document.getElementById('invPanel'), transport: document.getElementById('transport') };
+let sheetOpen = null;
+let terminalAt = null;  // the object whose terminal is up
+let transportTo = null; // { name, segment, side } while the prompt is up
+function openSheet(name) {
+	if (sheetOpen) SHEETS[sheetOpen].hidden = true;
+	sheetOpen = name;
+	SHEETS[name].hidden = false;
+	document.exitPointerLock?.();
+}
+// `relock`: the mouse taken again at once (Esc's close waits for the key to
+// come up: the browser lets a mouse just taken go again while Esc is down,
+// which would pause).
+function closeSheet(relock = true) {
+	if (!sheetOpen) return;
+	if (sheetOpen === 'terminal') terminalClosed = terminalAt; // (not again until the ship moves off it)
+	SHEETS[sheetOpen].hidden = true;
+	sheetOpen = null;
+	terminalAt = null;
+	transportTo = null;
+	if (relock) lockAgain();
+}
+let escClosed = false; // Esc closed a sheet, and is still down
+const lockAgain = () => { if (!sheetOpen && (game.state === 'playing' || game.state === 'dead')) input.requestLock(); };
+addEventListener('keyup', e => { if (e.code === 'Escape' && escClosed) { escClosed = false; lockAgain(); } });
+addEventListener('click', e => { if (sheetOpen && !e.composedPath().includes(SHEETS[sheetOpen])) closeSheet(); }); // (a button may be gone from the page by now: the path still has its sheet)
+
+if (!net) {
+	room.onShipMessage = (ship, id) => { // DeliverMessage: a pager note into the inbox
+		if (ship !== player) return;
+		const m = room.campaign.messages[id];
+		if (!m) { console.warn(`no message ${id}`); return; }
+		session.inbox.push({ id, at: Math.floor(room.gameplay.clock), read: false });
+		hud.say(`${m.sender ?? 'UNKNOWN'} - ${m.text ?? ''}`);
+		sfx.play('switch2');
+		if (sheetOpen === 'inbox') renderInbox();
+	};
+	room.onMark = (ship, ref) => { // AutomapShowObject: where it is now, kept as last observed
+		if (ship !== player) return;
+		const o = room.objects.find(ref);
+		if (o) markersOf(room.name).push({ at: o.position.toArray(), instance: o.key ?? o.id });
+	};
+	room.onCheckpoint = ship => { if (ship === player && pilot.checkpoint) session.checkpoint = { region: room.name, ...pilot.checkpoint }; };
+	room.onTerminal = (ship, o) => { if (ship === player) openTerminal(o); };
+	room.onSaveStation = ship => {
+		if (ship !== player || time - stationSavedAt < 5) return;
+		stationSavedAt = time;
+		saveGame();
+	};
+	// Walls with an alternate material show it while its condition holds.
+	room.onReconcile = () => {
+		for (const w of room._altWalls) if (w.mesh) w.mesh.material = (w.shownTexture ?? w.texture) === w.alt.m ? w.altMaterial : w.primaryMaterial;
+	};
 }
 
 let segLabels = null; // debug: segment numbers at their centres, shown in no-clip (segmentLabels)
@@ -224,7 +301,7 @@ async function buildSector(name) {
 	if (segLabels) { scene.remove(segLabels); segLabels.children.forEach(s => { s.material.map.dispose(); s.material.dispose(); }); segLabels = null; }
 	await room.load(name, game.depth, async lvl => {
 		const named = await loadNamedTextures([
-			...lvl.walls.flatMap(w => [w.texture, w.overlay]),
+			...lvl.walls.flatMap(w => [w.texture, w.overlay, w.alt?.m]),
 			...lvl.doors.flatMap(d => d.sides.flatMap(s => [s.texture, s.overlay])),
 			...[...rockKinds(lvl).values()].map(k => k.texture),
 		].filter(Boolean));
@@ -254,7 +331,7 @@ async function buildSector(name) {
 }
 const warm = () => warmShaders([...room.weapons.weapons.values(), ...robotShots().map(s => ({ model: shotModel(s) })), { model: otherShip }]);
 
-async function loadSector() {
+async function loadSector(levelOverride = null) {
 	loading = true;
 	levelMusic = null;
 	// Offline it starts as soon as it's loaded (the ready screen if the
@@ -269,10 +346,29 @@ async function loadSector() {
 	const shipLoaded = modelCopy(gd.player_ship?.model);
 	// The room loads the level; its walls are drawn here.
 	try {
-		const name = net ? net.level : game.secret ? mission.secrets[game.secret - 1].level : levelName(game.depth);
+		const name = net ? net.level : levelOverride ?? travelName ?? (game.secret ? mission.secrets[game.secret - 1].level : levelName(game.depth));
 		if (!name) throw new Error(`no level for sector ${game.depth}`);
-		if (!net && !editor) setRoute(`#offline&level=${name}`, game.depth > 1 || game.secret > 0);
+		if (!net && !editor) setRoute(`#offline&level=${name}`, game.depth > 1 || game.secret > 0 || !!travelName);
 		await buildSector(name);
+		// A region visited before gets its state back (robots, doors, drops,
+		// its own variables); the checkpoint applies only in its own region.
+		if (!net) {
+			closeSheet();
+			transportPromptAt = -1;
+			terminalClosed = null;
+			const back = session.regions.get(name);
+			if (back) {
+				restoreRoom(room, pilot, back.room, { ship: false, gameplay: false });
+				automap.see(back.seen);
+			}
+			const at = mission?.levels.indexOf(name) ?? -1;
+			if (at >= 0) game.depth = at + 1; // (a region in the mission order shows as its sector)
+			const cp = session.checkpoint;
+			pilot.checkpoint = cp?.region === name ? { position: cp.position, quaternion: cp.quaternion, segment: cp.segment } : null;
+			// The event console: with ?debug, every occurrence that ran handlers,
+			// with each action's outcome, in the browser console (and the editor's RUNNING panel).
+			if (debugOn() || editor) room.gameplay.trace = t => { if (debugOn()) console.log(`gameplay ${t.event}`, t); editor?.traced(t); };
+		}
 	} catch (err) {
 		console.error('could not load the level:', err);
 		hud.message(`SECTOR ${game.depth} FAILED TO LOAD<small>${err.message}</small>`);
@@ -302,7 +398,10 @@ async function loadSector() {
 	if (debugOn()) console.log(`sector ${game.depth} (${level.name}): ${level.segments.length} segments, ${level.walls.length} walls, ` +
 		`${level.spawns.length} robots, built in ${(performance.now() - t0).toFixed(0)} ms`);
 	const bossLevel = enemies.list.some(e => e.def.boss);
-	sectorText = `${game.secret ? `SECRET SECTOR ${game.secret}` : `SECTOR ${game.depth}`}<small>${net ? `Online ${RULE_NAMES[net.rules]} � ` : ''}Destroy the ${bossLevel ? 'boss' : 'reactor'}</small>`;
+	// A region with nothing to destroy (a campaign place) announces its name.
+	sectorText = !bossLevel && !level.reactor
+		? `${(level.title || level.name).toUpperCase()}${net ? `<small>Online ${RULE_NAMES[net.rules]}</small>` : ''}`
+		: `${game.secret ? `SECRET SECTOR ${game.secret}` : `SECTOR ${game.depth}`}<small>${net ? `Online ${RULE_NAMES[net.rules]} · ` : ''}Destroy the ${bossLevel ? 'boss' : 'reactor'}</small>`;
 	if (!net) hud.message(sectorText, 3);
 	// Out of the black (the exit, the mine's end) at once: seen behind the title screen.
 	fadeEl.style.opacity = 0;
@@ -327,9 +426,11 @@ async function startEditor() {
 	let warmed = false;
 	editor = new Editor({
 		scene, camera, renderer, input, room, game, sfx, lighting, headlight, setRoute, setState,
+		share(part) { if (viewShare !== part) { viewShare = part; fitView(); } },
 		async build(name) {
 			loading = true;
 			game.depth = 1;
+			freshCampaign();
 			fadeEl.style.opacity = redEl.style.opacity = 0;
 			hud.message('');
 			if (automap?.active) setAutomap(false);
@@ -346,6 +447,7 @@ async function startEditor() {
 			Object.assign(game, { depth: 1, secret: 0 });
 			room.difficulty = settings.difficulty;
 			Object.assign(player, { alive: false, score: 0 });
+			freshCampaign();
 			testing = !!test;
 			if (!test) input.requestLock();
 			await loadSector();
@@ -445,6 +547,7 @@ function setState(s) {
 	if (!net && (s === 'intro' || s === 'setup')) setRoute(s === 'setup' ? '#offline' : '');
 	if (s === 'room' && roomNow) showRoom(roomNow);
 	else Object.assign(playEl, { textContent: 'PLAY', disabled: false });
+	if (MENUS.includes(s) || s === 'loading' || s === 'complete') closeSheet();
 	overlay.style.display = MENUS.includes(s) ? 'flex' : 'none';
 	for (const el of overlay.querySelectorAll('[data-on]')) el.hidden = !el.dataset.on.split(' ').includes(s);
 	confirmEl.hidden = true;
@@ -545,6 +648,16 @@ difficultyEl.onchange = () => {
 	else { settings.difficulty = Number(difficultyEl.value); saveSettings(); }
 };
 
+// Nothing of the last campaign carries over.
+function freshCampaign() {
+	session.regions.clear();
+	session.checkpoint = null;
+	session.inbox.length = 0;
+	session.markers.clear();
+	session.links.length = 0;
+	if (pilot) Object.assign(pilot, { life: 0, retained: null, checkpoint: null, tow: null });
+	room._campaignId = null; // (its variables and clock start over)
+}
 // A new run, with a fresh ship: from the level picked, or level `name`
 // (descent/level05: its mission's then, from there on).
 async function newRun(name) {
@@ -558,7 +671,10 @@ async function newRun(name) {
 	room.difficulty = settings.difficulty;
 	player.alive = false; // (no carry-over)
 	player.score = 0;
-	loadSector();
+	freshCampaign();
+	// A level its mission's list doesn't carry (a demo, a transport-only
+	// region) is still playable by name.
+	loadSector(name && start < 0 && !game.secret ? name : null);
 }
 
 // PLAY: from the setup screen, the level picked; on the ready screen, on
@@ -578,7 +694,12 @@ function play() {
 	if (!['setup', 'paused', 'title'].includes(game.state)) return;
 	sfx.unlock();
 	if (game.state === 'setup') { errorEl.textContent = ''; setState('loading'); newRun(); }
-	else if (!net && !player.alive && dead.said) { if (dead.lost) nextSector(); else dead.back = true; }
+	else if (!net && !player.alive && dead.said) {
+		if (dead.lost) nextSector();
+		// The checkpoint is in another region: the replacement ship appears there.
+		else if (session.checkpoint && session.checkpoint.region !== room.name) { respawnAt(session.checkpoint); return; }
+		else dead.back = true;
+	}
 	input.requestLock();
 }
 
@@ -622,6 +743,11 @@ addEventListener('keydown', e => {
 		else if (input.locked) document.exitPointerLock();
 		return;
 	}
+	if (!net && sheetOpen && e.code === 'Escape') { // (a campaign sheet: the prompt declined, the panel away)
+		closeSheet(false);
+		escClosed = true;
+		return;
+	}
 	if (!MENUS.includes(game.state) || e.target.type === 'text') return;
 	// (Not the Esc that paused: the browser may pass it on as it lets the mouse go.)
 	if (e.code === 'Escape' && performance.now() - pausedAt > 300) {
@@ -645,7 +771,13 @@ addEventListener('keydown', e => {
 });
 function saveGame() {
 	if (loading || !['playing', 'paused'].includes(game.state) || !player.alive) return;
-	const text = toJSON({ mission: mission.id, depth: game.depth, secret: game.secret, difficulty: room.difficulty, level: room.name, room: saveRoom(room, pilot), seen: [...automap.seen] });
+	const text = toJSON({
+		mission: mission.id, depth: game.depth, secret: game.secret, difficulty: room.difficulty, level: room.name,
+		room: saveRoom(room, pilot), seen: [...automap.seen],
+		// The campaign session: the other regions as they were left, the
+		// checkpoint, the inbox, the map's markers and known routes.
+		session: { regions: [...session.regions].filter(([n]) => n !== room.name), checkpoint: session.checkpoint, inbox: session.inbox, markers: [...session.markers], links: session.links },
+	});
 	localStorage.setItem(SAVE_KEY, text);
 	say('GAME SAVED');
 	// To paste into another browser's console: it's saved there and put back.
@@ -673,7 +805,15 @@ async function restoreGame() {
 	room.difficulty = save.difficulty;
 	exitRun = mineRun = null;
 	dead.active = false;
+	// The campaign session back first: loadSector reads it.
+	session.regions = new Map(save.session?.regions ?? []);
+	session.checkpoint = save.session?.checkpoint ?? null;
+	session.inbox = save.session?.inbox ?? [];
+	session.markers = new Map(save.session?.markers ?? []);
+	session.links = save.session?.links ?? [];
+	travelName = save.level; // (a region off the mission order can be where it was saved)
 	await loadSector();
+	travelName = null;
 	if (!room.level || room.name !== save.level) return; // (loadSector has said why)
 	restoreRoom(room, pilot, save.room);
 	automap.see(save.seen ?? []); // (the automap's segments seen: none in an older save)
@@ -751,9 +891,9 @@ function aimName() {
 document.addEventListener('pointerlockchange', () => {
 	if (document.pointerLockElement === renderer.domElement) {
 		if (!loading && game.state === 'paused') setState('playing'); // (online, from the title state: launch)
-	} else if (game.state === 'playing' || game.state === 'dead') setState('paused');
+	} else if ((game.state === 'playing' || game.state === 'dead') && !sheetOpen) setState('paused'); // (a sheet frees the mouse; the game runs on)
 });
-renderer.domElement.addEventListener('click', () => { if (!loading && !input.locked && game.state !== 'edit') input.requestLock(); });
+renderer.domElement.addEventListener('click', () => { if (!loading && !input.locked && game.state !== 'edit' && !sheetOpen) input.requestLock(); });
 
 // The foyer: the games on the game server, listed every 2 s while it shows
 // (a list-only connection), each by its host, mode, status, mission, level,
@@ -913,11 +1053,21 @@ function frame(now) {
 	if (game.state === 'edit') { editFrame(dt); return; }
 	if (net && !loading) net.receive(player, world, shipWas, ownFlight());
 
-	// Tab: the automap, while flying. Offline the game waits while it's up,
-	// as it does paused; online the room doesn't: the ship coasts meanwhile.
-	if (!loading && automap && input.hit('Tab') && (automap.active || (game.state === 'playing' && player.alive))) setAutomap(!automap.active);
-	const flying = !loading && game.state !== 'title' && !MENUS.includes(game.state) && !automap?.active; // (the controls work)
-	const running = flying || (!!net && !loading);
+	// Tab: the automap, while flying. The game runs on beneath it (the ship
+	// coasts), online and off: maps, messages and terminals leave the
+	// campaign clock running; only the pause screen stops it.
+	if (!loading && automap && input.hit('Tab') && !sheetOpen && (automap.active || (game.state === 'playing' && player.alive))) setAutomap(!automap.active);
+	// The campaign sheets and the map marker (solo).
+	if (!net && !loading && (game.state === 'playing' || game.state === 'dead')) {
+		if (input.hit('KeyM') && !automap?.active && (!sheetOpen || sheetOpen === 'inbox')) toggleInbox();
+		if (input.hit('KeyV') && !automap?.active && (!sheetOpen || sheetOpen === 'inventory') && game.state === 'playing') toggleInventory();
+		if (input.hit('KeyX') && automap?.active) toggleMarker();
+		// A closed terminal stays closed until the ship moves off it.
+		if (terminalClosed && (!room.objects.list.includes(terminalClosed) || player.position.distanceTo(terminalClosed.position) > terminalClosed.radius + player.radius + 2)) terminalClosed = null;
+	}
+	const flying = !loading && game.state !== 'title' && !MENUS.includes(game.state) && !automap?.active && !sheetOpen; // (the controls work)
+	const running = flying || (!!net && !loading)
+		|| (!net && !loading && (automap?.active || !!sheetOpen) && (game.state === 'playing' || game.state === 'dead')); // (a map or sheet up: the world runs on)
 	if (running) {
 		if (flying) controls(dt);
 		for (tickTime += dt; tickTime >= TICK && !loading; tickTime -= TICK) {
@@ -966,8 +1116,212 @@ function frame(now) {
 const say = text => hud.message(text, 1.5);
 
 function setAutomap(on) {
-	if (on) automap.open(player, pickups); else automap.close();
+	if (on) automap.open(player, pickups, net ? [] : markersOf(room.name)); else automap.close();
 	document.body.classList.toggle('automap', on);
+}
+
+// X on the automap: a personal marker in the ship's segment, or the one
+// there taken away.
+function toggleMarker() {
+	if (net || player.segment < 0) return;
+	const marks = markersOf(room.name);
+	const i = marks.findIndex(m => m.personal && m.segment === player.segment);
+	if (i >= 0) marks.splice(i, 1);
+	else marks.push({ personal: true, segment: player.segment, at: [...level.segments[player.segment].center] });
+	automap.placeMarkers(marks);
+}
+
+// ---------------------------------------------------------------- sheets (solo)
+// What fills the campaign sheets (openSheet and closeSheet: the session
+// block above, where the page's state machine can reach them from the start).
+const sheetDiv = (parent, cls, text = '') => { const div = document.createElement('div'); div.className = cls; div.textContent = text; parent.append(div); return div; };
+// A message's optional picture, from the mission's folder.
+const sheetGraphic = (parent, g) => {
+	if (!g) return;
+	const img = document.createElement('img');
+	img.src = `assets/missions/${g.includes('/') ? g : `${room.campaign.id}/${g}`}`;
+	parent.append(img);
+};
+
+function toggleInbox() {
+	if (sheetOpen === 'inbox') return closeSheet();
+	renderInbox();
+	openSheet('inbox');
+}
+function renderInbox() {
+	const list = document.getElementById('inboxList');
+	list.replaceChildren();
+	if (!session.inbox.length) { sheetDiv(list, 'empty', 'No messages.'); return; }
+	for (const e of [...session.inbox].reverse()) {
+		const m = room.campaign.messages[e.id] ?? { sender: 'UNKNOWN', text: e.id };
+		const msg = sheetDiv(list, 'msg');
+		const from = sheetDiv(msg, 'from', m.sender ?? 'UNKNOWN');
+		const when = document.createElement('span');
+		when.className = 'when';
+		when.textContent = clock(e.at);
+		from.append(when);
+		sheetDiv(msg, 'body', m.text ?? '');
+		sheetGraphic(msg, m.graphic);
+		e.read = true;
+	}
+}
+
+// A terminal bumped (the room's onTerminal): the eligible messages on its
+// channels. Eligibility is rechecked when an option is picked — time and the
+// world moved on while the menu was up — and a stale offer only refreshes.
+function openTerminal(o) {
+	if (game.state !== 'playing' || automap?.active) return;
+	if (sheetOpen === 'terminal' && terminalAt === o) return;
+	if (sheetOpen || terminalClosed === o) return;
+	terminalAt = o;
+	renderTerminal();
+	openSheet('terminal');
+}
+const eligibleMessages = o => Object.entries(room.campaign.messages).filter(([, m]) =>
+	!m.ship && (o.def.channels ?? []).includes(m.channel) && room.gameplay.eval(m.when, { player: player.id, ship: player }));
+function renderTerminal() {
+	const list = document.getElementById('terminalList');
+	list.replaceChildren();
+	const msgs = eligibleMessages(terminalAt);
+	if (!msgs.length) { sheetDiv(list, 'empty', 'No messages.'); return; }
+	for (const [id, m] of msgs) {
+		const msg = sheetDiv(list, 'msg');
+		sheetDiv(msg, 'from', m.sender ?? 'UNKNOWN');
+		if (m.subject) sheetDiv(msg, 'subject', m.subject);
+		sheetDiv(msg, 'body', m.text ?? '');
+		sheetGraphic(msg, m.graphic);
+		if (m.options?.length) {
+			const row = sheetDiv(msg, 'options');
+			m.options.forEach((opt, i) => {
+				const b = document.createElement('button');
+				b.textContent = opt.label ?? `OPTION ${i + 1}`;
+				b.onclick = () => selectOption(id, i);
+				row.append(b);
+			});
+		}
+	}
+}
+function selectOption(id, i) {
+	if (!terminalAt) return;
+	const m = room.campaign.messages[id], opt = m?.options?.[i];
+	if (!opt || !(terminalAt.def.channels ?? []).includes(m.channel) || !room.gameplay.eval(m.when, { player: player.id, ship: player })) say('NO LONGER AVAILABLE');
+	else room.gameplay.run(opt.selected ?? [], { event: 'OptionSelected', region: room.name, message: id, option: opt.label, player: player.id, ship: player });
+	renderTerminal(); // (either way, what's eligible may have changed)
+}
+
+function toggleInventory() {
+	if (sheetOpen === 'inventory') return closeSheet();
+	if (!player.alive) return;
+	renderInventory();
+	openSheet('inventory');
+}
+function renderInventory() {
+	const list = document.getElementById('invList');
+	list.replaceChildren();
+	const items = [...player.inventory].filter(([, n]) => n > 0);
+	if (!items.length) { sheetDiv(list, 'empty', 'Nothing aboard.'); return; }
+	for (const [type, n] of items) {
+		const row = sheetDiv(list, 'item');
+		const name = room.campaign.inventory[type]?.name ?? type.toUpperCase();
+		row.append(Object.assign(document.createElement('span'), { textContent: name }),
+			Object.assign(document.createElement('span'), { className: 'n', textContent: String(n) }));
+		row.onclick = () => { // one click, one item: the smallest pickup it can come out as
+			const d = room.dropItem(player, type);
+			say(d ? `DROPPED ${name}${d.quantity > 1 ? ` (${d.quantity})` : ''}` : `CAN'T DROP ${name}`);
+			renderInventory();
+		};
+	}
+}
+
+// Entering a transport segment offers the ride once per entry; the offer
+// names the destination, which the map remembers even if declined.
+function checkTransport() {
+	if (net || loading || game.state !== 'playing' || !player.alive || automap?.active) return;
+	const seg = level.segments[player.segment], t = seg?.transport;
+	if (!t) { transportPromptAt = -1; return; }
+	if (player.segment === transportPromptAt || sheetOpen) return;
+	transportPromptAt = player.segment;
+	const name = t.to.includes('/') ? t.to : `${mission.id}/${t.to}`;
+	transportTo = { name, segment: t.segment, side: t.side };
+	if (!session.links.some(l => l.from === room.name && l.to === name)) session.links.push({ from: room.name, fromSegment: seg.key, to: name, segment: t.segment });
+	const text = document.getElementById('transportText');
+	text.textContent = `TRANSPORT TO ${name.split('/').pop().toUpperCase()}`;
+	levelTitle(name).then(title => { if (transportTo?.name === name) text.textContent = `TRANSPORT TO ${title.toUpperCase()}`; }).catch(() => {});
+	openSheet('transport');
+}
+document.getElementById('transportGo').onclick = () => { const t = transportTo; closeSheet(); if (t) travel(t.name, t.segment, t.side); };
+document.getElementById('transportNo').onclick = () => closeSheet();
+
+// The state this region is left in, kept for a return (savegame.js; the
+// ship and the campaign-wide gameplay state travel with the player instead).
+function snapshotRegion() {
+	if (net || !room.level) return;
+	session.regions.set(room.name, { room: saveRoom(room, pilot), seen: [...automap?.seen ?? []] });
+}
+
+// Region `name`, the ship arriving at segment `segKey`'s centre, facing out
+// of side `side` of it (if not given, the way into the region: an opening,
+// one with no door if there is one): a transport ride. What's towed stays
+// behind; arrival sets the checkpoint.
+async function travel(name, segKey, side) {
+	if (pilot.tow) room._releaseTow(pilot);
+	snapshotRegion();
+	setState('loading');
+	travelName = name;
+	await loadSector();
+	travelName = null;
+	if (room.name !== name) return; // (loadSector said why)
+	const i = level.segmentIndex.get(segKey);
+	if (i !== undefined) {
+		const { center, neighbors } = level.segments[i];
+		const k = side ?? [0, 1, 2, 3, 4, 5].sort((a, b) => level.doorAt.has(i * 6 + a) - level.doorAt.has(i * 6 + b)).find(k => neighbors[k] >= 0);
+		player.position.fromArray(center);
+		if (k !== undefined) {
+			// (up: the region's, or in a shaft, the ship's own)
+			const back = new THREE.Vector3(...center).sub(new THREE.Vector3(...centroid(level.segments[i].sideCorners[k]))).normalize();
+			const up = Math.abs(back.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1);
+			faceAlong(player.quaternion, back, up);
+		}
+		player.segment = player.lastSeg = i;
+		player.velocity.set(0, 0, 0);
+		shipWas.copy(player.position);
+		placeCamera();
+	}
+	pilot.checkpoint = { position: player.position.toArray(), quaternion: player.quaternion.toArray(), segment: player.segment };
+	session.checkpoint = { region: room.name, ...pilot.checkpoint };
+	transportPromptAt = player.segment; // (no prompt for standing on the arrival pad)
+}
+
+// Destroyed with the checkpoint in another region: the replacement ship
+// appears there (the room gave it the respawn loadout at load).
+async function respawnAt(cp) {
+	snapshotRegion();
+	setState('loading');
+	dead.active = false;
+	travelName = cp.region;
+	await loadSector();
+	travelName = null;
+	if (room.name !== cp.region) return;
+	player.position.fromArray(cp.position);
+	player.quaternion.fromArray(cp.quaternion);
+	player.segment = player.lastSeg = cp.segment;
+	player.velocity.set(0, 0, 0);
+	shipWas.copy(player.position);
+	placeCamera();
+	transportPromptAt = player.segment; // (a checkpoint can sit on a pad)
+	if (wreck) wreck.visible = false;
+}
+
+// An authored EndGame committed (room.ending): everyone finishes together.
+function endCampaign(e) {
+	const def = room.campaign.endings[e.ending] ?? { title: String(e.ending).toUpperCase(), text: '' };
+	if (automap?.active) setAutomap(false);
+	document.exitPointerLock?.();
+	setState('complete');
+	fadeEl.style.opacity = 0;
+	redEl.style.opacity = 0;
+	const img = def.graphic ? `<img src="assets/missions/${def.graphic.includes('/') ? def.graphic : `${room.campaign.id}/${def.graphic}`}" style="display:block;max-height:40vh;margin:14px auto 0">` : '';
+	hud.message(`${def.title ?? 'THE END'}<small>${def.text ?? ''}</small>${img}<small>Final score ${player.score} · Press ENTER to play again</small>`);
 }
 
 // Light given off by robots and powerups: this much power per unit of the
@@ -982,6 +1336,9 @@ const MATCEN_LIGHT_COLOR = 0xffffff;
 // destroyed, out through the exit, or lost with the mine.
 function watch(dt) {
 	if (game.state === 'title') launch();
+	// An authored ending committed at tick end wins over everything else.
+	if (!net && room.ended === 'ending' && room.ending && !['complete', 'loading'].includes(game.state)) { endCampaign(room.ending); return; }
+	checkTransport();
 	if (room.counting && !wasCounting) reactorDestroyed();
 	tickCountdown(dt);
 	if (room.mineBlown && (game.state === 'playing' || game.state === 'dead')) {
@@ -1158,6 +1515,16 @@ function tickMineBlast(dt) {
 // level is next (if it has one), and after it the sector after this one.
 function nextSector(secret = false) {
 	setState('loading');
+	snapshotRegion(); // (a region left keeps its state: a transport may come back)
+	// A campaign may say where this region's exit leads (null: the campaign is
+	// done); without a word, the mission's order decides.
+	const reg = room.campaign?.regions?.[room.name], to = secret ? reg?.secret : reg?.next;
+	if (to !== undefined) {
+		if (to === null) { allClear(player.score); return; }
+		travelName = to.includes('/') ? to : `${mission.id}/${to}`;
+		loadSector().then(() => { travelName = null; });
+		return;
+	}
 	const s = secret && !game.secret ? mission?.secrets.findIndex(x => x.from === game.depth) ?? -1 : -1;
 	game.secret = s + 1;
 	if (game.secret) { loadSector(); return; }
@@ -1522,7 +1889,7 @@ const _thrust = new THREE.Vector3();
 // A step with nothing pressed (online, while the controls don't work: the
 // room runs on; waiting: on the title screen, where the ship is safe until
 // it launches). seq: the commands offline, counted.
-const IDLE = { thrust: [0, 0, 0], boost: false, fire: false, firePress: false, missile: false, missilePress: false, flare: 0, bomb: false, select: -1, noclip: false, loadout: false, god: false, waiting: false };
+const IDLE = { thrust: [0, 0, 0], boost: false, fire: false, firePress: false, missile: false, missilePress: false, flare: 0, bomb: false, select: -1, noclip: false, loadout: false, god: false, waiting: false, rear: false };
 let seq = 0;
 function readCommand() {
 	const hit = code => input.tickPressed.has(code), clicked = input.tickClicked;
@@ -1536,6 +1903,7 @@ function readCommand() {
 		bomb: hit('NumLock'),
 		select: WEAPON_KEYS.findLastIndex(hit),
 		noclip, god: god && debugOn(), loadout: debugOn() && hit('KeyL'),
+		rear: input.down('KeyR') && !automap?.active, // (the rear view: a tractor's trigger fires there)
 		respawn: game.state === 'dead' && dead.back,
 	};
 	input.endTick();
@@ -1578,7 +1946,29 @@ function view(dt) {
 	bloom.distort.update(dt, lit, camera, effects.shocks);
 
 	headlight.intensity = player.alive && !exitRun?.eye ? HEADLIGHT.power : HEADLIGHT.dead; // dimmed in the views from outside: destroyed, or on the way out
+	towIndicator(dt);
 	hud.update(dt, game);
+}
+
+// The tractor beam's ring, in the rear view: dashed on what firing would
+// take, solid green on what's in tow, with the zone it searches shimmering
+// (towcone.js) till it has something; TOWING stays up in the forward view.
+const towEl = document.getElementById('tow'), towingEl = document.getElementById('towing');
+const _towP = new THREE.Vector3();
+function towIndicator(dt) {
+	const towing = !net && !!pilot?.tow && game.state === 'playing';
+	towingEl.style.display = towing ? 'block' : 'none';
+	const rear = document.body.classList.contains('rear');
+	const beam = !net && rear && game.state === 'playing' && player.alive && !!player.caps?.tractor;
+	towCone.update(dt, beam && !pilot.tow);
+	const t = beam ? pilot.tow ?? room.towTarget(player) : null;
+	if (!t) { towEl.style.display = 'none'; return; }
+	_towP.copy(t.position).project(camera);
+	if (_towP.z > 1) { towEl.style.display = 'none'; return; }
+	towEl.style.display = 'block';
+	towEl.style.left = (_towP.x + 1) / 2 * innerWidth + 'px';
+	towEl.style.top = (1 - _towP.y) / 2 * innerHeight + 'px';
+	towEl.classList.toggle('held', t === pilot.tow);
 }
 
 // The camera is the ship, drawn between its last two steps, turned as it is
@@ -1625,7 +2015,7 @@ Object.defineProperties(game, {
 	scene: { value: scene }, renderer: { value: renderer }, bloom: { value: bloom }, haze: { value: bloom.haze }, distort: { value: bloom.distort }, headlight: { value: Object.assign(HEADLIGHT, { light: headlight }) }, hitboxes: { value: hitboxes }, automap: { get: () => automap },
 	setAutomap: { value: setAutomap }, sfx: { value: sfx }, wallEffects: { get: () => wallEffects }, pickups: { get: () => pickups }, matcens: { get: () => matcens }, lighting: { value: lighting },
 	settings: { value: settings },
-	start: { value: () => { testing = true; setState('loading'); newRun(); } }, // offline, the level picked (settings), with no pointer lock (automated tests)
+	start: { value: name => { testing = true; setState('loading'); newRun(name); } }, // offline, the level picked (settings) or `name`, with no pointer lock (automated tests)
 	net: { value: net }, room: { value: room }, editor: { get: () => editor },
 	noclip: { get: () => noclip, set: on => { noclip = !!on; } }, // (the ship's own noclip is each command's)
 });

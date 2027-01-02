@@ -1,8 +1,8 @@
 // Materialization centres (robotmaker segments; level.matcens), as the
-// original's. None makes anything until a matcen trigger switches it on
-// (Doors.onMatcen). It then runs for 30 - 2 x difficulty seconds, or until
-// it has made difficulty + 3 robots (its capacity), and can be switched on
-// LIVES times in all.
+// original's. None makes anything until its condition coming on pulls
+// trigger() (the room's _reconcile). It then runs for 30 - 2 x difficulty
+// seconds, or until it has made difficulty + 3 robots (its capacity), and
+// can be switched on LIVES times in all.
 //
 // While on, it makes a robot every few seconds, sooner the closer the
 // nearest ship is (_waitTime). Each starts with the materialize clip

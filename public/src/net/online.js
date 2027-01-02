@@ -223,7 +223,7 @@ export class Online {
 			if (c.kick) { ship.velocity.add(c.kick[0]); ship.spin.add(c.kick[1]); }
 			if (c.used) {
 				ship.energy -= c.used[0]; ship.vulcanAmmo -= c.used[1];
-				ship.secondary.forEach((_, i) => { ship.secondary[i] -= c.used[i + 2]; });
+				ship.secondary.forEach((n, i) => ship.setSecondary(i, n - c.used[i + 2]));
 			}
 		}
 		ship.quaternion.copy(_q); // (the pilot's, turned since)

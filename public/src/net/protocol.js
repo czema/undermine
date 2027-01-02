@@ -204,7 +204,7 @@ const GROUPS = [
 		['u8', s => bits(SHIP_FLAGS, k => s[k]), (s, a, x) => SHIP_FLAGS.forEach((k, i) => { s[k] = !!(x & 1 << i); })],
 		['u8', s => bits(s.primaries, on => on), (s, a, x) => { s.primaries = PRIMARIES.map((_, i) => !!(x & 1 << i)); }],
 		own('u8', 'laserLevel'), own('u16', 'vulcanAmmo'),
-		...SECONDARIES.map((_, i) => ['u8', s => s.secondary[i], (s, a, x) => { s.secondary[i] = x; }]),
+		...SECONDARIES.map((_, i) => ['u8', s => s.secondary[i], (s, a, x) => { if (s.setSecondary) s.setSecondary(i, x); else s.secondary[i] = x; }]),
 		own('u8', 'hostages'), own('u32', 'score'),
 		['u8', s => bits(KEYS, k => s.keys.has(k.name)), (s, a, x) => { s.keys = new Set(KEYS.filter((_, i) => x & 1 << i).map(k => k.name)); }],
 		gun('u8', 'primary'), gun('u8', 'secondary'),

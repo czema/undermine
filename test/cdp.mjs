@@ -3,14 +3,16 @@
 //
 //   node test/cdp.mjs https://undermine.win/ test/steps-example.mjs
 //
-// A steps file exports `async function ({ evaluate, shot, sleep })`:
+// A steps file exports `async function ({ evaluate, shot, sleep, send })`:
 // evaluate(expr) runs JS in the page and returns its value, shot(name) saves a
-// screenshot, and sleep(ms) waits. The game is on window.game; game.start()
+// screenshot, sleep(ms) waits, and send(method, params) is CDP's own (real
+// key presses and clicks: Input.dispatchKeyEvent...). The game is on window.game; game.start()
 // starts the level picked (game.settings) without pointer lock. Headless game time runs about 3x slower
 // than real time, and sound can't be heard.
 // If it fails with "webSocketDebuggerUrl", the browser didn't start: run it again.
 // Environment overrides: CDP_CHROME (the browser), CDP_OUT (screenshots and
-// browser profiles; default the system temp folder).
+// browser profiles; default the system temp folder), CDP_PORT (default 9333:
+// another for each run at the same time).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,7 +24,7 @@ const OUT = process.env.CDP_OUT || path.join(os.tmpdir(), 'undermine-cdp');
 fs.mkdirSync(OUT, { recursive: true });
 const url = process.argv[2];
 const stepsFile = process.argv[3];
-const PORT = 9333;
+const PORT = Number(process.env.CDP_PORT) || 9333;
 
 const proc = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${OUT}/chrome-prof-${Date.now()}`,
 	'--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--window-size=1024,640', '--autoplay-policy=no-user-gesture-required', 'about:blank'], { stdio: 'ignore' });
@@ -55,6 +57,6 @@ await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable'
 await send('Network.enable'); await send('Network.setCacheDisabled', { cacheDisabled: true });
 await send('Page.navigate', { url });
 const steps = (await import(pathToFileURL(path.resolve(stepsFile)).href)).default;
-try { await steps({ evaluate, shot, sleep }); } catch (e) { console.log('steps failed', e); }
+try { await steps({ evaluate, shot, sleep, send }); } catch (e) { console.log('steps failed', e); }
 ws.close(); proc.kill();
 process.exit(0);

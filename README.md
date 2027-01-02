@@ -330,6 +330,24 @@ it is for play, nothing runs, and the camera flies anywhere, so what shows
 is what the game draws. Its code (`src/edit/`) is loaded only then. A name
 with no file yet starts a new level: one segment, with the ship's start.
 
+The picture has 70% of the page and the panels 30%. UNDOCK, at the top right,
+puts the panels in a window of their own, for another screen: the picture
+then fills the page. Narrow, the panels are tabs; over 1150 pixels wide,
+all show side by side. DOCK, or closing the window, brings them back. (The
+browser may ask once to allow pop-ups.) The panels:
+
+- PICKED: all that what's picked has, its handlers and conditions too. A
+  change goes to everything picked of that kind.
+- TEXTURES: found by name or number.
+- LEVEL: its settings, its own variables, and PROBLEMS, what's wrong with it
+  (click one to go there).
+- CAMPAIGN: the mission's `campaign.json`: variables, messages, objects,
+  items, robots' conditions, hazards' types and walls' materials, endings
+  and the ship. Its changes are undone and saved with the level's.
+- RUN: with the panels undocked, while the level is played: every variable
+  and what the ship carries, which can be changed there and then, and a log
+  of what happened and what each handler did about it.
+
 - Right mouse held looks; W A S D, Space and C, Q and E fly as the ship does
   (Shift: fast).
 - 1 2 3 4 choose what a click picks: sides, segments, points, or paint (each
@@ -364,12 +382,13 @@ with no file yet starts a new level: one segment, with the ship's start.
   them by name) and has the side's texture coordinates (fit, turn, flip,
   scale, shift), its light and, if its texture glows, how strong that is.
   A small star marks each light the glowing walls make, in its colour.
-- The panel also has the segment's kind and the rock it's full of, an
-  opening's barrier (door, blastable, illusion, closed: its animation, lock
-  and key), the exit, what to place (the start, the reactor, hostages,
-  robots, powerups, lights: R turns the picked one to face as the camera
-  does), how strong the glowing textures' light is, and what's wrong with the
-  level (click one to go there).
+- PICKED also has the segment's kind, the rock it's full of, its hazard,
+  supply, speed limit and transport; an opening's barrier (door, blastable,
+  illusion, closed: its animation, how it opens, who it opens for and what
+  holds it open); what a side does when it's crossed or shot, and whether
+  it's an exit; and what to place (the start, the reactor, hostages, robots,
+  powerups, lights, the campaign's objects: R turns the picked one to face
+  as the camera does).
 - Unchecking Headlight (the ship's, which the camera has here too) shows the
   level by its own light. To light a level made from an `.rdl` anew, uncheck
   "Sides' light is an old level's", pick every wall (Ctrl+A) and give them
@@ -377,15 +396,16 @@ with no file yet starts a new level: one segment, with the ship's start.
 - Ctrl+Z and Ctrl+Y undo and redo, a step at a time. F flies to what's
   picked, H to the start.
 - P plays the level as it is, from its start (Shift+P: from where the camera
-  is). Esc comes back to the editor, where the ship had got to.
-- Ctrl+S saves. Levels are saved in the undermine mission, by the game
-  server's file store (`server/levels.js`, at `/levels`: IIS forwards it, as
-  `/play`). It wants the key in `server/editor.key` (made up when the server
-  first starts; not in git), which the editor asks for once and keeps in the
-  browser. Without the key, or the server, the file is downloaded instead.
-  The file it replaces is kept beside it as `.bak`. Every step is also kept
-  in the browser until it's saved, and offered again if the page was closed
-  first.
+  is), the campaign from its beginning. Esc comes back to the editor, where
+  the ship had got to.
+- Ctrl+S saves the level, and `campaign.json` if it changed. They're saved in
+  the undermine mission, by the game server's file store (`server/levels.js`, at
+  `/levels`: IIS forwards it, as `/play`). It wants the key in
+  `server/editor.key` (made up when the server first starts; not in git), which
+  the editor asks for once and keeps in the browser. Without the key, or the
+  server, the file is downloaded instead. The file it replaces is kept beside it
+  as `.bak`. Every step is also kept in the browser until it's saved, and
+  offered again if the page was closed first.
 - READ .RDL reads an `.rdl` file in, in place of the level there.
 
 Each change loads the level again (about a third of a second for 340
@@ -434,8 +454,9 @@ hostages are lost with the ship.
 | `src/level.js` | The level format: what a `.level.json` holds, the sides' corners, and how it's written (a record a line). Pure JS. |
 | `src/compile.js` | Makes the level the game runs from one as it's kept: neighbour links, point-in-segment lookup, walls, doors, events, player starts, spawns. Pure JS. |
 | `src/edit/rdl.js` | Reads `.rdl` level files and makes them levels (`utils/rdl2level.mjs`, and the editor's READ .RDL). Not loaded by the game. Pure JS. |
-| `src/edit/ops.js` | The editor's changes to a level, each one a step that can be undone (`Draft`): move, extrude, bridge, join, delete, textures, barriers, entities; and its checks. Pure JS. |
-| `src/edit/editor.js` | The level editor (`#edit`): its camera, picking, the arrows, the panel, saving and play. Loaded only there. |
+| `src/edit/ops.js` | The editor's changes to a level, each one a step that can be undone (`Draft`): move, extrude, bridge, join, delete, textures, barriers, entities, and any one value of it or the campaign; and its checks. Pure JS. |
+| `src/edit/editor.js` | The level editor (`#edit`): its camera, picking, the arrows, the panels and their window, saving and play. Loaded only there. |
+| `src/edit/forms.js` | The fields the editor's panels are made of: handlers, conditions, segments, sides, entities, the campaign's tables. Each says which value of the level it changes. Pure JS. |
 | `src/levelutil.js` | Seeded random numbers, segment path distances (BFS) and the step down them, powerup kinds, face geometry. Pure JS. |
 | `src/collision.js` | Static-world collision. A spatial hash of triangles, sphere sliding (`moveSphere`), and raycasts (`raycast`, `lineClear`); `levelCollision` builds it for a level. Pure JS. |
 | `src/world.js` | Builds the render meshes and collision from a level, with the one material walls and doors share (`levelMaterial`): the level's own light per vertex and from the light map, overlays in the same pass. |
@@ -468,7 +489,7 @@ hostages are lost with the ship.
 | `src/net/mirror.js` | Online, the page's room kept as the server's from its snapshots, in the same lists the room keeps offline, so it's drawn the same way. Robots and the other ships are drawn 100 ms behind, between snapshots; shots fly on to the ship's own time, ahead of the server's: the page's own fired shots give way to the server's, and others' new ones ease in from the gun. |
 | `src/net/online.js` | The page's side of online play: the connection, the ship flown and its guns fired at once and corrected from snapshots, and the lag simulator. |
 | `server/main.js`, `server/rooms.js`, `server/env.js` | The game server (Node). `main.js`: WebSockets at `/play`, the lobby (the games: who hosts them, who may join), and for local development the game's files. `rooms.js`: the games' rooms, run by the clock in worker threads (one per core but the main one's; `WORKERS=0`: in the main one), each new game on the thread with fewest; their snapshots and the sector's end. `env.js` lets the game's modules run in Node: it maps `three`, and reads assets and PNGs (pngjs) from disk. |
-| `server/levels.js` | The editor's file store, on the game server at `/levels`: lists and saves the undermine mission's levels, for whoever has the key (`server/editor.key`). |
+| `server/levels.js` | The editor's file store, on the game server at `/levels`: lists and saves the undermine mission's levels and saves its campaign, for whoever has the key (`server/editor.key`). |
 
 ## Tests
 
@@ -479,19 +500,43 @@ node test/room.test.mjs
 node test/rock.test.mjs
 node test/noise.test.mjs
 node test/edit.test.mjs
+node test/forms.test.mjs
 node test/lights.test.mjs
 node test/online.test.mjs
+node test/campaign.test.mjs
+node test/gameplay.test.mjs
+node test/acceptance.test.mjs
+node test/session.test.mjs
+node test/demo.test.mjs
+node test/levels.test.mjs
+node test/levels-run.test.mjs
 ```
+
+The level test also takes the files to check, to run several at once.
 
 For every `assets/missions/descent/*.level.json`, the tests check that it compiles cleanly (and that its `.rdl`, if it's there, still makes it), every
 texture id is in `gamedata.json`, every segment is reachable, the start is
 clear, walls face inward, and that 1,000 high-speed collisions never let a
 ship escape the level.
 
+The gameplay architecture (docs/Gameplay-Architecture.md): `campaign` tests its
+pure parts (definitions, variables, inventory), `gameplay` what they do in a
+room, `acceptance` the document's own tests (§10), `session` leaving and coming
+back to a region, and `demo` the demo campaign. `levels` checks every shipped
+level's handlers and conditions, and `levels-run` runs each for a second.
+
+Live, in a headless browser (test/cdp.mjs): `steps-demo` (the demo campaign),
+`steps-sheets` (the panels over the game), `steps-tow` (the tractor beam),
+`steps-save` (F2 and F3 across regions) and `steps-editor` (the editor's panels,
+their window, and a try with them open; it saves nothing).
+
 The edit test makes a level with the editor's operations (extrude, bridge,
 join, doors, textures, entities, delete): each must leave a level that
 compiles cleanly, and undo must put everything back. It also names any
-segment of any level file that's folded over.
+segment of any level file that's folded over. The forms test makes
+changes as the editor's fields do and undoes them, and shows the fields for
+everything in every one of our levels and the campaign: each must offer the
+value that's there now.
 
 The lights test makes a level the same way and checks where a light falls:
 through openings but not a wall beside it, not round a corner or past its

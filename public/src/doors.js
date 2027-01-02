@@ -7,23 +7,27 @@
 // rest replace its overlay, drawn over the side's own texture.
 //
 //   door       opens when the player bumps or shoots it (robots don't open
-//              doors). Ships and robots pass once it's past half way, shots
+//              doors), if its mechanisms allow (def.mech) and its access
+//              conditions pass (the room's `access` hook says why not).
+//              Ships and robots pass once it's past half way, shots
 //              wherever it shows a hole; open, it's drawn with its last
 //              frame. An auto door closes WAIT seconds after the doorway
-//              clears. Locked doors open only from a trigger, or (reactor
-//              doors) once the reactor is destroyed. Key doors need the
-//              player's key.
+//              clears, unless shared state holds it (def.hold).
 //   blastable  takes damage from the player's shots, showing damage frames,
 //              then explodes and stays open, showing its last frame. Ships
 //              and robots pass once the explosion is half way, as a door's.
-//   illusion   drawn but never solid; triggers can hide and show it.
+//   illusion   drawn but never solid; shared state shows and hides it
+//              (def.shownWhen, else def.off once at the start).
 //   closed     drawn and always solid (shots and sight pass its holes).
+//   forcefield no mechanisms: up (blocking everything) unless shared state
+//              holds it open (def.hold); it changes in an instant.
 //
-// The level's events (level.js) go off here: a side's when a ship flies out
-// through it, or shoots it (switches); the reactor's when it's destroyed.
-// A matcen action switches on the materialization centres in its segments
-// (onMatcen, set by the room). `ships` below are the room's ships in play;
-// their keys are shared (room.js).
+// The shared state is the room's gameplay (gameplay.js): the room calls
+// reconcile() whenever it changes, and doors match it — idempotent, desired
+// against actual, so a region entered again comes out the same. A shot on a
+// plain wall goes to the room's onWallShot (side `hit` handlers); flying
+// through sides is watched by the room too. `ships` below are the room's
+// ships in play.
 import * as THREE from 'three';
 import { loadFrameTexture, alphaAt } from './textures.js';
 import { levelMaterial, quadMesh } from './world.js';
@@ -53,7 +57,8 @@ export class Doors {
 		this.group = new THREE.Group();
 		this.list = [];
 		this.byTri = new Map();
-		this.usedTriggers = new Set(); // events that go off once, and have
+		this.access = null;     // (door, ship) -> null to open, or the message why not (room.js)
+		this.onWallShot = null; // (wall, projectile) -> a shot hit a plain wall (room.js)
 	}
 
 	async _build(named, gd) {
@@ -71,7 +76,7 @@ export class Doors {
 				t: 0, wait: 0, frame: 0, hp: def.hp > 0 ? def.hp : 100, maxHp: def.hp > 0 ? def.hp : 100,
 				play: anim?.play_time > 0 ? anim.play_time : 1, // seconds its frames take
 				center: new THREE.Vector3().fromArray(def.center),
-				unlocked: false, msgTimer: 0, shown: true, solid: true, passable: false,
+				held: false, msgTimer: 0, shown: true, solid: true, passable: false,
 				auto: def.auto,
 			};
 			for (const s of def.sides) d.sides.push(this._sideMesh(d, s, named));
@@ -153,19 +158,10 @@ export class Doors {
 		return d.center.distanceTo(p) < d.def.radius + r + 1 && this._dist(d, p) < r + 0.6;
 	}
 
-	// The door's side facing `pos`.
-	_sideFacing(d, pos) {
-		for (const s of d.sides) if (_p.subVectors(pos, d.center).dot(s.normal) >= 0) return s.def;
-		return d.sides[0].def;
-	}
-
-	// `ship` asks a door to open (bumping it at, or shooting it from, `pos`).
-	_tryOpen(d, pos, ship) {
+	// `ship` asks a door to open, bumping it or shooting it (`via`).
+	_tryOpen(d, ship, via) {
 		if (d.def.type !== 'door' || d.state === 'opening' || d.state === 'open') return;
-		const side = this._sideFacing(d, pos);
-		let why = null;
-		if (side.locked && !d.unlocked) why = 'DOOR LOCKED';
-		else for (const k of side.keys) if (!ship?.keys.has(k)) why = `${k.toUpperCase()} KEY REQUIRED`;
+		const why = !d.def.mech[via] ? 'DOOR LOCKED' : this.access?.(d, ship) ?? null;
 		if (why) {
 			if (d.msgTimer <= 0) { ship?.hud?.message(why, 1.5); this.sfx.play('doorHit', d.center); d.msgTimer = MSG_EVERY; }
 			return;
@@ -207,12 +203,11 @@ export class Doors {
 		const d = this.byTri.get(tri);
 		if (d) {
 			if (d.def.type === 'blastable') this._damage(d, p.damage);
-			else this._tryOpen(d, at, p.ship);
+			else this._tryOpen(d, p.ship, 'shot');
 			return d.def.type === 'door' || d.def.type === 'blastable';
 		}
 		const wall = this.collision.wallOfTri?.(tri);
-		const event = wall && this.level.sideEvents.get(wall.segment * 6 + wall.dir);
-		if (event !== undefined && event !== null) this.fire(event, p.ship, true);
+		if (wall) this.onWallShot?.(wall, p);
 	}
 
 	// Can't be seen through side `side` of segment `seg`: a closed door or an
@@ -234,29 +229,35 @@ export class Doors {
 		if (!d) return false;
 		if (d.def.type === 'door') return d.state !== 'open';
 		if (d.def.type === 'blastable') return d.state !== 'blasted';
+		if (d.def.type === 'forcefield') return d.solid;
 		return d.def.type === 'closed';
 	}
 
-	// Event `index` goes off, set off by `ship` (`shot`: by its shot rather
-	// than flying through; the exits take flying through).
-	fire(index, player, shot = false) {
-		const e = this.level.events[index], exits = a => a.do === 'exit' || a.do === 'secretExit';
-		if (!e || this.usedTriggers.has(index) || (shot && e.actions.some(exits))) return;
-		if (e.once) this.usedTriggers.add(index);
-		for (const a of e.actions) {
-			const doors = a.doors.map(id => this.list[id]);
-			// (stay: unlocked and open for good: an auto door doesn't close again.)
-			if (a.do === 'open') for (const d of doors) { d.unlocked = true; if (a.stay) d.auto = false; this._open(d); }
-			else if (a.do === 'show' || a.do === 'hide') { for (const d of doors) if (d.def.type === 'illusion') this._setVisible(d, a.do === 'show'); }
-			else if (a.do === 'matcen') for (const seg of a.segments) this.onMatcen?.(seg);
-			else if (a.do === 'damage') player?.damage(a.amount);
-			else if (a.do === 'drain' && player) player.energy = Math.max(0, player.energy - a.amount);
-			else if (exits(a) && player) this.onExit?.(player, a.do === 'secretExit');
+	// Match the shared state, whenever it changes (and once on load):
+	// `holds(conds)` says whether a shared condition list is true now. A held
+	// door opens (and won't auto-close); a held forcefield is down; an
+	// illusion with shownWhen shows exactly while it's true. Desired against
+	// actual, never a transition, so it can run any number of times.
+	reconcile(holds) {
+		for (const d of this.list) {
+			const def = d.def;
+			if (def.hold) {
+				d.held = holds(def.hold);
+				if (def.type === 'door' && d.held) this._open(d);
+				else if (def.type === 'forcefield') this._setField(d, !d.held);
+			}
+			if (def.shownWhen && def.type === 'illusion') this._setVisible(d, holds(def.shownWhen));
 		}
 	}
 
-	// The reactor's destroyed: its events go off.
-	openReactorDoors() { for (const i of this.level.reactorEvents) this.fire(i, null); }
+	// A forcefield up or down, in an instant.
+	_setField(d, up) {
+		if ((d.state === 'closed') === up) return;
+		d.state = up ? 'closed' : 'open';
+		this._setVisible(d, up);
+		this._setSolid(d, up);
+		this._setPassable(d, !up);
+	}
 
 	// Each frame, with the segments the camera sees into (main.js's
 	// visibleSegments; null: all): only sides facing into those are drawn.
@@ -265,17 +266,6 @@ export class Doors {
 	}
 
 	update(dt, ships, enemies) {
-		// The events on the sides ships just flew through.
-		for (const s of ships) {
-			const seg = s.segment;
-			if (seg >= 0 && seg !== s.lastSeg && s.lastSeg >= 0) {
-				const k = this.level.segments[s.lastSeg].neighbors.indexOf(seg);
-				const event = k >= 0 ? this.level.sideEvents.get(s.lastSeg * 6 + k) : undefined;
-				if (event !== undefined && s.alive) this.fire(event, s);
-			}
-			if (seg >= 0) s.lastSeg = seg;
-		}
-
 		const robots = enemies ? enemies.list : [];
 		for (const d of this.list) {
 			d.msgTimer -= dt;
@@ -283,14 +273,14 @@ export class Doors {
 			if (type === 'door') {
 				if (d.state === 'closed' || d.state === 'closing') {
 					const s = ships.find(s => s.alive && this._near(d, s.position, s.radius));
-					if (s) this._tryOpen(d, s.position, s);
+					if (s) this._tryOpen(d, s, 'bump');
 				}
 				if (d.state === 'opening') {
 					d.t = Math.min(d.play, d.t + dt);
 					if (this._animate(d) > n >> 1) this._setPassable(d, true);
 					if (d.t >= d.play) { d.state = 'open'; d.wait = 0; this._setSolid(d, false); this._setPassable(d, true); if (!n) this._setVisible(d, false); }
 				} else if (d.state === 'open') {
-					if (d.auto && (d.wait += dt) >= WAIT && this._clear(d, ships, robots)) {
+					if (d.auto && !d.held && (d.wait += dt) >= WAIT && this._clear(d, ships, robots)) {
 						d.state = 'closing';
 						this._setSolid(d, true);
 						if (!n) this._setVisible(d, true);

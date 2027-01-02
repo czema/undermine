@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { SEG_ENERGY } from './level.js';
 import { slide } from './collision.js';
+import { recompute, PRIMARY_TYPES, SECONDARY_TYPES, KEY_TYPES } from './inventory.js';
 
 const _q = new THREE.Quaternion();
 const _v = new THREE.Vector3();
@@ -13,8 +14,13 @@ const _up = new THREE.Vector3();
 // at this many units per second, while the ship is inside.
 const ENERGY_CENTER_MAX = 100;
 const ENERGY_CENTER_RATE = 25;
-// The afterburner (boost) takes this much energy a second, and needs some.
+// The afterburner (boost) takes this much energy a second.
 const BOOST_ENERGY = 2;
+// No energy at all (0) is a state of its own, as no shields is: nothing
+// trickles back until energy is picked up or a segment gives some. Only the
+// mission takes a ship there (a draining segment, an action): its own weapons
+// and afterburner never take the last ENERGY_KEPT.
+export const ENERGY_KEPT = 1;
 // Hitting a wall faster than this (units per second, into the wall) makes a
 // noise robots can hear (see bumped), cloaked or not.
 const BUMP_SPEED = 5;
@@ -114,13 +120,14 @@ export class Player {
 		this.level = null; // set by the game
 		// Set by the room (room.js): its id there, its sounds (Sfx; those
 		// without a place are its own), hud (its pilot's: message and flash)
-		// and keys (shared by the room's ships). score: points so far;
-		// kills (ships destroyed) and deaths, this level's and the room's;
-		// robots destroyed and hostages rescued, the room's.
+		// and campaign (campaign.js: the types its inventory draws on).
+		// score: points so far; kills (ships destroyed) and deaths, this
+		// level's and the room's; robots destroyed and hostages rescued,
+		// the room's.
 		this.id = 0;
 		this.sfx = null;
 		this.hud = null;
-		this.keys = new Set();
+		this.campaign = null;
 		this.score = 0;
 		this.kills = this.deaths = this.totalKills = this.totalDeaths = this.robots = this.rescued = 0;
 		// Online, the page's own ship: it flies here ahead of the server, but
@@ -129,6 +136,7 @@ export class Player {
 		this.reset([0, 0, 0]);
 		this._normals = [];
 		this._tris = [];
+		this._touching = new Set(); this._touchWas = new Set(); // walls in contact, this frame and last (material impulses fire once per touch)
 	}
 
 	// The ship's handling and size from gamedata.json (player_ship and its
@@ -159,14 +167,12 @@ export class Player {
 		this.segment = this.level ? this.level.segmentAt(pos[0], pos[1], pos[2]) : -1;
 		this.shields = 100;
 		this.energy = 100;
-		// Weapons: owned primaries and secondary counts, by slot (see PRIMARIES
-		// and SECONDARIES in weapons.js). A new ship has the laser and 6
-		// concussion missiles.
-		this.primaries = [true, false, false, false, false];
-		this.secondary = [6, 0, 0, 0, 0];
-		this.laserLevel = 1;
-		this.quad = false;
-		this.vulcanAmmo = 0;
+		// The inventory (inventory.js): type -> count, everything the ship
+		// holds. The room replaces it with the campaign's loadout (_place);
+		// this is the classic fallback. recompute derives caps (capacities,
+		// quad, afterburner...) from it.
+		this.inventory = new Map([['laser', 1], ['concussion', 6], ['afterburner', 1]]);
+		recompute(this, this.campaign);
 		this.alive = true;
 		this.blown = false; // (destroyed, it tumbles a while, then blows up: room.js)
 		this.hurtTimer = 0;
@@ -185,6 +191,29 @@ export class Player {
 	}
 
 	get isShip() { return true; }
+
+	// The classic views of the inventory, for the HUD, the net protocol and
+	// saves: reading builds them fresh; writing edits the inventory.
+	get primaries() { return PRIMARY_TYPES.map(t => this.inventory.has(t)); }
+	set primaries(a) {
+		PRIMARY_TYPES.forEach((t, i) => {
+			if (a[i]) { if (!this.inventory.has(t)) this.inventory.set(t, 1); }
+			else this.inventory.delete(t);
+		});
+		recompute(this, this.campaign);
+	}
+	get laserLevel() { return this.inventory.get('laser') ?? 0; }
+	set laserLevel(n) { if (n > 0) this.inventory.set('laser', n); else this.inventory.delete('laser'); }
+	get quad() { return this.inventory.has('quad'); }
+	set quad(b) { if (b) this.inventory.set('quad', 1); else this.inventory.delete('quad'); recompute(this, this.campaign); }
+	get vulcanAmmo() { return this.inventory.get('vulcan_ammo') ?? 0; }
+	set vulcanAmmo(n) { if (n > 0) this.inventory.set('vulcan_ammo', n); else this.inventory.delete('vulcan_ammo'); }
+	get secondary() { return SECONDARY_TYPES.map(t => this.inventory.get(t) ?? 0); }
+	set secondary(a) { SECONDARY_TYPES.forEach((t, i) => this.setSecondary(i, a[i])); }
+	setSecondary(i, n) { const t = SECONDARY_TYPES[i]; if (n > 0) this.inventory.set(t, n); else this.inventory.delete(t); }
+	// The keys held, by color name (hud, automap, net).
+	get keys() { return new Set(Object.keys(KEY_TYPES).filter(k => this.inventory.has(KEY_TYPES[k]))); }
+	set keys(set) { for (const [k, t] of Object.entries(KEY_TYPES)) { if (set.has(k)) this.inventory.set(t, 1); else this.inventory.delete(t); } }
 
 	// A new ship at a player start (level.start, or one of level.starts),
 	// facing its way. `level` must be set.
@@ -233,18 +262,19 @@ export class Player {
 		this.noclip = !!cmd.noclip;
 		this.god = !!cmd.god;
 		this.thrusting = this.alive && cmd.thrust.some(t => t !== 0);
-		const boost = this.boosting = this.thrusting && !!cmd.boost && this.energy > 0;
+		const boost = this.boosting = this.thrusting && !!cmd.boost && this.energy > ENERGY_KEPT && !!this.caps?.afterburner;
 		this.hurtTimer = Math.max(0, this.hurtTimer - dt);
 		this._hazardSfx = Math.max(0, this._hazardSfx - dt);
 		this.invuln = Math.max(0, this.invuln - dt);
 		this.bumped = false;
 		// Cloak and invulnerability run out, each with its sound (the cloak's
 		// as it starts fading, CLOAK_RAMP seconds before).
+		// Destroyed, a ship keeps what it had: its cloak is spewed (room.js).
 		for (const [k, off, at] of [['cloak', 'cloakOff', CLOAK_RAMP], ['invulnerable', 'invulnerableOff', 0]]) {
-			if (!(this[k] > 0)) continue;
+			if (!(this[k] > 0) || !this.alive) continue;
 			const was = this[k];
 			this[k] = Math.max(0, was - dt);
-			if (was > at && this[k] <= at && this.alive && this.powerSounds?.[off]) sfx?.playFile(this.powerSounds[off], this.position);
+			if (was > at && this[k] <= at && this.powerSounds?.[off]) sfx?.playFile(this.powerSounds[off], this.position);
 		}
 		if (!this.alive) {
 			// Drift and tumble.
@@ -259,7 +289,7 @@ export class Player {
 		// Thrust in ship space.
 		this.flown += dt;
 		_v.fromArray(cmd.thrust).applyQuaternion(this.quaternion).multiplyScalar(this.thrust * (boost ? 1.6 : 1) * dt);
-		if (boost) this.energy = Math.max(0, this.energy - BOOST_ENERGY * dt);
+		if (boost) this.energy = Math.max(ENERGY_KEPT, this.energy - BOOST_ENERGY * dt);
 		this.velocity.add(_v);
 		// With no thrust asked for, the ship bobs up and down (BOB_PERIOD).
 		if (_v.lengthSq() === 0) this.velocity.addScaledVector(_up.set(0, 1, 0).applyQuaternion(this.quaternion),
@@ -269,17 +299,20 @@ export class Player {
 		this._move(dt, world, sfx, dt);
 		this._energyCenter(dt, sfx);
 
-		// Slow passive energy trickle so you are never completely stuck (not
-		// while the afterburner's asked for: it would run on the trickle).
-		if (this.energy < 25 && !this.charging && !(this.thrusting && cmd.boost)) this.energy = Math.min(25, this.energy + 1.5 * dt);
+		// Slow passive energy trickle so you are never completely stuck, unless
+		// the mission wants it (at 0, or in a segment draining it). Not while
+		// the afterburner's asked for: it would run on the trickle.
+		const r = this.level?.segments[this.segment]?.resource, drained = r?.type === 'energy' && r.rate < 0;
+		if (this.energy > 0 && this.energy < 25 && !drained && !this.charging && !(this.thrusting && cmd.boost)) this.energy = Math.min(25, this.energy + 1.5 * dt);
 	}
 
-	// Inside an energy center: top energy up to ENERGY_CENTER_MAX.
+	// Inside an energy center: top energy up, to capacity.
 	_energyCenter(dt, sfx) {
-		if (!this.level || this.energy >= ENERGY_CENTER_MAX) return;
+		const max = this.caps?.maxEnergy ?? ENERGY_CENTER_MAX;
+		if (!this.level || this.energy >= max) return;
 		const seg = this.segment;
 		if (seg < 0 || this.level.segments[seg].special !== SEG_ENERGY) return;
-		this.energy = Math.min(ENERGY_CENTER_MAX, this.energy + ENERGY_CENTER_RATE * dt);
+		this.energy = Math.min(max, this.energy + ENERGY_CENTER_RATE * dt);
 		if (this._hazardSfx === 0) { sfx?.play('refuel'); this._hazardSfx = 0.25; }
 	}
 
@@ -301,6 +334,25 @@ export class Player {
 		// Damaging walls: the worst one touched this frame, per second of contact.
 		const burn = hurtDt > 0 ? lavaBurn(world, tris, hurtDt, this, sfx) : 0;
 		if (burn > 0) this.damage(burn, false);
+		// Campaign materials (the wall's alternate when that's shown): typed
+		// damage per second of contact, unless something aboard resists the
+		// type, and a knock off the wall once per new touch.
+		const mats = this.campaign?.materials;
+		if (mats && world.wallOfTri) {
+			const now = this._touchWas; now.clear();
+			for (let i = 0; i < tris.length; i++) {
+				const w = world.wallOfTri(tris[i]);
+				const m = w && mats[w.shownTexture ?? w.texture];
+				if (!m) continue;
+				const id = w.segment * 6 + w.dir;
+				if (now.has(id)) continue;
+				now.add(id);
+				if (m.damage > 0 && hurtDt > 0 && !this.caps?.resist?.has(m.type)) this.damage(m.damage * hurtDt, false);
+				// (The contact normals are flat triples, away from the wall.)
+				if (m.impulse && !this._touching.has(id)) { this.velocity.x += n[3 * i] * m.impulse; this.velocity.y += n[3 * i + 1] * m.impulse; this.velocity.z += n[3 * i + 2] * m.impulse; }
+			}
+			this._touchWas = this._touching; this._touching = now;
+		}
 		// Off the walls, with a small bounce.
 		const worst = slide(v, n, 1.25);
 		if (worst > BUMP_SPEED) this.bumped = true;

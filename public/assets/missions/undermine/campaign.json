@@ -1,0 +1,81 @@
+{
+"format": "undermine-campaign",
+"version": 1,
+"name": "Undermine",
+"ship": {
+	"initial": { "laser": 1, "concussion": 6, "afterburner": 1 },
+	"respawn": { "laser": 1, "concussion": 3, "afterburner": 1 }
+},
+"damageTypes": ["heat"],
+"variables": {
+	"reactor_down": { "name": "Generator down", "scope": "shared", "type": "boolean" },
+	"core_installed": { "name": "Core installed", "scope": "shared", "type": "boolean" },
+	"offer": { "name": "Security offer", "scope": "personal", "type": "enum", "values": ["available", "accepted", "declined", "paid"], "initial": "available" },
+	"security_job": { "name": "Working for security", "scope": "personal", "type": "boolean" },
+	"research_job": { "name": "Siding with research", "scope": "personal", "type": "boolean" },
+	"security_rep": { "name": "Security reputation", "scope": "personal", "type": "number", "min": 0, "max": 100 },
+	"research_rep": { "name": "Research reputation", "scope": "personal", "type": "number", "min": 0, "max": 100, "initial": 50 }
+},
+"inventory": {
+	"heat_suit": { "name": "THERMAL SUIT", "max": 1, "mode": { "resist": "heat" }, "disposition": "retain" }
+},
+"objects": {
+	"terminal": { "sprite": { "texture": "textures/misc010.png" }, "radius": 3, "mode": "terminal", "channels": ["public"] },
+	"sec_terminal": { "sprite": { "texture": "textures/misc010.png" }, "radius": 3, "mode": "terminal", "channels": ["security"] },
+	"save_station": { "sprite": { "texture": "textures/misc029.png" }, "radius": 3, "mode": "save" },
+	"gate_switch": { "sprite": { "texture": "textures/misc032.png" }, "radius": 2.5 },
+	"end_switch": { "sprite": { "texture": "textures/misc040.png" }, "radius": 2.5 },
+	"generator": { "sprite": { "vclip": 40 }, "radius": 5, "solid": true, "hp": 60 },
+	"core": { "sprite": { "vclip": 36 }, "radius": 3, "solid": true, "towable": true, "mass": 8 },
+	"suit_cache": { "sprite": { "vclip": 47 }, "radius": 2.5, "pickup": { "type": "heat_suit", "quantity": 1 } },
+	"tractor_cache": { "sprite": { "vclip": 51 }, "radius": 2.5, "pickup": { "type": "tractor", "quantity": 1 } },
+	"ammo_cache": { "sprite": { "vclip": 43 }, "radius": 2.5, "pickup": { "type": "homing", "quantity": 4 } }
+},
+"channels": ["public", "security"],
+"messages": {
+	"job_offer": {
+		"sender": "OUTPOST SECURITY", "subject": "CONTRACT: GENERATOR SHUTDOWN", "channel": "public",
+		"text": "The research collective's generator is venting heat into our corridors. Put it out of commission and security will remember it. The collective won't.",
+		"when": [{ "var": "offer", "is": "==", "value": "available" }],
+		"options": [
+			{ "label": "ACCEPT", "selected": [[
+				{ "do": "set", "var": "offer", "value": "accepted" },
+				{ "do": "set", "var": "security_job", "value": true },
+				{ "do": "mark", "object": 80 }
+			]] },
+			{ "label": "DECLINE", "selected": [[
+				{ "do": "set", "var": "offer", "value": "declined" },
+				{ "do": "set", "var": "research_job", "value": true }
+			]] }
+		]
+	},
+	"claim_pay": {
+		"sender": "OUTPOST SECURITY", "subject": "PAYMENT DUE", "channel": "security",
+		"text": "The generator is down and the corridors are cooling. Claim your fee.",
+		"when": [
+			{ "var": "offer", "is": "==", "value": "accepted" },
+			{ "var": "reactor_down", "is": "==", "value": true }
+		],
+		"options": [
+			{ "label": "CLAIM", "selected": [[
+				{ "do": "inc", "var": "security_rep", "by": 25 },
+				{ "do": "set", "var": "offer", "value": "paid" },
+				{ "do": "message", "id": "security_thanks" }
+			]] }
+		]
+	},
+	"security_thanks": { "ship": true, "sender": "OUTPOST SECURITY", "text": "Payment posted. A pleasure doing business, material defender." },
+	"research_loss": { "ship": true, "sender": "RESEARCH COLLECTIVE", "text": "Our generator! Years of work gone dark. The collective will not forget this." }
+},
+"endings": {
+	"delivered": { "title": "CORE DELIVERED", "text": "The relay hums back to life. Somewhere below, the mine takes notice." }
+},
+"robots": {
+	"3": { "towable": true },
+	"4": { "targetWhen": [{ "var": "reactor_down", "is": "==", "value": false }] }
+},
+"regions": {
+	"undermine/demo01": { "next": null },
+	"undermine/demo02": { "next": null }
+}
+}

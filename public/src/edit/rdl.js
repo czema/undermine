@@ -3,7 +3,7 @@
 // utils/rdl2level.mjs. The game itself doesn't read them.
 //
 // Pure JS (takes an ArrayBuffer) so it runs in node.
-import { SIDE_VERTS, BARRIERS, emptyLevel } from '../level.js';
+import { SIDE_VERTS, BARRIERS, emptyLevel, opened } from '../level.js';
 import { KEYS } from '../levelutil.js';
 
 const FIX = 65536;
@@ -211,6 +211,10 @@ function turned([u, v], rot) {
 // that are blastable rock (rock.js ROCK).
 export function rdlToLevel(rdl, { nameFor = id => String(id), rocks = new Set() } = {}) {
 	const level = emptyLevel(rdl.title || 'Untitled'), warnings = [];
+	// The conversion writes the version 1 vocabulary (triggers as events,
+	// locked and keyed doors); opened() below brings it up to date.
+	level.version = 1;
+	level.events = {};
 	level.settings.baked = true; // (its corners' light has its lamps' in it: lights.js)
 	const mirror = c => [-c[0], c[1], c[2]], round = x => Math.round(x * 1e4) / 1e4;
 	rdl.segments.forEach((seg, si) => {
@@ -304,8 +308,8 @@ export function rdlToLevel(rdl, { nameFor = id => String(id), rocks = new Set() 
 		if (sides.length > 1 && t.flags & TRIG_ONE_SHOT) warnings.push(`${what} is on ${sides.length} walls: each now goes off once`);
 		for (const side of sides) level.events[++last] = { on: 'side', side, ...t.flags & TRIG_ONE_SHOT ? { once: true } : {}, actions };
 	});
-	const opened = rdl.reactorLinks.flatMap(l => doorOf(l, 'the reactor'));
-	if (opened.length) level.events[++last] = { on: 'reactor', actions: [{ do: 'open', portals: opened, stay: true }] };
+	const reactorDoors = rdl.reactorLinks.flatMap(l => doorOf(l, 'the reactor'));
+	if (reactorDoors.length) level.events[++last] = { on: 'reactor', actions: [{ do: 'open', portals: reactorDoors, stay: true }] };
 
 	// Objects: an entity each, with the file's number.
 	let reactor = false, coop = 0;
@@ -330,5 +334,5 @@ export function rdlToLevel(rdl, { nameFor = id => String(id), rocks = new Set() 
 	});
 	if (coop) warnings.push(`${coop} co-op start(s) left out`);
 	level.last = Math.max(last, ...['vertices', 'segments', 'entities'].map(t => Math.max(-1, ...Object.keys(level[t]).map(Number))));
-	return { level, warnings };
+	return { level: opened(level), warnings };
 }

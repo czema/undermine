@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { parseRdl, rdlToLevel } from '../public/src/edit/rdl.js';
-import { opened, stringify } from '../public/src/level.js';
+import { opened, stringify, VERSION } from '../public/src/level.js';
 import { compileLevel } from '../public/src/compile.js';
 import { bfs, powerupKind } from '../public/src/levelutil.js';
 import { CollisionWorld } from '../public/src/collision.js';
@@ -14,6 +14,8 @@ function test(name, fn) {
 }
 
 const url = f => new URL(f, import.meta.url);
+const assets = new Map(); // (each looked for once: the same few are asked for all the time)
+const asset = f => assets.get(f) ?? assets.set(f, fs.existsSync(url(`../public/assets/${f}`))).get(f);
 const gd = JSON.parse(fs.readFileSync(url('../public/assets/gamedata.json'), 'utf8'));
 const nameFor = id => {
 	const v = gd.textures?.[id];
@@ -68,7 +70,11 @@ for (const file of files) {
 	test(`${tag} imports with no warnings (other than isolated segments)`, () =>
 		assert.deepEqual(level.warnings.filter(w => !(isolated.size && w === `${isolated.size} segment(s) unreachable from the start`)), []));
 
-	test(`${tag} is written as it's kept`, () => assert.equal(stringify(data), text));
+	test(`${tag} is written as it's kept (an old version: brought up to date once)`, () => {
+		const now = stringify(data);
+		assert.equal(stringify(opened(JSON.parse(now))), now);
+		if (JSON.parse(text).version === VERSION) assert.equal(now, text);
+	});
 
 	test(`${tag} every texture and overlay id is in gamedata.json`, () => {
 		const bad = Object.values(data.segments).flatMap(s => s.sides.flatMap(x => x?.layers.map(l => l.m) ?? [])).filter(n => n.startsWith('#'));
@@ -82,7 +88,7 @@ for (const file of files) {
 		assert.ok(rdl.objects.length > 0 && rdl.start, 'no objects or no player start');
 		assert.equal(rdl.objectsEnd, rdl.wallOffset, 'object records are mis-sized');
 		const again = rdlToLevel(rdl, { nameFor, rocks: ROCKS }).level;
-		assert.equal(stringify({ ...again, settings: data.settings }), text);
+		assert.equal(stringify({ ...again, settings: data.settings }), stringify(data));
 	});
 
 	test(`${tag} has a reactor inside a segment`, () => {
@@ -90,12 +96,11 @@ for (const file of files) {
 		assert.ok(level.reactor.segment >= 0 && level.segmentAt(...level.reactor.position) >= 0, 'inside a segment');
 	});
 
-	test(`${tag} the exit door's trigger leads by segments to the exit side`, () => {
+	test(`${tag} an exit crossing leads by segments to the exit side`, () => {
 		const exits = level.segments.filter(s => s.exit >= 0);
 		assert.equal(exits.length, 1, 'one exit side');
-		const trig = level.events.findIndex(e => e.actions.some(a => a.do === 'exit'));
-		const side = [...level.sideEvents].find(([, t]) => t === trig)?.[0];
-		assert.ok(side !== undefined, 'an exit trigger on a side');
+		const side = [...level.sides].find(([, d]) => d.exit === 'normal')?.[0];
+		assert.ok(side !== undefined, 'a side marked as the exit');
 		const sg = Math.floor(side / 6), sd = side % 6;
 		const from = level.segments[sg].neighbors[sd];
 		assert.ok(from >= 0, 'the trigger side opens onto a segment');
@@ -117,7 +122,7 @@ for (const file of files) {
 		assert.equal(outside.length, 0, `${outside.length} outside`);
 		const bad = level.powerups.filter(p => {
 			const pu = gd.powerups[p.id];
-			return !powerupKind(p.id) || !(pu?.size > 0) || !gd.vclips[pu.vclip]?.frames.every(f => fs.existsSync(url(`../public/assets/${f}`)));
+			return !powerupKind(p.id) || !(pu?.size > 0) || !gd.vclips[pu.vclip]?.frames.every(f => asset(f));
 		}).map(p => p.id);
 		assert.deepEqual([...new Set(bad)], []);
 	});
@@ -129,24 +134,19 @@ for (const file of files) {
 			if (d.type !== 'door' && d.type !== 'blastable') continue;
 			const anim = gd.wall_anims[d.clip];
 			if (!anim?.frames?.length) bad.push(`door ${d.id}: no wall_anims ${d.clip}`);
-			else for (const f of anim.frames) if (!fs.existsSync(url(`../public/assets/${f}`))) bad.push(`door ${d.id}: missing ${f}`);
+			else for (const f of anim.frames) if (!asset(f)) bad.push(`door ${d.id}: missing ${f}`);
 		}
 		assert.deepEqual(bad, []);
 	});
 
-	test(`${tag} events' actions name portals with barriers, and segments, that exist`, () => {
-		const actions = Object.values(data.events).flatMap(e => e.actions);
-		const bad = [...actions.flatMap(a => a.portals ?? []).filter(p => !data.portals[p]?.barrier), ...actions.flatMap(a => a.segments ?? []).filter(s => !data.segments[s])];
-		assert.deepEqual(bad, []);
-	});
-
-	// Matcens: robots they make are in gamedata.json, and a matcen trigger
-	// links to each. One that makes nothing is noted, for the editor.
+	// Matcens: robots they make are in gamedata.json, and some handler sets
+	// each one's variable. One that makes nothing is noted, for the editor.
 	test(`${tag} matcens make known robots and are switched on by a trigger`, () => {
-		const linked = new Set(level.events.flatMap(e => e.actions).filter(a => a.do === 'matcen').flatMap(a => a.segments));
+		const handlers = [...Object.values(data.sides).flatMap(s => [...s.crossed ?? [], ...s.hit ?? []]), ...entities.flatMap(e => Object.values(e.on ?? {}).flat())];
+		const set = new Set(handlers.flat().filter(a => a.do === 'set').map(a => a.var));
 		const bad = level.matcens.flatMap(m => [
 			...m.robots.filter(id => !gd.robots[id]).map(id => `segment ${m.segment}: robot ${id} not in gamedata.json`),
-			...(linked.has(m.segment) ? [] : [`segment ${m.segment}: no matcen trigger`]),
+			...(m.active?.every?.(c => set.has(c.var)) ? [] : [`segment ${m.segment}: no matcen trigger`]),
 		]);
 		assert.deepEqual(bad, []);
 		const empty = level.matcens.filter(m => !m.robots.length).map(m => m.segment);

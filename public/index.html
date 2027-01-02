@@ -165,6 +165,34 @@
 		body.letterbox #message { top: 2.5vh; }
 		body.automap #crosshair, body.automap #lock, body.automap #top, body.automap #corner, body.automap .panel, body.automap #powers,
 		body.automap #countdown, body.automap #message, body.automap #pickupFlash, body.automap #fusionTint, body.automap .powerGlow, body.automap #hurt { display: none; }
+
+		/* The campaign sheets (main.js, offline): the inbox (M), a terminal bumped,
+		   the inventory (V) and the transport prompt. The game runs on beneath them. */
+		.sheet { position: fixed; top: 16%; left: 50%; transform: translateX(-50%); width: min(620px, 90vw); max-height: 64vh; overflow-y: auto; box-sizing: border-box; padding: 14px 20px 16px; background: rgba(4,14,22,.92); border: 1px solid rgba(120,220,255,.35); text-align: left; z-index: 3; }
+		.sheet[hidden] { display: none; }
+		.sheet h3 { margin: 0 0 4px; font-size: 13px; letter-spacing: .3em; color: #dff8ff; }
+		.sheet .hint { margin-top: 12px; font-size: 11px; letter-spacing: .15em; opacity: .6; text-align: center; }
+		.sheet button { font: inherit; color: #fff; background: rgba(4,14,22,.7); border: 1px solid rgba(120,220,255,.4); padding: 4px 12px; letter-spacing: .1em; cursor: pointer; }
+		.sheet button:hover { background: rgba(30,90,130,.85); }
+		.sheet .msg { border-top: 1px solid rgba(120,220,255,.18); padding: 10px 2px; }
+		.sheet .msg .from { color: #ffd27a; letter-spacing: .1em; margin-bottom: 4px; }
+		.sheet .msg .from .when { float: right; opacity: .6; color: #9fe8ff; }
+		.sheet .msg .subject { color: #dff8ff; margin-bottom: 4px; }
+		.sheet .msg .body { color: #bfefff; font-weight: 400; white-space: pre-wrap; }
+		.sheet .msg img { display: block; max-width: 100%; margin: 8px 0 0; }
+		.sheet .msg .options { margin-top: 10px; display: flex; gap: 10px; }
+		.sheet .empty { opacity: .6; font-weight: 400; padding: 8px 2px; }
+		#invList .item { display: flex; justify-content: space-between; padding: 6px 2px; border-top: 1px solid rgba(120,220,255,.18); cursor: pointer; color: #bfefff; }
+		#invList .item:hover { background: rgba(30,90,130,.5); }
+		#invList .item .n { color: #fff; }
+		#transport { text-align: center; top: 30%; width: min(460px, 90vw); }
+		#transportText { font-size: 17px; letter-spacing: .15em; margin-bottom: 16px; }
+		#transport .row { display: flex; justify-content: center; gap: 16px; }
+		/* The tractor beam (rear view): its target ringed (dashed: would take; solid green: towing). */
+		#tow { position: fixed; width: 44px; height: 44px; margin: -22px 0 0 -22px; border: 2px dashed #6cf; border-radius: 50%; display: none; pointer-events: none; }
+		#tow.held { border-style: solid; border-color: #3f6; }
+		#towing { position: fixed; top: 100px; left: 0; right: 0; text-align: center; font-size: 13px; letter-spacing: .2em; color: #9fffc8; text-shadow: 0 0 8px #0f6; display: none; pointer-events: none; }
+		body.automap #tow, body.menu #tow, body.automap #towing, body.menu #towing, body.dead #towing { display: none !important; }
 	</style>
 	<script type="importmap">
 		{ "imports": { "three": "./lib/three.module.js" } }
@@ -211,6 +239,13 @@
 		<div class="label" id="secondaryName">CONCUSSION</div>
 		<div class="value" id="missiles">6</div>
 	</div>
+
+	<div id="tow"></div>
+	<div id="towing">TOWING &middot; FIRE IN REAR VIEW TO RELEASE</div>
+	<div id="inbox" class="sheet" hidden><h3>MESSAGES</h3><div id="inboxList"></div><div class="hint">M OR ESC TO CLOSE</div></div>
+	<div id="terminal" class="sheet" hidden><h3 id="terminalTitle">TERMINAL</h3><div id="terminalList"></div><div class="hint">ESC TO CLOSE</div></div>
+	<div id="invPanel" class="sheet" hidden><h3>INVENTORY</h3><div id="invList"></div><div class="hint">CLICK AN ITEM TO DROP ONE &middot; V OR ESC TO CLOSE</div></div>
+	<div id="transport" class="sheet" hidden><div id="transportText"></div><div class="row"><button id="transportGo">TRANSPORT</button><button id="transportNo">STAY</button></div></div>
 
 	<div id="automapLabel">AUTOMAP<small>TAB TO RETURN</small></div>
 	<div id="redout"></div>
@@ -267,8 +302,9 @@
 				<tr><td>1 &ndash; 5</td><td>Laser, vulcan, spreadfire, plasma, fusion</td></tr>
 				<tr><td>6 &ndash; 0</td><td>Concussion, homing, proximity, smart, mega</td></tr>
 				<tr><td>Num Lock</td><td>Drop a proximity bomb</td></tr>
-				<tr><td>Tab</td><td>Automap</td></tr>
-				<tr><td>R (hold)</td><td>Rear view</td></tr>
+				<tr><td>Tab</td><td>Automap (X marks the spot)</td></tr>
+				<tr><td>R (hold)</td><td>Rear view (fire: tractor beam, once found)</td></tr>
+				<tr><td>M / V</td><td>Messages / inventory (click to drop one)</td></tr>
 				<tr><td>Enter</td><td>Chat (online)</td></tr>
 				<tr><td>` (hold)</td><td>Scoreboard (online)</td></tr>
 				<tr><td>Esc</td><td>Pause; again, resume</td></tr>

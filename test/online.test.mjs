@@ -307,20 +307,22 @@ await test('a robot attacks both ships, after the nearer one it sees', async () 
 	for (const s of ships) s.invuln = Infinity;
 });
 
-await test('one ship\'s key opens a door for the other; every page is told of it', async () => {
+await test('a key is its picker\'s own, and its page\'s is told; the door it opens is open on every page', async () => {
 	const door = server.doors.list[1], at = door.center.clone().addScaledVector(door.sides[0].normal, ships[1].radius + 0.2);
 	put(ships[1], at);
 	await fly(LONG, () => ({}), () => /RED KEY REQUIRED/.test(pages[1].messages.join()));
 	assert.match(pages[1].messages.join(), /RED KEY REQUIRED/);
 	const key = server.pickups.list.find(p => p.kind === 'key' && p.key === 'red');
 	put(ships[0], key.object.position);
-	await fly(LONG, () => ({}), () => pages.every(p => p.ship.keys.has('red') && p.messages.includes('RED KEY') && !p.room.pickups.list.some(q => q.id === key.id)));
+	await fly(LONG, () => ({}), () => pages[0].ship.keys.has('red') && pages[0].messages.includes('RED KEY') && pages.every(p => !p.room.pickups.list.some(q => q.id === key.id)));
+	assert.ok(pages[0].ship.keys.has('red'), 'the key isn\'t on board');
+	assert.ok(pages[0].messages.includes('RED KEY'), 'not told of the key');
+	assert.ok(!pages[1].ship.keys.has('red'), 'the other ship has it too');
 	for (const p of pages) {
-		assert.ok(p.ship.keys.has('red'), 'the key isn\'t on board');
-		assert.ok(p.messages.includes('RED KEY'), 'not told of the key');
 		assert.ok(!p.room.pickups.list.some(q => q.id === key.id), 'the key is still there');
 	}
-	put(ships[1], at);
+	put(ships[1], new Vector3().fromArray(server.level.starts[3].position)); // (not where it'll come back)
+	put(ships[0], at);
 	await fly(LONG, () => ({}), () => pages.every(p => ['opening', 'open'].includes(p.room.doors.list[1].state)));
 	for (const p of pages) assert.ok(['opening', 'open'].includes(p.room.doors.list[1].state), p.room.doors.list[1].state);
 });

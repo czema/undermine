@@ -29,7 +29,8 @@ import { glows } from './bloom.js';
 import { cloaked } from './distort.js';
 import { MaskedMaterial } from './glowmask.js';
 import { gameData, ASSETS } from './data.js';
-import { PRIMARIES, SECONDARIES, LASER_LEVELS, VULCAN_MAX, VULCAN_PICKUP, ROBOT_CHILDREN, weaponStats } from './weapons.js';
+import { ROBOT_CHILDREN, weaponStats } from './weapons.js';
+import { PICKUPS, POWER_TIME, VULCAN_PICKUP, grant, topUpAmmo } from './inventory.js';
 import { MODEL_DEFAULTS, GLOW_MASKS, DIFFICULTIES, DEFAULT_DIFFICULTY, atDifficulty } from './robots.js';
 import { lavaBurn, dragRate, faceAlong, ROBOT, CLOAK_RAMP } from './player.js';
 import { spriteSize } from './effects.js';
@@ -381,22 +382,28 @@ class Enemy {
 		this.meleeMode = null; this.meleeTimer = 0; // melee robots after a hit: 'retreat' or 'strafe' for a while
 		this.target = null; // the ship it's after (Enemies._target)
 		this.hitBy = null;  // the ship that hit it last (its score, if it's destroyed)
+		this.provoked = new Set(); // player ids that hurt it enough: targets for good (saved)
+		this.movedBy = null; // the ship whose shot last knocked it (crossing attribution; cleared as it moves on its own)
 		this._normals = [];
 		this._tris = []; // wall triangles touched this frame
 	}
 
 	// `at`: where the shot hit, for its hit explosion (none for splash).
 	// `by`: the ship whose shot it was.
-	damage(amount, impulse, at, by = null) {
+	damage(amount, impulse, at, by = null, weapon = undefined) {
 		if (this.dead) return;
 		if (by) this.hitBy = by;
-		this.onHit?.(at, by); // (Enemies.spawn: the explosion, and it's after the ship)
+		// More than 10 damage in one attributed blow (a splash counts) provokes
+		// it against that player for the rest of its life; smaller hits never
+		// add up to that.
+		if (by?.isShip && amount > 10) this.provoked.add(by.id);
+		this.onHit?.(at, by, { damage: amount, weapon }); // (Enemies.spawn: the explosion, and it's after the ship)
 		if (this.safe) return; // (the reactor, while anarchy's rules keep it safe: room.js)
 		this.hp -= amount;
 		this.flash = 0.12;
 		// A shot's momentum (its velocity x the weapon's mass) knocks it by
 		// that over its own mass (gamedata.json robots' mass), as the original.
-		if (impulse) this.velocity.addScaledVector(impulse, 1 / this.def.mass);
+		if (impulse) { this.velocity.addScaledVector(impulse, 1 / this.def.mass); if (by?.isShip) this.movedBy = by; }
 		if (this.hp <= 0 && !this.def.boss) this.dead = true; // (a boss dies slowly: _bossDying)
 	}
 }
@@ -427,15 +434,22 @@ export class Enemies {
 		// The ships' two laser guns, ship-relative (set by the room): robots see
 		// and shoot at a ship peeking round a corner by them (_clearTo).
 		this.shipGuns = [];
+		// (e, ship) -> may it target that ship (set by the room: the campaign's
+		// robot eligibility); a provoked robot always may.
+		this.eligible = null;
+		this.onEvent = null;
 	}
+
+	_ok(e, s) { return !s || !this.eligible || this.eligible(e, s); }
 
 	// `robotId`: the level's robot id (gamedata.json's robots table). From
 	// the level, if it says: `up` and `forward`, the way it faces ([x,y,z];
 	// otherwise a random turn), `contains`, what it carries (see _leave),
 	// `segment`, the segment it's in, `behavior` (see the AI summary) and
-	// `station`, a station robot's station segment (null: where it starts).
+	// `station`, a station robot's station segment (null: where it starts);
+	// `key`, its entity's, and `on`, its handlers (onEvent runs them: room.js).
 	// `id`: its own (online, the server's). Null if it has no model.
-	spawn(pos, robotId, { up = null, forward = null, contains = null, segment = -1, behavior = 'normal', station = null } = {}, id = ++this.lastId) {
+	spawn(pos, robotId, { up = null, forward = null, contains = null, segment = -1, behavior = 'normal', station = null, key = null, on = null } = {}, id = ++this.lastId) {
 		const t = template(modelOf(robotId));
 		if (!t) { console.warn(`robot ${robotId} has no model; not spawned`); return null; }
 		const e = this._add(t, gunsById.get(robotId), pos, robotDef(robotId, this.difficulty), id), mesh = e.mesh;
@@ -449,7 +463,9 @@ export class Enemies {
 		}
 		// Hit: its explosion where the shot hit, and it knows where the ship is
 		// (the one whose shot it was).
-		e.onHit = (at, by) => {
+		if (key !== null) Object.assign(e, { entity: key, on });
+		e.onHit = (at, by, detail) => {
+			this.onEvent?.(e, 'hit', by?.isShip ? by : null, detail);
 			if (at) this._hitExplosion(e, at);
 			const s = by ?? this._target(e);
 			if (s) this._alert(e, s.position, s.segment, HIT_ALERT, s);
@@ -494,7 +510,7 @@ export class Enemies {
 	// seconds ago (or later). One that wasn't after the ship wakes up, after
 	// its reaction time.
 	_alert(e, pos, seg, ago, ship = null) {
-		if (ship) e.target = ship;
+		if (ship && this._ok(e, ship)) e.target = ship; // (one it may not target still wakes it)
 		if (!e.alerted) { e.alerted = true; e.warmup = 0.6 + this.rand() * 0.5; }
 		e.sinceSeen = Math.min(e.sinceSeen, ago);
 		e.lastKnown.copy(pos);
@@ -558,7 +574,7 @@ export class Enemies {
 	_reactorThink(e, dt) {
 		for (const s of this.ships) this._pushShip(e, s); // (solid: ships can't fly into it)
 		const player = this._target(e);
-		if (!e.def.shot || !player.alive) return;
+		if (!e.def.shot || !player?.alive) return;
 		e.fireTimer -= dt;
 		if (e.fireTimer > 0 || player.cloaked || !this.world.lineClear(e.position, player.position)) return;
 		// The gun facing the player best (it must face toward the player at all).
@@ -656,15 +672,16 @@ export class Enemies {
 			this.remove(e, true);
 			if (e.reactor) {
 				this.reactor = null;
-				this.onReactorDestroyed?.();
+				this.onReactorDestroyed?.(e.hitBy);
 				continue;
 			}
 			// Its points go to the ship whose shot hit it last (or the one it was
 			// after); none in anarchy, where the score is ships destroyed (room.js).
 			const by = e.hitBy ?? e.target ?? this.ships[0];
+			this.onEvent?.(e, 'destroyed', e.hitBy);
 			if (by && !this.anarchy) { by.score += e.def.score; by.robots++; }
 			// The last boss destroyed (a boss level has no reactor): as the reactor's destruction.
-			if (e.def.boss && !this.reactor && !this.list.some(o => o.def.boss && !o.dead)) this.onReactorDestroyed?.();
+			if (e.def.boss && !this.reactor && !this.list.some(o => o.def.boss && !o.dead)) this.onReactorDestroyed?.(e.hitBy);
 		}
 		this._updateDebris(dt);
 	}
@@ -775,18 +792,19 @@ export class Enemies {
 	// The ship robot `e` is after: the one it was (e.target), unless that's
 	// destroyed, out of the mine or gone, or another it can see is closer;
 	// with none, the one it sees nearest (the nearest, if it sees none).
+	// Eligibility (this.eligible) gates every new acquisition, never the
+	// target it already has; with no one it may target, null (it idles).
 	_target(e) {
 		const ships = this.ships;
-		if (ships.length < 2) return ships[0];
 		let best = e.target?.alive && ships.includes(e.target) ? e.target : null;
 		let bestD = best ? best.position.distanceTo(e.position) : Infinity;
 		for (const s of ships) {
-			if (s === best || !s.alive || s.cloaked) continue;
+			if (s === best || !s.alive || s.cloaked || !this._ok(e, s)) continue;
 			const d = s.position.distanceTo(e.position);
 			if (d < bestD && d < e.def.sight && this.world.lineClear(e.position, s.position)) { best = s; bestD = d; }
 		}
-		if (!best) for (const s of ships) if (s.alive && (!best || s.position.distanceTo(e.position) < bestD)) { best = s; bestD = s.position.distanceTo(e.position); }
-		return (e.target = best ?? ships[0]);
+		if (!best) for (const s of ships) if (s.alive && this._ok(e, s) && (!best || s.position.distanceTo(e.position) < bestD)) { best = s; bestD = s.position.distanceTo(e.position); }
+		return (e.target = best ?? null);
 	}
 
 	_think(e, dt) {
@@ -799,11 +817,12 @@ export class Enemies {
 		if (def.boss && e.hp <= 0) { this._bossDying(e, dt); return; }
 		if (e.hold > 0) { e.hold -= dt; for (const s of this.ships) this._pushShip(e, s); return; } // just made by a matcen
 
+		// (No ship it may target: it still drifts, goes home and pushes ships off.)
 		const player = this._target(e);
-		const toP = _v.subVectors(player.position, e.position);
-		const dist = toP.length();
-		const dir = toP.divideScalar(dist || 1); // _v now = unit direction to player
-		let sees = player.alive && !player.cloaked && dist < def.sight && !!this._clearTo(e.position, player);
+		const toP = player ? _v.subVectors(player.position, e.position) : _v.set(0, 0, 1);
+		const dist = player ? toP.length() : Infinity;
+		const dir = toP.divideScalar(toP.length() || 1); // _v now = unit direction to player
+		let sees = !!player && player.alive && !player.cloaked && dist < def.sight && !!this._clearTo(e.position, player);
 		if (sees && !e.alerted && def.fov !== undefined) sees = _u.copy(FWD).applyQuaternion(e.mesh.quaternion).dot(dir) > def.fov;
 
 		if (sees) {
@@ -819,10 +838,10 @@ export class Enemies {
 		e.warmup -= dt;
 		// Cloaked ship heard lately: shoot at where the noise was.
 		e.heard = (e.heard ?? Infinity) + dt;
-		const blind = !sees && player.alive && player.cloaked && e.alerted && e.heard < HEARD_FIRE_TIME;
+		const blind = !sees && player?.alive && player.cloaked && e.alerted && e.heard < HEARD_FIRE_TIME;
 
 		// A boss's fight / cloak / teleport / decloak cycle.
-		if (def.boss && (e.alerted || (e.boss && e.boss.state !== 'fight'))) this._boss(e, dt, player);
+		if (def.boss && player && (e.alerted || (e.boss && e.boss.state !== 'fight'))) this._boss(e, dt, player);
 
 		// Barely moved since last frame while heading through an opening
 		// (something in the way: the reactor, other robots): after STUCK_TIME,
@@ -837,7 +856,7 @@ export class Enemies {
 		const desired = _w.set(0, 0, 0);
 		let faceTarget;
 		if (sees) faceTarget = this._evade(e, desired) ? player.position : this._seenMove(e, dt, dir, dist, desired, player);
-		else if (e.alerted && player.alive) faceTarget = this._unseenMove(e, desired, blind);
+		else if (e.alerted && player?.alive) faceTarget = this._unseenMove(e, desired, blind);
 		else faceTarget = this._goHome(e, desired) ? this._travelFace(e) : null; // at home
 
 		const k = 1 - Math.exp(-def.drag * dt);
@@ -856,6 +875,7 @@ export class Enemies {
 			if (e.hp <= 0 && !def.boss) e.dead = true;
 		}
 		slide(e.velocity, n);
+		e.movedBy = null; // (moving on its own now: a push's attribution ends here)
 
 		// ---- facing
 		if (faceTarget) {
@@ -866,7 +886,7 @@ export class Enemies {
 
 		// ---- ramming / bumping the ships
 		// A melee robot closing to strike.
-		if (def.melee && def.attackSound && player.alive && e.position.distanceTo(player.position) < e.radius + player.radius + ATTACK_SOUND_RANGE && e.contactCooldown <= 0 && !e.attackHeard) {
+		if (def.melee && def.attackSound && player?.alive && e.position.distanceTo(player.position) < e.radius + player.radius + ATTACK_SOUND_RANGE && e.contactCooldown <= 0 && !e.attackHeard) {
 			e.attackHeard = true;
 			this.sfx.playFile(def.attackSound, e.position);
 		}
@@ -1357,55 +1377,56 @@ const BLIND_SPREAD = 8;
 
 // ---------------------------------------------------------------- pickups
 
-// Seconds a cloak or invulnerability powerup lasts (gamedata.json has no duration).
-const POWER_TIME = 30;
-// Energy for picking up an energy weapon (one with no ammo) the ship
-// already has. gamedata.json has no amount: a stand-in, the energy orb's.
-const DUPLICATE_WEAPON_ENERGY = 15;
-const asEnergy = p => { p.energy = Math.min(200, p.energy + DUPLICATE_WEAPON_ENERGY); return 'energy'; };
-// Adds `add` to o[key], up to `max`; false (nothing taken) if it was full.
-const topUp = (o, key, max, add) => {
-	if (o[key] >= max) return false;
-	o[key] = Math.min(max, o[key] + add);
-	return true;
-};
-
-// Picking one up plays its gamedata.json hit_sound (Pickups.sounds).
-// flash: the screen flash it gives (Hud.flash): shield, energy or weapon; a
-// key's is its colour's (KEY_FLASH).
-// apply returns false if it can't be taken (it stays), or 'energy' if it was
-// taken as energy instead (a weapon the ship already has).
+// The spark colour and screen flash (Hud.flash) of each kind of pickup; a
+// key's flash is its colour's (KEY_FLASH). What taking one does comes from
+// the campaign's pickup definitions (inventory.js PICKUPS, or the mission's
+// own): a grant is all-or-none, a resource is refused at capacity, and what
+// can't be taken stays in the world.
 const KEY_FLASH = { blue: 'shield', gold: 'energy', red: 'red' };
 const PICKUP = {
-	shield: { color: 0x4488ff, flash: 'shield', apply: (p, n = 1) => topUp(p, 'shields', 200, 15 * n) },
-	energy: { color: 0xffdd33, flash: 'energy', apply: (p, n = 1) => topUp(p, 'energy', 200, 15 * n) },
-	// A primary weapon (item.slot, PRIMARIES index); the vulcan comes loaded
-	// (item.ammo rounds, if given: one a ship spews).
-	// An energy weapon the ship already has is taken as energy.
-	primary: { color: 0x66ddff, flash: 'weapon', apply: (p, n, item) => {
-		if (p.primaries[item.slot] && !PRIMARIES[item.slot].ammo) return topUp(p, 'energy', 200, DUPLICATE_WEAPON_ENERGY) && 'energy';
-		let took = !p.primaries[item.slot];
-		p.primaries[item.slot] = true;
-		const ammo = item.ammo ?? VULCAN_PICKUP;
-		if (PRIMARIES[item.slot].ammo && ammo > 0 && topUp(p, 'vulcanAmmo', VULCAN_MAX, ammo)) took = true;
-		return took;
-	} },
-	// item.count of a secondary (item.slot, SECONDARIES index).
-	secondary: { color: 0xff5533, flash: 'weapon', apply: (p, n, item) => topUp(p.secondary, item.slot, SECONDARIES[item.slot].max, item.count || 1) },
-	// Lasers already at full strength, or quads already fitted: taken as energy
-	// (even with energy full: they never stay on the floor).
-	laser: { color: 0x66ddff, flash: 'weapon', apply: p => { if (p.laserLevel >= LASER_LEVELS) return asEnergy(p); p.laserLevel++; return true; } },
-	quad: { color: 0x66ddff, flash: 'weapon', apply: p => { if (p.quad) return asEnergy(p); p.quad = true; return true; } },
-	// (item.ammo: the rounds in it, if not VULCAN_PICKUP: those a ship spews.)
-	vulcanAmmo: { color: 0xffaa33, flash: 'weapon', apply: (p, n, item) => topUp(p, 'vulcanAmmo', VULCAN_MAX, item.ammo ?? VULCAN_PICKUP) },
-	key: { color: 0xffffff, apply: (p, n, item) => { (p.keys ??= new Set()).add(item.key); return true; } },
-	// A hostage: on board (player.hostages).
-	hostage: { color: 0x88aaff, apply: p => { p.hostages = (p.hostages || 0) + 1; return true; } },
-	// One already running: taken, and its countdown starts over. Each has its
-	// own timer, so the ship can be cloaked and invulnerable at once.
-	cloak: { color: 0x8899ff, apply: p => { p.cloak = POWER_TIME; return true; } },
-	invulnerable: { color: 0xffffff, apply: p => { p.invulnerable = POWER_TIME; return true; } },
+	shield: { color: 0x4488ff, flash: 'shield' },
+	energy: { color: 0xffdd33, flash: 'energy' },
+	primary: { color: 0x66ddff, flash: 'weapon' },
+	secondary: { color: 0xff5533, flash: 'weapon' },
+	laser: { color: 0x66ddff, flash: 'weapon' },
+	quad: { color: 0x66ddff, flash: 'weapon' },
+	vulcanAmmo: { color: 0xffaa33, flash: 'weapon' },
+	key: { color: 0xffffff },
+	hostage: { color: 0x88aaff },
+	cloak: { color: 0x8899ff },
+	invulnerable: { color: 0xffffff },
 };
+
+// Ship `s` takes pickup `p`, if it can: false and it stays. `campaign` may
+// be null (the built-in definitions).
+function applyPickup(s, p, campaign) {
+	if (p.kind === 'hostage') { s.hostages = (s.hostages || 0) + 1; return true; }
+	const def = campaign?.pickups?.[p.powerup] ?? PICKUPS[p.powerup];
+	if (!def) return false;
+	if (def.resource) {
+		// Refused at capacity; below it, taken whole, even where some is wasted.
+		const key = def.resource === 'energy' ? 'energy' : 'shields';
+		const max = (key === 'energy' ? s.caps?.maxEnergy : s.caps?.maxShields) ?? 200;
+		if (s[key] >= max) return false;
+		s[key] = Math.min(max, s[key] + def.amount);
+		return true;
+	}
+	// A timed effect already running takes a new one only once at most half
+	// its duration remains; then it resets to the full duration (never adds).
+	if (def.effect) {
+		const dur = def.seconds ?? POWER_TIME;
+		if (s[def.effect] > dur / 2) return false;
+		s[def.effect] = dur;
+		return true;
+	}
+	if (def.grants) {
+		if (!grant(s, def.grants, def.quantity ?? 1, campaign)) return false;
+		// Rounds riding it (the vulcan cannon's): as many as fit.
+		if (def.ammo) topUpAmmo(s, 'vulcan_ammo', p.ammo ?? VULCAN_PICKUP, campaign);
+		return true;
+	}
+	return false;
+}
 
 // Seconds a powerup dropped in play (by a robot) lasts before it
 // dematerializes (Pickups.goneClip, set by the room). Those a destroyed ship
@@ -1441,6 +1462,7 @@ export class Pickups {
 		this.list = [];
 		this.lastId = 0;
 		this.viewer = null; // the ship whose view it's drawn for (hostages face it; main.js)
+		this.campaign = null; // its pickup definitions (set by the room)
 	}
 
 	// Powerup `powerup` (the level's powerup id, or 'hostage': levelutil.js
@@ -1450,8 +1472,8 @@ export class Pickups {
 	// otherwise it's a plain sprite, upright on screen. `life`: seconds before
 	// it dematerializes (those dropped in play); for good if not given. `vel`:
 	// it flies (drift), from this velocity. `ammo`: vulcan rounds in it, if
-	// not the usual. `id`: its own (online, the server's).
-	spawn(powerup, pos, { size, up = null, life = Infinity, vel = null, ammo, id = ++this.lastId } = {}) {
+	// not the usual. `entity`, `on`: its entity's key and its handlers, if placed. `id`: its own (online, the server's).
+	spawn(powerup, pos, { size, up = null, life = Infinity, vel = null, ammo, entity, on, id = ++this.lastId } = {}) {
 		// (this.sounds, set by the room: powerup id -> its gamedata.json hit_sound.)
 		const item = powerupKind(powerup), clip = this.clips.get(powerup);
 		if (!item || !clip) return null;
@@ -1466,7 +1488,7 @@ export class Pickups {
 		s.position.copy(pos);
 		this.scene.add(s);
 		// light: what it gives off (gamedata.json light; main.js lights it).
-		const p = { amount: 1, ...item, id, object: s, up: up && new THREE.Vector3().fromArray(up).normalize(), size, radius: r, powerup, light: clip.light || 0, life, vel: vel?.clone() ?? null, ammo };
+		const p = { amount: 1, ...item, id, object: s, up: up && new THREE.Vector3().fromArray(up).normalize(), size, radius: r, powerup, light: clip.light || 0, life, vel: vel?.clone() ?? null, ammo, entity, on };
 		this.list.push(p);
 		return p;
 	}
@@ -1483,15 +1505,15 @@ export class Pickups {
 			}
 			if (p.vel) this.drift(p, dt);
 			this.face(p);
-			// (The first ship touching it that can take it.)
-			let got = false;
-			const ship = ships.find(s => s.alive && p.object.position.distanceTo(s.position) < s.radius + p.radius && (got = PICKUP[p.kind].apply(s, p.amount, p)));
+			// (The first ship touching it that can take it; refused, it stays.)
+			const ship = ships.find(s => s.alive && p.object.position.distanceTo(s.position) < s.radius + p.radius && applyPickup(s, p, this.campaign));
 			if (!ship) continue;
 			const sound = this.sounds?.get(p.powerup); // its hit_sound
 			if (sound) this.sfx.playFile(sound, ship.position);
 			else this.sfx.play('pickup', ship.position);
 			this.effects.sparks(p.object.position, null, PICKUP[p.kind].color, 10, 20);
-			onPickup?.(ship, p.kind, p.label, p, got === 'energy' ? 'energy' : PICKUP[p.kind].flash ?? KEY_FLASH[p.key]);
+			const label = (this.campaign?.pickups?.[p.powerup] ?? PICKUPS[p.powerup])?.label ?? p.label;
+			onPickup?.(ship, p.kind, label, p, PICKUP[p.kind].flash ?? KEY_FLASH[p.key]);
 			this.remove(i);
 		}
 	}

@@ -4,8 +4,8 @@
 //   - each segment's neighbours, from the portals
 //   - its side planes, for a general point-in-segment test (segmentAt),
 //     which a spatial hash of segment bounds makes quick
-//   - walls to draw and hit, doors (portals with a barrier), and events with
-//     their portals and segments as the doors and segments they are here
+//   - walls to draw and hit, doors (portals with a barrier), and the sides'
+//     gameplay (handlers, exits, checkpoints) keyed by side as numbered here
 //
 // Pure JS so it can be tested in node.
 import { bfs, triNormal, centroid } from './levelutil.js';
@@ -34,6 +34,7 @@ export function compileLevel(doc) {
 		for (const c of uniq.values()) { center[0] += c[0]; center[1] += c[1]; center[2] += c[2]; }
 		center[0] /= uniq.size; center[1] /= uniq.size; center[2] /= uniq.size;
 		return { id, key, special: s.fill ? SEG_BLAST : s.kind || 0, fill: s.fill ?? null, round: s.round > 0 ? s.round : 0, neighbors: [-1, -1, -1, -1, -1, -1], center, corners: [...uniq.values()], sideCorners,
+			hazard: s.hazard ?? null, resource: s.resource ?? null, limit: s.limit ?? 0, transport: s.transport ?? null, active: s.active, // active: a matcen's condition (false: never; undefined: on)
 			exit: -1 }; // exit: the side the mine's exit is on, -1 for none
 	});
 
@@ -86,7 +87,8 @@ export function compileLevel(doc) {
 			const texture = base?.m ?? null, overlay = over && uvs ? { overlay: over.m, ovlUvs } : {};
 			if (s.neighbors[k] >= 0) { openings.set(s.id * 6 + k, { segment: s.id, dir: k, corners, uvs, light, texture, ...overlay }); continue; }
 			// Material: light panels (brig* textures) are drawn unlit.
-			const wall = { segment: s.id, dir: k, corners, uvs, light, material: /^brig([0-9_#]|$)/.test(texture || '') ? 'light' : 'wall', texture, noise: side?.noise, lamp: side?.lamp, ...overlay };
+			// A wall with an alternate texture (sides[].alt) swaps when its condition holds.
+			const wall = { segment: s.id, dir: k, corners, uvs, light, material: /^brig([0-9_#]|$)/.test(texture || '') ? 'light' : 'wall', texture, noise: side?.noise, lamp: side?.lamp, alt: doc.sides?.[`${s.key}/${k}`]?.alt ?? null, ...overlay };
 			// The mine's exit (the end of the exit corridor) is drawn black.
 			if (exits.has(s.id * 6 + k)) Object.assign(wall, { material: 'exit', texture: null, overlay: undefined, ovlUvs: undefined });
 			walls.push(wall);
@@ -98,27 +100,23 @@ export function compileLevel(doc) {
 	const doors = [], doorAt = new Map(), doorOf = new Map(); // segment * 6 + side -> door id; a portal's id in the file -> its door's
 	for (const { key, barrier, ends } of barriers) {
 		const sides = ends.map(([s, k], i) => ({ ...openings.get(s * 6 + k), ...barrier['ab'[i]] })).filter(x => x.uvs && !x.hidden)
-			.map(({ hidden, ...x }) => ({ ...x, locked: !!x.locked, keys: x.keys ?? [] }));
+			.map(({ hidden, ...x }) => x);
 		if (!sides.length) { warnings.push(`portal ${key}: its barrier has no side to draw; left open`); continue; }
 		const center = centroid(sides[0].corners);
 		const radius = Math.max(...sides[0].corners.map(c => Math.hypot(c[0] - center[0], c[1] - center[1], c[2] - center[2])));
 		const id = doors.length;
-		doors.push({ id, key, type: barrier.type, clip: barrier.clip ?? -1, hp: barrier.hp ?? 0, auto: !!barrier.auto, off: !!barrier.off, center, radius, sides });
+		doors.push({ id, key, type: barrier.type, clip: barrier.clip ?? -1, hp: barrier.hp ?? 0, auto: !!barrier.auto, off: !!barrier.off, center, radius, sides,
+			access: barrier.access ?? null, hold: barrier.hold ?? null, shownWhen: barrier.shownWhen ?? null,
+			mech: { bump: barrier.mech?.bump ?? true, shot: barrier.mech?.shot ?? true } });
 		for (const x of sides) doorAt.set(x.segment * 6 + x.dir, id);
 		doorOf.set(key, id);
 	}
-	// Events: what sets each off, and its actions with their doors and
-	// segments as they're numbered here.
-	const events = [], sideEvents = new Map(), reactorEvents = []; // sideEvents: segment * 6 + side -> the event there
-	for (const [key, e] of Object.entries(doc.events)) {
-		const actions = (e.actions ?? []).map(({ portals, segments: list, ...a }) => ({
-			...a, doors: (portals ?? []).map(p => doorOf.get(p)).filter(d => d !== undefined), segments: (list ?? []).map(s => index.get(s)).filter(s => s !== undefined),
-		}));
-		const side = e.on === 'side' ? sideAt(e.side, `event ${key}`) : null;
-		if (e.on === 'reactor') reactorEvents.push(events.length);
-		else if (side) sideEvents.set(side[0] * 6 + side[1], events.length);
-		else continue;
-		events.push({ key: Number(key), once: !!e.once, actions });
+	// The sides' gameplay: handlers, checkpoints, exits (level.js `sides`),
+	// keyed by segment * 6 + side as numbered here.
+	const sideData = new Map();
+	for (const [at, d] of Object.entries(doc.sides ?? {})) {
+		const side = sideAt(at.split('/').map(Number), `side ${at}`);
+		if (side) sideData.set(side[0] * 6 + side[1], d);
 	}
 
 	// Spatial hash of segment bounds for segmentAt.
@@ -177,11 +175,12 @@ export function compileLevel(doc) {
 
 	// Entities, by what they are, at their places. One outside every segment
 	// goes to the centre of the segment the file names.
-	const placed = { start: [], robot: [], powerup: [], hostage: [], reactor: [], light: [] };
+	const placed = { start: [], robot: [], powerup: [], hostage: [], reactor: [], light: [], object: [] };
 	for (const [key, e] of Object.entries(doc.entities)) {
 		const what = Object.keys(placed).find(k => e[k]);
 		if (!what) { warnings.push(`entity ${key} is nothing known; left out`); continue; }
-		const o = { key: Number(key), ...e[what], position: e.at.slice(), up: e.up ?? null, forward: e.forward ?? null };
+		const o = { key: Number(key), ...e[what], position: e.at.slice(), up: e.up ?? null, forward: e.forward ?? null,
+			on: e.on ?? null, contactOthers: !!e.contactOthers, automap: e.automap };
 		if (what !== 'start') {
 			o.segment = segmentAt(...o.position);
 			if (o.segment < 0) {
@@ -211,10 +210,10 @@ export function compileLevel(doc) {
 		// its segment }), powerups ({ id }), hostages ({ size }) and lights, each
 		// with its segment, position, up and forward; the reactor, or null.
 		spawns: placed.robot.map(r => ({ ...r, contains: r.contains ?? null, behavior: r.behavior ?? 'normal', station: index.get(r.station) ?? null })),
-		powerups: placed.powerup, hostages: placed.hostage, lights: placed.light, reactor: placed.reactor[0] ?? null,
-		doors, doorAt, events, sideEvents, reactorEvents,
-		// Materialization centres: { segment, robots: [robot ids] }.
-		matcens: segments.filter(s => s.special === SEG_ROBOTMAKER).map(s => ({ segment: s.id, robots: doc.segments[s.key].robots ?? [] })),
+		powerups: placed.powerup, hostages: placed.hostage, lights: placed.light, reactor: placed.reactor[0] ?? null, objects: placed.object,
+		doors, doorAt, sides: sideData, variables: doc.variables ?? {},
+		// Materialization centres: { segment, robots: [robot ids], active: its condition }.
+		matcens: segments.filter(s => s.special === SEG_ROBOTMAKER).map(s => ({ segment: s.id, robots: doc.segments[s.key].robots ?? [], active: s.active })),
 		start: start && { ...start, facing: facing(placed.start[0]) },
 		// Every player start inside the level (the first is `start`), for
 		// more ships: segment, position and facing ({ up, forward }).
