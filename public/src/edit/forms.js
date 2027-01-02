@@ -9,6 +9,7 @@ import { CLASSIC_INVENTORY } from '../campaign.js';
 import { powerupKind } from '../levelutil.js';
 import { SIDE_NAMES } from '../level.js';
 import { FOR_PLAYER, IN_LEVEL } from '../gameplay.js';
+import { inPlay } from './ops.js';
 
 const J = JSON.stringify;
 export const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -93,6 +94,7 @@ export class Forms {
 		this.vars = Object.entries(this.campaign.variables);
 		this.types = Object.entries(this.campaign.inventory).map(([id, t]) => [id, (t.name ?? id).toLowerCase()]);
 		this.things = Object.entries(this.level.entities).map(([id, e]) => [Number(id), entityName(id, e)]);
+		this.inPlay = this.things.filter(([id]) => inPlay(this.level.entities[id])); // (what conditions and actions can name)
 		this.robots = Object.keys(this.gd.robots ?? {}).map(Number);
 		this.objects = Object.keys(this.campaign.objects);
 	}
@@ -110,7 +112,7 @@ export class Forms {
 		const groups = [{ group: 'Shared variables', options: byVar(this.vars.filter(([, d]) => d.scope === 'shared')) }];
 		if (!shared) groups.push({ group: 'The player\'s variables', options: byVar(this.vars.filter(([, d]) => d.scope === 'personal')) },
 			{ group: 'The ship', options: [of('ship', 'energy', { is: '>', value: 0 }), of('ship', 'shields', { is: '>', value: 0 }), of('ship', 'cloaked', { is: '==', value: true }), of('ship', 'invulnerable', { is: '==', value: true })] },
-			{ group: 'This event', options: !event ? [] : [of('ctx', 'instance', { is: '==', value: this.things[0]?.[0] }, 'the thing'), of('ctx', 'category', { is: '==', value: 'object' }, 'its kind'), of('ctx', 'type', { is: '==', value: this.objects[0] ?? 0 }, 'its type'),
+			{ group: 'This event', options: !event ? [] : [of('ctx', 'instance', { is: '==', value: this.inPlay[0]?.[0] }, 'the thing'), of('ctx', 'category', { is: '==', value: 'object' }, 'its kind'), of('ctx', 'type', { is: '==', value: this.objects[0] ?? 0 }, 'its type'),
 				of('ctx', 'weapon', { is: '==', value: this.weapons[0]?.[0] }, 'the weapon'), of('ctx', 'damage', { is: '>=', value: 10 }, 'the damage'), of('ctx', 'player', { value: 'me' }, 'a player did it')] },
 			{ group: 'The ship\'s inventory', options: this.types.map(([id, name]) => of('inv', id, { is: '>=', value: 1 }, name)) });
 		return pick(at, groups, c, none);
@@ -121,7 +123,7 @@ export class Forms {
 		if (c.ctx === 'player' && c.value === 'me') return head;
 		const d = c.var !== undefined ? this.campaign.variables[c.var] : null;
 		const type = d?.type ?? (c.ship === 'cloaked' || c.ship === 'invulnerable' ? 'boolean' : ['instance', 'type', 'category', 'weapon'].includes(c.ctx) ? c.ctx : 'number');
-		const options = type === 'instance' ? this.things : type === 'category' ? plain(CATEGORIES) : type === 'weapon' ? this.weapons
+		const options = type === 'instance' ? this.inPlay : type === 'category' ? plain(CATEGORIES) : type === 'weapon' ? this.weapons
 			: type === 'type' ? [{ group: 'Objects', options: plain(this.objects) }, { group: 'Robots', options: this.robots.map(r => [r, `robot ${r}`]) }] : null;
 		return `${head} ${pick(`${at}|is`, type === 'number' ? ORDER : COMPARE, c.is ?? '==')} ${options ? pick(`${at}|value`, options, c.value) : this._value(`${at}|value`, type, d, c.value)}`;
 	}
@@ -137,18 +139,18 @@ export class Forms {
 	}
 	_action(at, a, none, timer) {
 		const of = kind => this.vars.filter(([, d]) => (kind === 'set' ? d.type !== 'timer' : d.type === kind) && !(timer?.shared && d.scope === 'personal'));
-		const it = timer ? this.things[0]?.[0] : 'it';
+		const it = timer ? this.inPlay[0]?.[0] : 'it';
 		const first = kind => of(kind)[0]?.[0] ?? '', fresh = d => d?.type === 'number' ? 0 : d?.type === 'enum' ? d.values[0] : true;
 		const messages = Object.entries(this.campaign.messages).filter(([, m]) => m.ship).map(([id]) => id), endings = Object.keys(this.campaign.endings);
 		const kinds = [
 			['require', 'only if', {}], ['set', 'set', { var: first('set'), value: fresh(of('set')[0]?.[1]) }], ['inc', 'add to', { var: first('number'), by: 1 }], ['dec', 'take from', { var: first('number'), by: 1 }],
 			['timer', 'start timer', { var: first('timer'), seconds: 30 }], ['message', 'send ship message', { id: messages[0] ?? '' }], ['give', 'give item', { type: 'homing', count: 1 }], ['take', 'take item', { type: 'homing', count: 1 }],
-			['energy', 'change energy', { by: 10 }], ['shields', 'change shields', { by: 10 }], ['mark', 'mark on the map', { object: this.things[0]?.[0] ?? 'it' }], ['create', 'create object', { type: this.objects[0] ?? '', segment: this.here }],
+			['energy', 'change energy', { by: 10 }], ['shields', 'change shields', { by: 10 }], ['mark', 'mark on the map', { object: this.inPlay[0]?.[0] ?? 'it' }], ['create', 'create object', { type: this.objects[0] ?? '', segment: this.here }],
 			['release', 'release from tow', { object: it }], ['remove', 'remove object', { object: it }], ['end', 'end the game', { ending: endings[0] }],
 		].filter(([k]) => !(timer?.shared && FOR_PLAYER.includes(k)) && !(timer?.anywhere && IN_LEVEL.includes(k)));
 		const head = pick(at, kinds.map(([k, label, rest]) => [k === a?.do ? a : { do: k, ...rest }, label, k === a?.do]), a, none);
 		if (!a) return head;
-		const variable = kind => pick(`${at}|var`, plain(of(kind).map(([id]) => id)), a.var), thing = () => pick(`${at}|object`, [...timer ? [] : [['it', 'it (what this happened to)']], ...this.things], a.object);
+		const variable = kind => pick(`${at}|var`, plain(of(kind).map(([id]) => id)), a.var), thing = () => pick(`${at}|object`, [...timer ? [] : [['it', 'it (what this happened to)']], ...this.inPlay], a.object);
 		const d = this.campaign.variables[a.var];
 		switch (a.do) {
 			case 'require': return `${head}${this.conds(`${at}|if`, a.if, '', timer?.shared, !timer)}`;

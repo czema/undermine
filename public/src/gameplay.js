@@ -18,6 +18,7 @@ export const timerActive = (value, clock) => value > clock;
 // What an action needs from the world (set by the room): see _act.
 //   create(type, segmentKey), remove(ref), release(ref), message(player, id),
 //   mark(player, ref), end(player, endingId), give/take(player, type, count)
+// (remove, release and mark return false if what `ref` names is gone.)
 // `player` is the responsible player's id; `ref` an authored entity key or
 // the occurrence's own object snapshot.
 const NO_HOOKS = {};
@@ -203,6 +204,7 @@ export class Gameplay {
 		const skip = what => { const note = `${a.do}: ${what}`; this.log(note); return { on: true, note }; };
 		const needs = () => player === null || player === undefined;
 		const now = () => `${a.var} is ${this.get(a.var, player)}`;
+		const done = ok => ok === false ? skip(`${a.object === 'it' ? 'it' : `entity ${a.object}`} is gone`) : { on: true };
 		switch (a.do) {
 			case 'require': return { on: this.eval(a.if, ctx) };
 			case 'set': this.set(a.var, a.value, player); return { on: true, note: now() };
@@ -226,11 +228,10 @@ export class Gameplay {
 				return { on: true };
 			case 'mark':
 				if (needs()) return skip('no responsible player');
-				h.mark?.(player, ref(a, occ));
-				return { on: true };
+				return done(h.mark?.(player, ref(a, occ)));
 			case 'create': h.create?.(a.type, a.segment); return { on: true };
-			case 'release': h.release?.(ref(a, occ)); return { on: true };
-			case 'remove': h.remove?.(ref(a, occ)); return { on: true };
+			case 'release': return done(h.release?.(ref(a, occ)));
+			case 'remove': return done(h.remove?.(ref(a, occ)));
 			case 'end': {
 				if (needs()) return skip('no responsible player: cannot win'); // (missing attribution cannot win)
 				if (!this.campaign.endings[a.ending]) return skip(`no ending ${a.ending}`);

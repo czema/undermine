@@ -2,7 +2,7 @@
 // The gameplay state meeting the world (room.js), on descent/level01: doors,
 // hazards, energy, death, pickups, objects, the tractor beam, endings.
 import '../server/env.js';
-const { Room, TICK } = await import('../public/src/room.js');
+const { Room, TICK, instanceOf } = await import('../public/src/room.js');
 const { grant } = await import('../public/src/inventory.js');
 
 const effects = { clips: new Map(), playClip: () => false, flash() {}, sparks() {}, track: () => ({}), untrack() {} };
@@ -182,8 +182,8 @@ const consoleO = room.objects.spawn('console', s.position, s.segment);
 room.objects.update(TICK, [s]);
 room.objects.update(TICK, [s]);
 assert(terminals === 1, 'a terminal is used once per bump');
-room.objects.remove(consoleO);
-room.objects.remove(button);
+room.objects.drop(consoleO);
+room.objects.drop(button);
 
 // The tractor beam: a capable ship takes the crate, drags it, lets it go.
 assert(!s.caps.tractor && (room._tractor(pilot), !pilot.tow), 'no beam, no tow');
@@ -191,7 +191,7 @@ grant(s, 'tractor', 1, room.campaign);
 // Only what's in the narrow cone straight out the back.
 const V3 = s.position.constructor, place = (x, z) => crate.position.copy(new V3(x, 0, z).applyQuaternion(s.quaternion).add(s.position));
 room.world.lineClear = () => true; // (the cone alone: no walls between)
-for (const [x, z, want, what] of [[0, -10, false, 'ahead'], [10, 0, false, 'beside'], [12, 20, false, 'behind, off to the side'], [0, 60, false, 'behind, too far'], [5, 20, true, 'behind, its edge in the cone'], [0, 10, true, 'straight behind']]) {
+for (const [x, z, want, what] of [[0, -10, false, 'ahead'], [10, 0, false, 'beside'], [12, 20, false, 'behind, off to the side'], [0, 26, false, 'behind, too far'], [0, 24, true, 'behind, just in reach'], [5, 20, true, 'behind, its edge in the cone'], [0, 10, true, 'straight behind']]) {
 	place(x, z);
 	assert((room.towTarget(s) === crate) === want, `${what}: ${want ? 'a' : 'no'} target`);
 }
@@ -237,6 +237,50 @@ assert(room.gameplay.get('seen') === 2, 'destroyed, once');
 const orb = room.pickups.spawn(2, s.position, { entity: 77, on: { collected: only(['category', 'powerup'], ['instance', 77]) } });
 s.alive = true; s.shields = 50; room.step();
 assert(!room.pickups.list.includes(orb) && room.gameplay.get('seen') === 3, 'a powerup picked up');
+
+// Mark and remove take anything in the level, whatever it is: an object, a robot, a powerup, a hostage, the reactor.
+{
+	const { saveRoom, restoreRoom, toJSON, fromJSON } = await import('../public/src/savegame.js');
+	const objects = room.campaign.objects, fresh = new Room(env, { seed: 7, solo: true }), pilot = fresh.join(1), s = pilot.ship;
+	await fresh.load('descent/level01', 1);
+	fresh.campaign.objects = fresh.objects.campaign.objects = objects;
+	const marked = [], notes = [], boom = [];
+	fresh.onMark = (ship, o) => marked.push(o);
+	fresh.gameplay.trace = t => notes.push(...t.handlers.flatMap(h => h.actions.map(a => a.note)).filter(Boolean));
+	effects.playClip = id => { boom.push(id); return false; };
+	const act = (...acts) => { notes.length = 0; fresh.gameplay.run([acts], { event: 'Test', player: 1, ship: s }); };
+	fresh.objects.spawn('crate', s.position.clone().add(new V3(0, 0, 40)), s.segment, { key: 9001 });
+	s.position.fromArray(fresh.level.segments[s.segment].center);
+	const all = () => [...fresh.objects.list, ...fresh.enemies.list, ...fresh.pickups.list].filter(o => !o.dead);
+	const things = { object: fresh.find(9001), robot: fresh.enemies.list.find(e => e.robotId !== undefined && e.entity), powerup: fresh.pickups.list.find(p => p.entity && p.powerup !== 'hostage'), hostage: fresh.pickups.list.find(p => p.powerup === 'hostage'), reactor: fresh.enemies.reactor };
+	const score = s.score;
+	for (const [what, o] of Object.entries(things)) {
+		const key = o.isObject ? o.key : o.entity, n = all().length;
+		marked.length = 0;
+		act({ do: 'mark', object: key }, { do: 'remove', object: key });
+		assert(marked[0] === o && o.position.distanceTo(marked[0].position) === 0 && !fresh.find(key) && all().length === n - 1 && !notes.length, `a ${what} is marked, and removed`);
+		act({ do: 'remove', object: key }, { do: 'mark', object: key });
+		assert(notes.length === 2 && notes.every(x => x.includes('is gone')) && marked.length === 1, `once gone, both say so: ${notes[0]}`);
+	}
+	fresh.step();
+	assert(!fresh.counting && !fresh.enemies.reactor && !fresh.enemies.wrecks.length && s.score === score && !boom.length, 'silently: no countdown, wreck, points or explosions');
+	assert(Object.values(things).every(o => ![fresh.objects, fresh.enemies, fresh.pickups].some(l => l.list.includes(o))), 'and they are out of every list');
+	restoreRoom(fresh, pilot, fromJSON(toJSON(saveRoom(fresh, pilot))));
+	assert(!fresh.enemies.reactor && !fresh.enemies.list.some(e => e.reactor) && Object.values(things).every(o => !fresh.find(o.isObject ? o.key : o.entity)), 'a save keeps them gone');
+	// Made in play, each has a name of its own; and a handler may remove others of the list it's run from.
+	const [r1, r2, r3] = [1, 2, 3].map(() => fresh.enemies.spawn(s.position.clone().add(new V3(0, 0, 60)), type, { segment: s.segment })), p1 = fresh.pickups.spawn(1, s.position.clone().add(new V3(0, 0, 60)), { id: r1.id });
+	assert(new Set([r1, r2, r3, p1].map(instanceOf)).size === 4 && fresh.find(instanceOf(p1)) === p1 && fresh.find(instanceOf(r1)) === r1, 'a robot and a powerup made in play are told apart');
+	Object.assign(r2, { entity: 9002, on: { destroyed: [[r1, r3].map(r => ({ do: 'remove', object: instanceOf(r) }))] } });
+	r2.damage(1e5, null, null, s, 13);
+	fresh.step(); fresh.step();
+	assert(![r1, r2, r3].some(r => fresh.enemies.list.includes(r)), 'one destroyed removes its neighbours in the list');
+	const [q1, q2, q3] = [1, 2, 3].map(i => fresh.pickups.spawn(2, i === 2 ? s.position : s.position.clone().add(new V3(0, 0, 60)))), left = fresh.pickups.list.length;
+	Object.assign(q2, { entity: 9003, on: { collected: [[q1, q3].map(q => ({ do: 'remove', object: instanceOf(q) }))] } });
+	s.shields = 50; fresh.step(); fresh.step();
+	assert(![q1, q2, q3].some(q => fresh.pickups.list.includes(q)) && fresh.pickups.list.length === left - 3, 'one picked up, its neighbours, and nothing else');
+	fresh.onMark = fresh.gameplay.trace = null;
+	effects.playClip = () => false;
+}
 
 // Offline save and restore: objects come back as they were.
 const { saveRoom, restoreRoom, toJSON, fromJSON } = await import('../public/src/savegame.js');

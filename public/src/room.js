@@ -100,7 +100,7 @@ const KEY_NAMES = Object.fromEntries(Object.entries(KEY_TYPES).map(([name, type]
 const TOW_BREAK = 80, TOW_SPEED = 60;
 // It searches a cone straight out the back: this long, this wide (the
 // tangent of its half angle; towcone.js shows it in the rear view).
-export const TOW_RANGE = 50, TOW_CONE = 0.2;
+export const TOW_RANGE = 25, TOW_CONE = 0.2;
 // Lag compensation: a ship's shots are tested against robots and ships
 // where they were when its pilot fired (its command's view: the tick its
 // page drew them at), up to MAX_LAG ticks (200 ms) back. Where they were is
@@ -108,9 +108,10 @@ export const TOW_RANGE = 50, TOW_CONE = 0.2;
 const MAX_LAG = 12, HISTORY = 16;
 const _n = new THREE.Vector3(), _v = new THREE.Vector3();
 
-// What a thing is called in an occurrence: its entity's key in the level, or if
-// it was made in play, a number no entity has.
-const instanceOf = o => o.isObject ? o.key ?? o.id : o.entity ?? -o.id;
+// What a thing (an object, a robot, the reactor, a powerup, a hostage) is called
+// in an occurrence and by actions: its entity's key in the level, or if it was
+// made in play, a number no entity and nothing else has.
+export const instanceOf = o => o.isObject ? o.key ?? o.id : o.entity ?? -o.id - (o.powerup === undefined ? 0 : 1e6);
 
 export class Room {
 	// env: { scene, effects, sfx, hud, glow, headless }: what the room's
@@ -283,7 +284,7 @@ export class Room {
 		if (skipped) console.warn(`${level.name}: ${skipped} powerup(s) with no known id or no sprite; skipped`);
 		for (const h of level.hostages) {
 			if (anarchy) pickups.spawn(SHIELD_POWERUP, v.fromArray(h.position));
-			else pickups.spawn('hostage', v.fromArray(h.position), { size: h.size > 0 ? h.size : undefined, up: h.up });
+			else pickups.spawn('hostage', v.fromArray(h.position), { size: h.size > 0 ? h.size : undefined, up: h.up, entity: h.key });
 		}
 		for (const e of level.objects) this.objects.spawn(e.id, v.fromArray(e.position), e.segment, { key: e.key, on: e.on, contactOthers: e.contactOthers, automap: e.automap });
 	}
@@ -449,23 +450,33 @@ export class Room {
 				else s.shields = Math.max(by < 0 ? 1 : 0, Math.min(s.caps?.maxShields ?? 200, s.shields + by));
 			},
 			message: (player, id) => this.onShipMessage?.(ship(player), id),
-			mark: (player, ref) => this.onMark?.(ship(player), ref),
+			// (These three take any thing, and say false if it's gone.)
+			mark: (player, ref) => { const o = this.find(ref); if (!o) return false; this.onMark?.(ship(player), o); },
 			create: (type, segment) => {
 				const i = this.level.segmentIndex.get(segment);
 				if (i !== undefined) this.objects.spawn(type, _n.fromArray(this.level.segments[i].center), i);
 			},
 			release: ref => { // whoever tows it (object or robot) lets go
-				const instance = typeof ref === 'object' && ref !== null ? ref.instance : ref;
-				const o = this.objects.find(instance);
-				for (const p of this.pilots.values()) if (p.tow && (p.tow === o || instanceOf(p.tow) === instance)) this._releaseTow(p);
-			},
-			remove: ref => {
-				const o = this.objects.find(ref);
-				if (!o) return;
+				const o = this.find(ref);
+				if (!o) return false;
 				for (const p of this.pilots.values()) if (p.tow === o) this._releaseTow(p);
-				this.objects.remove(o);
+			},
+			remove: ref => { // (silently: no explosion, nothing left behind, no handlers)
+				const o = this.find(ref);
+				if (!o) return false;
+				for (const p of this.pilots.values()) if (p.tow === o) this._releaseTow(p);
+				this._lists().find(l => l.list.includes(o)).drop(o);
 			},
 		};
+	}
+
+	// Everything in the level, by who runs it: each has its `list` and drop(thing).
+	_lists() { return [this.objects, this.enemies, this.pickups]; }
+	// The thing an action names (instanceOf), or that an occurrence was about; null once it's gone.
+	find(ref) {
+		const instance = typeof ref === 'object' && ref !== null ? ref.instance : ref;
+		for (const { list } of this._lists()) for (const o of list) if (!o.dead && instanceOf(o) === instance) return o;
+		return null;
 	}
 
 	// Shared state changed (a write, a timer expiring, a restore): the
@@ -779,7 +790,7 @@ export class Room {
 	_reactorDestroyed(by) {
 		const handlers = [...this.level.reactor?.on?.destroyed ?? [], ...this.level.settings.onReactorDown ?? []];
 		const ship = by?.isShip ? by : null;
-		this.gameplay.run(handlers, { event: 'ObjectDestroyed', category: 'reactor', region: this.name, player: ship?.id ?? null, ship });
+		this.gameplay.run(handlers, { event: 'ObjectDestroyed', category: 'reactor', region: this.name, instance: this.level.reactor?.key, player: ship?.id ?? null, ship });
 		this.countdown = this.countdownTime;
 		this.counting = true;
 		this.reactorDown = true;

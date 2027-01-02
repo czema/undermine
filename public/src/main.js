@@ -16,7 +16,7 @@ import { Player, thrustInput, boosting, faceAlong } from './player.js';
 import { PRIMARIES, SECONDARIES } from './weapons.js';
 import { robotShots, shotModel, modelCopy, paintShip, cloakMaterial } from './enemies.js';
 import { DIFFICULTIES, DEFAULT_DIFFICULTY } from './robots.js';
-import { Room, RULES, TICK, MINE_GRACE, HOSTAGE_SCORE, RESPAWN, SHIP_DYING } from './room.js';
+import { Room, RULES, TICK, MINE_GRACE, HOSTAGE_SCORE, RESPAWN, SHIP_DYING, instanceOf } from './room.js';
 import { Online } from './net/online.js';
 import { cleanName, NAME_MAX } from './net/protocol.js';
 import { Hud } from './hud.js';
@@ -181,10 +181,11 @@ if (!net) {
 		sfx.play('switch2');
 		if (sheetOpen === 'inbox') renderInbox();
 	};
-	room.onMark = (ship, ref) => { // AutomapShowObject: where it is now, kept as last observed
+	room.onMark = (ship, o) => { // AutomapShowObject: where it is now, kept as last observed
 		if (ship !== player) return;
-		const o = room.objects.find(ref);
-		if (o) markersOf(room.name).push({ at: o.position.toArray(), instance: o.key ?? o.id });
+		const marks = markersOf(room.name), instance = instanceOf(o), was = marks.findIndex(m => m.instance === instance);
+		if (was >= 0) marks.splice(was, 1); // (marked again, it may have moved)
+		marks.push({ at: o.position.toArray(), instance });
 	};
 	room.onCheckpoint = ship => { if (ship === player && pilot.checkpoint) session.checkpoint = { region: room.name, ...pilot.checkpoint }; };
 	room.onTerminal = (ship, o) => { if (ship === player) openTerminal(o); };

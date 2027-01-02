@@ -377,6 +377,9 @@ export function addEntity(d, what, at, segment, facing = {}) {
 	return d.level.last;
 }
 
+// Whether an entity is a thing in the level as it's played, for actions to mark and remove (a start is a place, and lights are worked out as the level loads).
+export const inPlay = e => !e.start && !e.light;
+
 // What's wrong with a level, for its designer: `compiled` is compile.js's of it.
 // [{ text, segment (its id) }]: the warnings the game gives, and segments
 // folded over or inside out (at a corner, its three edges turn the other way round
@@ -400,6 +403,7 @@ export function check(level, compiled, campaign = null) {
 		// (What an action names in the level itself.)
 		const names = (list, where) => (Array.isArray(list) ? list.flat() : []).flatMap(a =>
 			typeof a.object === 'number' && !level.entities[a.object] ? [`${where}: no entity ${a.object} in this level`]
+				: typeof a.object === 'number' && !inPlay(level.entities[a.object]) ? [`${where}: entity ${a.object} is a place, not a thing in the level`]
 				: a.do === 'create' && !level.segments[a.segment] ? [`${where}: no segment ${a.segment} to create it in`] : []);
 		const handlers = (list, c, where) => [...checkHandlers(list, c, where), ...names(list, where)];
 		const warn = (texts, segment) => { for (const text of texts) out.push(segment === undefined ? { text } : { text, segment }); };

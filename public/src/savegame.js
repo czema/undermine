@@ -48,7 +48,7 @@ export function saveRoom(room, pilot) {
 			after: !!e.target, boss: e.boss && { state: e.boss.state, time: e.boss.time },
 			provoked: e.provoked.size ? [...e.provoked] : undefined,
 		})),
-		pickups: pickups.list.map(p => ({ powerup: p.powerup, at: p.object.position.toArray(), size: p.size, up: p.up?.toArray() ?? null, life: p.life, vel: p.vel?.toArray() ?? null, ammo: p.ammo, entity: p.entity, on: p.on })),
+		pickups: pickups.list.filter(p => !p.dead).map(p => ({ powerup: p.powerup, at: p.object.position.toArray(), size: p.size, up: p.up?.toArray() ?? null, life: p.life, vel: p.vel?.toArray() ?? null, ammo: p.ammo, entity: p.entity, on: p.on })),
 		doors: doors.list.map(d => ({ net: doors.netState(d), t: d.t, wait: d.wait, hp: d.hp, from: d.from })),
 		matcens: matcens.list.map(m => plain(m, ['center'])),
 		objects: room.objects.list.map(o => ({ id: o.id, key: o.key, type: o.type, at: o.position.toArray(), vel: o.velocity.toArray(),
@@ -96,12 +96,12 @@ export function restoreRoom(room, pilot, save, { ship: withShip = true, gameplay
 	}
 
 	// The level's robots out, and the saved ones in (the reactor's kept as it
-	// is, or left a wreck if it was destroyed).
+	// is, or left a wreck if it was destroyed, nothing if it was removed).
 	const savedReactor = save.robots.find(r => r.reactor);
 	for (const e of [...enemies.list]) {
 		if (e.reactor && savedReactor) continue;
 		enemies.list.splice(enemies.list.indexOf(e), 1);
-		enemies.remove(e, !!e.reactor);
+		enemies.remove(e, !!e.reactor && room.reactorDown);
 		if (e.reactor) enemies.reactor = null;
 	}
 	const v = new THREE.Vector3();

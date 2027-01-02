@@ -563,7 +563,7 @@ export class Enemies {
 			hp: reactorData.hp, radius: reactorData.radius, mass: ROBOT_BASE.mass, score: 0, sight: Infinity,
 			shot: reactorData.shots?.[this.difficulty], burst: 1, deathClip: DEFAULT_DEATH_CLIP, deathSound: DEFAULT_DEATH_SOUND,
 		}, id);
-		e.reactor = true;
+		Object.assign(e, { reactor: true, entity: r.key });
 		e.segment = r.segment;
 		e.onHit = (at, by) => { if (e.safe) this._safeHit(e, at, by); };
 		faceAlong(e.mesh.quaternion, _v.fromArray(r.forward), _w.fromArray(r.up));
@@ -664,6 +664,12 @@ export class Enemies {
 		for (let i = this.list.length - 1; i >= 0; i--) {
 			const e = this.list[i];
 			if (!e.dead) continue;
+			if (e.dropped) {
+				this.list.splice(i, 1);
+				this.remove(e, false);
+				if (e.reactor) this.reactor = null;
+				continue;
+			}
 			// The model gives way to its death vclip, 2.5 x its radius as in the original.
 			this.effects.playClip(e.def.deathClip ?? DEFAULT_DEATH_CLIP, e.position, e.radius * 2.5);
 			this.sfx.playFile(e.def.deathSound || DEFAULT_DEATH_SOUND, e.position);
@@ -685,6 +691,11 @@ export class Enemies {
 		}
 		this._updateDebris(dt);
 	}
+
+	// Silent removal (room.js): no explosion, nothing left behind, no handler, no
+	// countdown. Dead at once, and out of the list in the next update (this may be
+	// one of its handlers running).
+	drop(e) { e.dead = e.dropped = true; }
 
 	// Robot `e` (out of the list) off the scene; `destroyed`: it breaks up
 	// (the reactor leaves its wreck).
@@ -1488,7 +1499,7 @@ export class Pickups {
 		s.position.copy(pos);
 		this.scene.add(s);
 		// light: what it gives off (gamedata.json light; main.js lights it).
-		const p = { amount: 1, ...item, id, object: s, up: up && new THREE.Vector3().fromArray(up).normalize(), size, radius: r, powerup, light: clip.light || 0, life, vel: vel?.clone() ?? null, ammo, entity, on };
+		const p = { amount: 1, ...item, id, object: s, position: s.position, dead: false, up: up && new THREE.Vector3().fromArray(up).normalize(), size, radius: r, powerup, light: clip.light || 0, life, vel: vel?.clone() ?? null, ammo, entity, on };
 		this.list.push(p);
 		return p;
 	}
@@ -1497,6 +1508,7 @@ export class Pickups {
 	update(dt, ships, onPickup) {
 		for (let i = this.list.length - 1; i >= 0; i--) {
 			const p = this.list[i];
+			if (p.dead) { this.remove(i); continue; }
 			// Its time up: it dematerializes.
 			if ((p.life -= dt) <= 0) {
 				this.effects.playClip(this.goneClip, p.object.position, p.radius);
@@ -1531,6 +1543,9 @@ export class Pickups {
 	face(p) {
 		if (p.up && this.viewer) faceAlong(p.object.quaternion, _a.subVectors(this.viewer.position, p.object.position), p.up);
 	}
+
+	// Silent removal (room.js): out of the list in the next update (this may be one of its handlers running).
+	drop(p) { p.dead = true; }
 
 	remove(i) {
 		this.scene.remove(this.list[i].object);

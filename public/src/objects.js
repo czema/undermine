@@ -28,7 +28,7 @@ export class Objects {
 	constructor(scene, effects, sfx, campaign, world, level, clipFor) {
 		Object.assign(this, { scene, effects, sfx, campaign, world, level, clipFor });
 		this.list = [];
-		this.lastId = 1e6; // (past any entity's key: find takes either)
+		this.lastId = 1e6; // (past any entity's key: room.js instanceOf gives either)
 		this.mats = new Map();
 		this.onEvent = null; // (o, 'contact'|'hit'|'destroyed'|'collected', ship|null, detail) -> the room runs the handlers
 		this.onUse = null;   // (o, ship): a terminal or save station bumped
@@ -62,16 +62,10 @@ export class Objects {
 		return o;
 	}
 
-	// The instance an action names: a runtime id, an authored entity key, or
-	// an occurrence snapshot carrying `instance`.
-	find(ref) {
-		const instance = typeof ref === 'object' && ref !== null ? ref.instance : ref;
-		return this.list.find(o => o.id === instance || (o.key !== null && o.key === instance)) ?? null;
-	}
-
 	// Silent removal (RemoveObject, and collection): no explosion, no loot,
 	// no destruction handler; attachments are the room's to clear.
-	remove(o) {
+	drop(o) {
+		o.dead = true;
 		const i = this.list.indexOf(o);
 		if (i < 0) return;
 		this.list.splice(i, 1);
@@ -89,7 +83,7 @@ export class Objects {
 		this.effects.playClip(0, o.position, o.radius * 1.5);
 		this.sfx.play('explode', o.position);
 		this.onEvent?.(o, 'destroyed', ship, null);
-		this.remove(o);
+		this.drop(o);
 	}
 
 	// The objects shots are tested against (weapons.js: room wires projectiles.targets).
@@ -97,7 +91,8 @@ export class Objects {
 
 	update(dt, ships) {
 		const touch = this._touch2; touch.clear();
-		for (const o of this.list) {
+		for (const o of [...this.list]) { // (a handler may remove any of them)
+			if (o.dead) continue;
 			o.useTimer -= dt;
 			for (const s of ships) {
 				if (!s.alive) continue;
@@ -106,10 +101,11 @@ export class Objects {
 				const at = `${s.id}:${o.id}`;
 				touch.add(at);
 				if (!this._touch.has(at)) this.onEvent?.(o, 'contact', s, null); // (first touch only)
-				if (o.def.pickup && !o.dead && grant(s, o.def.pickup.type, o.def.pickup.quantity ?? 1, this.campaign)) {
+				if (o.dead) break; // (its handler removed it)
+				if (o.def.pickup && grant(s, o.def.pickup.type, o.def.pickup.quantity ?? 1, this.campaign)) {
 					this.sfx.play('pickup', s.position);
 					this.onEvent?.(o, 'collected', s, null); // (the snapshot keeps its identity)
-					this.remove(o);
+					this.drop(o);
 					break;
 				}
 				if (o.def.mode && o.useTimer <= 0) { o.useTimer = USE_EVERY; this.onUse?.(o, s); }

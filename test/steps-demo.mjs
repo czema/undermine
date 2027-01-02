@@ -15,6 +15,14 @@ export default async function ({ evaluate, shot, sleep }) {
 		'objects', await evaluate('game.room.objects.list.length'));
 	await shot('demo-start.png');
 
+	// Any thing can be marked on the map and removed: a robot.
+	await evaluate(`window.bot = game.room.enemies.list[0].entity, game.room.gameplay.run([[{ do: 'mark', object: bot }]], { event: 'Test', player: game.player.id, ship: game.player }), dispatchEvent(new KeyboardEvent('keydown', { code: 'Tab' })), dispatchEvent(new KeyboardEvent('keyup', { code: 'Tab' }))`);
+	await sleep(500);
+	await shot('demo-marked.png');
+	await evaluate(`dispatchEvent(new KeyboardEvent('keydown', { code: 'Tab' })), dispatchEvent(new KeyboardEvent('keyup', { code: 'Tab' })), game.room.gameplay.run([[{ do: 'remove', object: bot }]], { event: 'Test', player: null })`);
+	await sleep(300);
+	console.log('robot removed', await evaluate(`!game.room.enemies.list.some(e => e.entity === bot) && !game.room.enemies.debris.length`));
+
 	// The public terminal by the start: contact opens the sheet, ACCEPT takes
 	// the job (and pauses nothing: the clock keeps running beneath).
 	const term = await objAt('terminal');

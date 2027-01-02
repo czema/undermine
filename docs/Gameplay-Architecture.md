@@ -359,6 +359,7 @@ What applies when the author writes nothing, consolidated from the sections abov
 - A failed Require ends its own handler; earlier writes persist and later handlers still run. Handlers in a list are independent.
 - OnContact fires for player bumps only unless the instance opts into others. Terminal and save-station use repeats every 1.2 seconds of sustained contact.
 - Placed robots take `hit` and `destroyed` handlers, placed powerups `collected`, as campaign objects do. Robots that are made (matcens, the boss) have none.
+- AutomapShowObject, RemoveObject and ReleaseTractorBeam take anything in the level: an authored object, a robot, a powerup, a hostage, the reactor. None is special: removing the reactor starts no countdown and opens nothing. A thing already gone is a diagnostic and no operation. Marking a thing again moves its marker. Starts and lights are places, not things, and can't be named.
 - RemoveObject never fires OnDestroyed. A failed GiveItem changes nothing and the next action runs.
 - Actions that need a responsible player are skipped (with a diagnostic) when the occurrence has none; shared writes still land.
 
@@ -385,7 +386,7 @@ What applies when the author writes nothing, consolidated from the sections abov
 
 - Damage attribution follows the projectile's shooter, through splash. A robot's score and its destruction occurrences credit the last attributed hit.
 - More than 10 damage in one attributed blow provokes, permanently and per attacker; provocation rides region saves. Eligibility (`targetWhen`) applies at target acquisition; a standing engagement is not re-examined mid-fight.
-- Towing: the beam searches a narrow cone straight out the back of the ship (50 units, about 11 degrees either side), shown as a light blue shimmer in the rear view. Rear view indicates the nearest eligible target in it with line of sight; fire takes or releases it. The tow follows behind, slower the heavier, and snaps beyond the break range. Death, removal, exit or losing the beam releases it.
+- Towing: the beam searches a narrow cone straight out the back of the ship (25 units, about 11 degrees either side), shown as a light blue shimmer in the rear view. Rear view indicates the nearest eligible target in it with line of sight; fire takes or releases it. The tow follows behind, slower the heavier, and snaps beyond the break range. Death, removal, exit or losing the beam releases it.
 
 ### Progress and travel
 

@@ -68,6 +68,15 @@ d.cancel();
 	assert.equal(does(f.region(), 'variables|own'), 'set,start timer,remove object,add to');
 	assert.equal(does(f.tables(), 'c:variables|all'), 'set,start timer,add to');
 	assert.equal(does(f.tables(), 'c:variables|each'), 'set,start timer,give item,add to,end the game');
+	// An action can name anything in play: not a start or a light, which are places.
+	const d = new Draft(level, null), id = {};
+	for (const [what, e] of Object.entries({ robot: { robot: { id: 3 } }, reactor: { reactor: {} }, hostage: { hostage: { size: 5 } }, powerup: { powerup: { id: 2 } }, light: { light: {} } })) id[what] = addEntity(d, e, [0, 0, 0], Number(Object.keys(level.segments)[0]));
+	const start = Number(Object.entries(level.entities).find(([, e]) => e.start)[0]);
+	d.set('variables', 'own', { type: 'timer', expired: [[{ do: 'remove', object: id.reactor }]] });
+	const named = new Forms({ ...f, level }).region().split('data-at="variables|own|expired|0|0|object"')[1].split('</select>')[0];
+	for (const [what, n] of Object.entries({ ...id, start })) assert.equal(named.includes(`value="${n}"`), !['light', 'start'].includes(what), what);
+	const told = n => { d.set('variables', 'own', { type: 'timer', expired: [[{ do: 'remove', object: n }]] }); return check(level, compileLevel(level), campaign).some(p => /is a place/.test(p.text)); };
+	assert.ok(told(start) && told(id.light) && !told(id.reactor) && !told(id.robot));
 }
 
 // ---- every form of every level of ours.
