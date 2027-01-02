@@ -31,7 +31,7 @@ sw.damage(10, null, null, s);
 room.step();
 assert(field.state === 'open' || field.state === 'opening', 'a hit drops the field');
 assert(indicator.shownTexture === indicator.alt.m, 'the indicator changes while the override runs');
-g.clock += 31; // (31 seconds pass)
+g.advance(31); // (31 seconds pass)
 room.step();
 assert(field.state === 'closed' || field.state === 'closing', 'expiry raises the field again');
 assert(indicator.shownTexture === indicator.texture, 'the indicator is back');

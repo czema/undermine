@@ -955,7 +955,7 @@ export class Editor {
 	}
 	// An event that ran handlers (gameplay.js trace): what it was, who did it, and how far each handler got.
 	traced({ event, occ, handlers }) {
-		const where = occ.instance != null ? ` ${esc(occ.objectType ?? '')} (${occ.instance})` : occ.side !== undefined ? ` ${occ.segment}/${occ.side}` : occ.message ? ` ${esc(occ.message)}: ${esc(occ.option)}` : '';
+		const where = occ.instance != null ? ` ${esc(occ.objectType ?? '')} (${occ.instance})` : occ.side !== undefined ? ` ${occ.segment}/${occ.side}` : occ.message ? ` ${esc(occ.message)}: ${esc(occ.option)}` : occ.timer ? ` ${esc(occ.timer)}` : '';
 		const did = handlers.map(h => `   ${h.actions.map(a => esc(a.note ?? a.do)).join(', ')}${h.stopped ? ' <small>(no further)</small>' : ''}`);
 		this.log.unshift(`<b>${clock(Math.floor(this.app.room.gameplay.clock))} ${event}</b>${where}${occ.player == null ? ' <small>nobody\'s doing</small>' : ''}\n${did.join('\n')}`);
 		this.log.length = Math.min(this.log.length, LINES);

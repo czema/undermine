@@ -66,7 +66,10 @@ export function restoreRoom(room, pilot, save, { ship: withShip = true, gameplay
 	unplain(room, save.room);
 	room.startedAt = room.time - save.room.levelTime;
 	if (withGameplay && save.gameplay) room.gameplay?.restore(save.gameplay);
-	else for (const [id, v] of save.regionShared ?? []) room.gameplay?._write(id, null, v);
+	else if (room.gameplay) {
+		for (const [id, v] of save.regionShared ?? []) room.gameplay._write(id, null, v);
+		room.gameplay.regionClock = save.gameplay.regionClock ?? save.gameplay.clock; // (its timers that ran out since have handlers to run)
+	}
 
 	if (withShip) {
 		const { quaternion, inventory, ...ship } = save.ship;

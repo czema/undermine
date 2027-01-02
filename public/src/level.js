@@ -54,7 +54,8 @@
 //               exit: 'normal' | 'secret': crossing it leaves the region (the classic exit),
 //               alt: { m: the wall's other texture, when: shared conditions } }
 //   variables region-declared shared variables: id -> { type: 'boolean' | 'number' |
-//               'enum' | 'timer', initial, min, max, values, name } — the campaign
+//               'enum' | 'timer', initial, min, max, values, name, expired: a
+//               timer's handlers, run when it runs out } — the campaign
 //               dictionary's shape, always shared scope (campaign.js owns the rest)
 //   volumes, groups   none yet
 //

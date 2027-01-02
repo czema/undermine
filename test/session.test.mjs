@@ -42,6 +42,51 @@ assert(room.enemies.list.filter(e => !e.reactor).length === robotsWas, 'the robo
 assert(room.enemies.list.some(e => !e.reactor && e.hp === 1), 'a hurt robot stayed hurt');
 assert(s.energy === energyWas && s.inventory.get('key_blue') === 1, 'the ship was left alone');
 
+// A level's own timers that run out while the ship is elsewhere do so as it comes back: once, in the order
+// they ran out, so the one that would have been cancelled is (fuse is declared first, but defuse ran out before it).
+const arm = () => { const vars = room.campaign.variables; // (as if the level had them)
+	const own = (id, v) => { vars[id] = { name: id, scope: 'shared', type: 'timer', initial: 0, ...v }; room.regionVars.add(id); room.gameplay.shared.set(id, 0); };
+	own('fuse', { expired: [[{ do: 'inc', var: 'blasts', by: 100 }]] });
+	own('defuse', { expired: [[{ do: 'timer', var: 'fuse', seconds: 0 }, { do: 'inc', var: 'blasts' }]] });
+	own('blasts', { type: 'number' }); };
+const run = n => { for (let i = 0; i < n; i++) room.step(); }, pack = () => fromJSON(toJSON(saveRoom(room, pilot))), blasts = () => room.gameplay.get('blasts');
+const ride = async (to, snap) => { await room.load(to, 1); if (snap) { arm(); restoreRoom(room, pilot, snap, { ship: false, gameplay: false }); } };
+arm();
+room.gameplay.setTimer('fuse', 2); room.gameplay.setTimer('defuse', 1);
+let kept = pack();
+await ride('descent/level02');
+run(180);
+assert(!blasts(), 'their handlers do not run in another level');
+await ride('descent/level01', kept);
+assert(!blasts() && !room.gameplay.eval([{ timer: 'fuse' }]), 'back, they have run out, their handlers still to run');
+// (Left again, or the game saved, before that: still to run.)
+kept = pack();
+await ride('descent/level02');
+run(5);
+await ride('descent/level01', kept);
+const full = pack();
+run(60);
+assert(blasts() === 1, `each once, and in the order they ran out: the first cancelled the second (${blasts()})`);
+restoreRoom(room, pilot, full);
+run(60);
+assert(blasts() === 1, 'a game saved before that runs them once when it is put back');
+const after = pack();
+restoreRoom(room, pilot, after);
+run(60);
+assert(blasts() === 1, 'and one saved after, not again');
+await ride('descent/level02');
+run(60);
+await ride('descent/level01', after);
+run(60);
+assert(blasts() === 1, 'nor does coming back once more');
+room.gameplay.setTimer('defuse', 1); kept = pack();
+await ride('descent/level02');
+run(120);
+await ride('descent/level01', kept);
+room.gameplay.setTimer('defuse', 0);
+run(60);
+assert(blasts() === 1, 'SetTimer 0 cancels a handler still to run');
+
 // A checkpoint: the replacement ship appears there, not at the start.
 const seg = 30, at = room.level.segments[seg].center;
 pilot.checkpoint = { position: [...at], quaternion: [0, 0, 0, 1], segment: seg };

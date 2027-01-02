@@ -398,11 +398,13 @@ export function check(level, compiled, campaign = null) {
 		const merged = [];
 		const c = withRegionVariables(campaign, level.variables, merged);
 		// (What an action names in the level itself.)
-		const handlers = (list, c, where) => [...checkHandlers(list, c, where), ...(Array.isArray(list) ? list.flat() : []).flatMap(a =>
+		const names = (list, where) => (Array.isArray(list) ? list.flat() : []).flatMap(a =>
 			typeof a.object === 'number' && !level.entities[a.object] ? [`${where}: no entity ${a.object} in this level`]
-				: a.do === 'create' && !level.segments[a.segment] ? [`${where}: no segment ${a.segment} to create it in`] : [])];
+				: a.do === 'create' && !level.segments[a.segment] ? [`${where}: no segment ${a.segment} to create it in`] : []);
+		const handlers = (list, c, where) => [...checkHandlers(list, c, where), ...names(list, where)];
 		const warn = (texts, segment) => { for (const text of texts) out.push(segment === undefined ? { text } : { text, segment }); };
-		warn(merged);
+		warn(merged); // (its timers' handlers too)
+		for (const [id, v] of Object.entries(level.variables)) warn(names(v.expired, `timer ${id}`));
 		for (const [at, s] of Object.entries(level.sides ?? {})) {
 			const segment = Number(at.split('/')[0]);
 			for (const slot of ['crossed', 'hit']) if (s[slot]) warn(handlers(s[slot], c, `side ${at} ${slot}`), segment);

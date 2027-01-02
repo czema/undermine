@@ -20,6 +20,13 @@ export default async function ({ evaluate, shot, sleep, send }) {
 	await say('handlers', `(async () => { const at = 'entities|' + ed.sel.entity + '|on|hit|1|0', sel = q('[data-at="' + at + '"]'), o = [...sel.options].find(o => o.textContent === 'set');
 		await change(sel, o.value); const on = JSON.stringify(ed.level.entities[ed.sel.entity].on.hit[1]); await ed.undo(); return [on, ed.level.entities[ed.sel.entity].on.hit.length]; })()`);
 	await until(idle);
+	// The level's timer: what it does when it runs out (tried below).
+	await say('a timer\'s handler', `(async () => { ed.pane = 'level'; ed.layout(); click('[data-arg="variables"]'); click('[data-arg="variables|gate_override"]'); const at = 'variables|gate_override|expired|0|0', sel = q('[data-at="' + at + '"]');
+		await change(sel, [...sel.options].find(o => o.textContent === 'set').value); const v = q('[data-at="' + at + '"][data-as="json"]:nth-of-type(2)'); return [ed.level.variables.gate_override.expired, [...sel.options].map(o => o.textContent), ed.problems.length, !!v]; })()`);
+	await evaluate(`q('[data-at="variables|gate_override|expired|0|0"]').scrollIntoView({ block: 'center' })`);
+	await shot('ed-timer.png');
+	await evaluate(`ed.undo()`);
+	await until(idle);
 	// A segment's hazard, a bad reference, a campaign variable.
 	await say('hazard', `(async () => { ed.mode = 'segment'; ed.select({ seg: Number(Object.keys(ed.level.segments)[0]), k: 0 }); ed.show(); const s = ed.cur[0], sel = q('[data-at="segments|' + s + '|hazard"]');
 		await change(sel, [...sel.options].find(o => o.textContent === 'heat').value); await change('[data-at="segments|' + s + '|hazard|rate"]', '35'); return ed.level.segments[s].hazard; })()`);
@@ -37,7 +44,7 @@ export default async function ({ evaluate, shot, sleep, send }) {
 	await clicked(`click('[data-act="dock"]')`);
 	await sleep(500);
 	await say('undocked', `[!!ed.out, ed.root.ownerDocument !== document, ed.app.renderer.domElement.clientWidth / innerWidth, ed.out?.document.title, ed.out?.getComputedStyle(ed.root).width, ed.out?.innerWidth, [...ed.root.querySelectorAll('.tiles img')].slice(0, 3).map(i => i.src)]`);
-	await evaluate(`ed.play(false, true)`);
+	await evaluate(`(async () => { ed.draft.set('variables', 'gate_override', { ...ed.level.variables.gate_override, expired: [[{ do: 'set', var: 'reactor_down', value: true }]] }); ed.draft.commit('a handler'); await ed.play(false, true); })()`);
 	await until(`game.state === 'playing'`);
 	await sleep(1500);
 	await say('running', `[q('#edAt').textContent, ed.root.hidden, q('section.on').dataset.pane, q('[data-live="var gate_override"]').value]`);
@@ -45,6 +52,12 @@ export default async function ({ evaluate, shot, sleep, send }) {
 	await evaluate(`(() => { const o = game.room.objects.list.find(o => o.type === 'gate_switch'); o.damage(10, null, null, game.player, 0); })()`);
 	await sleep(600);
 	await say('events', `q('#edLog').textContent`);
+	await evaluate(`change('[data-live="var gate_override"]', '0')`);
+	await sleep(600);
+	await say('cancelled', `[game.room.gameplay.get('reactor_down'), ed.log.length]`);
+	await evaluate(`change('[data-live="var gate_override"]', '0.1')`);
+	await sleep(600);
+	await say('run out', `[game.room.gameplay.get('reactor_down'), q('#edLog').textContent.split('\\n').slice(0, 2)]`);
 	await evaluate(`game.editor.resume()`);
 	await until(idle);
 	await say('back', `[game.state, q('section.on').dataset.pane, ed.log.length]`);

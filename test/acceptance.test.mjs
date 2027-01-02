@@ -336,6 +336,22 @@ roomD.step();
 	assert(gD.shared.get('gate_override') - gD.clock === left && left === 30, 'a solo save preserves the remaining duration');
 	gD.run([[{ do: 'timer', var: 'gate_override', seconds: 0 }]], occ);
 	assert(!active(), 'SetTimer zero releases immediately');
+	// OnExpired, in the room's own tick: by the clock, not by SetTimer zero; nobody's doing for a shared timer, its player's for their own.
+	const seen = [];
+	gD.trace = t => seen.push(t);
+	gD.def('gate_override').expired = [[{ do: 'inc', var: 'x4' }]];
+	decl(roomD, 'x4', { type: 'number', initial: 0 });
+	decl(roomD, 't4', { scope: 'personal', type: 'timer', initial: 0, expired: [[{ do: 'require', if: [{ ship: 'energy', is: '>', value: 0 }] }, { do: 'give', type: 'homing', count: 2 }]] });
+	const homing = sD.inventory.get('homing') ?? 0, steps = s => { for (let i = 0; i < s * 60; i++) roomD.step(); };
+	gD.setTimer('gate_override', 1); gD.setTimer('gate_override', 0);
+	steps(2);
+	assert(!seen.length, 'cancelled, it runs no handler');
+	gD.setTimer('gate_override', 1); gD.setTimer('t4', 1, 1);
+	steps(2);
+	assert(seen.map(t => `${t.event} ${t.occ.timer} ${t.occ.player}`).join() === 'TimerExpired gate_override null,TimerExpired t4 1', 'run out, each runs its handlers once: ' + seen.map(t => t.occ.timer));
+	assert(gD.get('x4') === 1 && sD.inventory.get('homing') === homing + 2, 'a player\'s own gives to that player');
+	gD.trace = null;
+	delete gD.def('gate_override').expired;
 }
 
 console.log('-- 2b removal is silent');

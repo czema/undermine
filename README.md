@@ -339,8 +339,8 @@ browser may ask once to allow pop-ups.) The panels:
 - PICKED: all that what's picked has, its handlers and conditions too. A
   change goes to everything picked of that kind.
 - TEXTURES: found by name or number.
-- LEVEL: its settings, its own variables, and PROBLEMS, what's wrong with it
-  (click one to go there).
+- LEVEL: its settings, its own variables (and what its timers do when they run
+  out), and PROBLEMS, what's wrong with it (click one to go there).
 - CAMPAIGN: the mission's `campaign.json`: variables, messages, objects,
   items, robots' conditions, hazards' types and walls' materials, endings
   and the ship. Its changes are undone and saved with the level's.

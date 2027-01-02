@@ -39,7 +39,7 @@ import { Rocks } from './rock.js';
 import { Matcens, MORPH_CLIP, PLAYER_HIT_CLIP } from './matcens.js';
 import { Objects } from './objects.js';
 import { DEFAULT_DIFFICULTY } from './robots.js';
-import { Gameplay, timerActive } from './gameplay.js';
+import { Gameplay } from './gameplay.js';
 import { campaignOf, withRegionVariables } from './campaign.js';
 import { grant, take, loadout, onDeath, recompute, drop, KEY_TYPES } from './inventory.js';
 
@@ -178,12 +178,11 @@ export class Room {
 			// state snapshot may put its last values back: savegame.js).
 			for (const [id, v] of Object.entries(campaign.variables)) {
 				if (!this.regionVars.has(id) || v.scope !== 'shared') continue;
-				this.gameplay.shared.set(id, v.initial);
-				if (v.type === 'timer') this.gameplay._timersActive.set(id, timerActive(v.initial, this.gameplay.clock));
+				this.gameplay.shared.set(id, this.gameplay.first(v));
 			}
 			this.gameplay.sharedRev++;
 		}
-		this.gameplay.hooks = this._hooks();
+		Object.assign(this.gameplay, { hooks: this._hooks(), regionVars: this.regionVars, regionClock: this.gameplay.clock });
 		// What placed robots carry (see Enemies._leave) is loaded with them.
 		const carried = level.spawns.map(s => s.contains).filter(Boolean);
 		const robotsLoaded = loadRobotModels([...level.spawns.map(s => s.id), ...carried.filter(c => c.type === 'robot').map(c => c.id), ...level.matcens.flatMap(m => m.robots)]);
@@ -405,7 +404,8 @@ export class Room {
 			}
 		}
 		if (this.mineBlown) return; // (it's over: nothing moves)
-		this.gameplay.advance(TICK); // (the campaign clock runs whenever the room steps)
+		// (The campaign clock runs whenever the room steps.)
+		this.gameplay.advance(TICK, (timer, d, player) => this.gameplay.run(d.expired, { event: 'TimerExpired', region: this.name, timer, player, ship: this.pilots.get(player)?.ship ?? null }));
 		const ships = this.ships, dt = TICK;
 		if (ships.length) { // (all out through the exit: the mine stands still, doors and robots too)
 			if (this.rules === 'anarchy') this._limits();

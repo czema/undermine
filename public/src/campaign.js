@@ -7,7 +7,7 @@
 // Pure JS: no DOM, no three.js.
 import { readAsset } from './data.js';
 import { TYPES, PICKUPS, BASE, POWER_TIME } from './inventory.js';
-import { checkConds, checkHandlers } from './gameplay.js';
+import { checkConds, checkHandlers, checkExpired } from './gameplay.js';
 
 export const FORMAT = 'undermine-campaign', VERSION = 1;
 
@@ -69,13 +69,14 @@ function normalizeVariable(vid, v, warnings) {
 	if (type === 'number') { d.min = v.min; d.max = v.max; if (typeof d.initial !== 'number' || d.initial < (d.min ?? -Infinity) || d.initial > (d.max ?? Infinity)) { warnings.push(`variable ${vid}: bad initial ${d.initial}`); d.initial = Math.min(d.max ?? 0, Math.max(d.min ?? 0, 0)); } }
 	if (type === 'enum') { d.values = v.values ?? []; if (!d.values.length) warnings.push(`variable ${vid}: an enum needs values`); if (!d.values.includes(d.initial)) { warnings.push(`variable ${vid}: initial ${d.initial} isn't a value`); d.initial = d.values[0]; } }
 	if (type === 'timer' && typeof d.initial !== 'number') { warnings.push(`variable ${vid}: a timer starts from a duration`); d.initial = 0; }
+	if (v.expired) { if (type === 'timer') d.expired = v.expired; else warnings.push(`variable ${vid}: only a timer runs out`); } // (handlers: gameplay.js)
 	if (type === 'boolean' && typeof d.initial !== 'boolean') { warnings.push(`variable ${vid}: bad initial`); d.initial = false; }
 	return d;
 }
 
 // The campaign as a region sees it: the region's own declared variables
 // (level.js `variables`, always shared) joined onto the dictionary. A
-// campaign id redeclared is a warning and the region's wins there.
+// campaign id redeclared is a warning, and the campaign's stays.
 export function withRegionVariables(campaign, vars, warnings = []) {
 	if (!vars || !Object.keys(vars).length) return campaign;
 	const variables = { ...campaign.variables };
@@ -83,12 +84,15 @@ export function withRegionVariables(campaign, vars, warnings = []) {
 		if (campaign.variables[vid]) { warnings.push(`variable ${vid}: the campaign has one of that name, the region's is ignored`); continue; }
 		variables[vid] = normalizeVariable(vid, { ...v, scope: 'shared' }, warnings);
 	}
-	return { ...campaign, variables };
+	const c = { ...campaign, variables };
+	for (const [vid, v] of Object.entries(variables)) if (v.expired && !campaign.variables[vid]) warnings.push(...checkExpired(v, c, `timer ${vid}`, false));
+	return c;
 }
 
 // Validation past the variable dictionary: references between the tables.
 function checkCampaign(c) {
 	const out = [];
+	for (const [id, v] of Object.entries(c.variables)) if (v.expired) out.push(...checkExpired(v, c, `timer ${id}`, true));
 	for (const [id, m] of Object.entries(c.materials)) {
 		if (m.type && !c.damageTypes.includes(m.type)) out.push(`material ${id}: damage type ${m.type} isn't declared`);
 	}

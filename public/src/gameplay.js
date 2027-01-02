@@ -2,10 +2,11 @@
 // declared variables and timers on one campaign clock, conditions that read
 // them, and handlers — flat lists of actions — run for occurrences the
 // simulation reports (a side crossed, an object hit, destroyed, collected, a
-// terminal option selected). Variables hold data; changing one never
-// dispatches an event. Shared state drives the environment declaratively:
-// writes bump a revision, and the room reconciles conditional properties
-// (doors held open, alternate materials, hazards) when it changes.
+// terminal option selected, a timer run out). Variables hold data; changing
+// one never dispatches an event: a timer's comes from the clock alone.
+// Shared state drives the environment declaratively: writes bump a revision,
+// and the room reconciles conditional properties (doors held open, alternate
+// materials, hazards) when it changes.
 //
 // Pure JS, no DOM and no three.js: the room owns one of these, so it runs
 // the same offline and on the game server.
@@ -26,25 +27,28 @@ export class Gameplay {
 	constructor(campaign) {
 		this.campaign = campaign;
 		this.clock = 0;
+		this.regionVars = new Set(); // the ids that are the region's own (the room says), and
+		this.regionClock = 0; // the clock when its timers were last looked at (advance)
 		this.shared = new Map();
 		this.personal = new Map(); // player id -> Map(var -> value)
 		this.sharedRev = 1; // bumped on actual changes to shared variables
-		this._timersActive = new Map(); // shared timer id -> was it active (expiry scan)
 		this.hooks = NO_HOOKS;
 		this.pendingEnding = null; // { ending, player }: first valid EndGame, committed at tick end
 		this.trace = null; // (entry) for the event console; entries also go to log when set
 		this.log = text => console.warn(`gameplay: ${text}`);
 		for (const [id, v] of Object.entries(campaign.variables)) {
-			if (v.scope === 'shared') this.shared.set(id, v.initial);
-			if (v.scope === 'shared' && v.type === 'timer') this._timersActive.set(id, timerActive(v.initial, 0));
+			if (v.scope === 'shared') this.shared.set(id, this.first(v));
 		}
 	}
+
+	// What a variable starts as: a timer's initial value is how long it runs, from now.
+	first(d) { return d.type === 'timer' && d.initial > 0 ? this.clock + d.initial : d.initial; }
 
 	// A player seen for the first time: their personal variables, once.
 	join(player) {
 		if (this.personal.has(player)) return;
 		const vars = new Map();
-		for (const [id, v] of Object.entries(this.campaign.variables)) if (v.scope === 'personal') vars.set(id, v.initial);
+		for (const [id, v] of Object.entries(this.campaign.variables)) if (v.scope === 'personal') vars.set(id, this.first(v));
 		this.personal.set(player, vars);
 	}
 
@@ -66,7 +70,6 @@ export class Gameplay {
 			if (this.shared.get(id) !== value) {
 				this.shared.set(id, value);
 				this.sharedRev++;
-				if (d.type === 'timer') this._timersActive.set(id, timerActive(value, this.clock));
 			}
 		} else {
 			if (player === null || player === undefined) return this.log(`${id} is personal: no player to write it for`);
@@ -95,7 +98,8 @@ export class Gameplay {
 		this._write(id, player, clampVar(d, (was ?? 0) + by));
 	}
 
-	// SetTimer replaces the remaining duration; zero deactivates at once.
+	// SetTimer replaces the remaining duration; zero cancels it: it's inactive
+	// at once, and hasn't run out (advance), so its handlers don't run.
 	setTimer(id, seconds, player = null) {
 		const d = this.def(id);
 		if (!d || d.type !== 'timer') return this.log(`${id} isn't a timer`);
@@ -103,15 +107,30 @@ export class Gameplay {
 		this._write(id, player, seconds > 0 ? this.clock + seconds : 0);
 	}
 
-	// ---- the clock. Each tick: advance, and catch shared timers expiring
-	// (an active-to-inactive transition counts as a shared change, so the
-	// environment reconciles even in ticks without writes).
-	advance(dt) {
-		this.clock += dt;
-		for (const [id, was] of this._timersActive) {
-			const active = timerActive(this.shared.get(id), this.clock);
-			if (was && !active) this.sharedRev++;
-			if (was !== active) this._timersActive.set(id, active);
+	// ---- the clock. Each tick: advance, and catch the timers it has passed
+	// since the last one: each once. A region's own were last looked at when
+	// it was last played (regionClock), so one that ran out while the player was
+	// elsewhere is caught on their return. By its value a timer is: running (past
+	// the clock), run out with its handlers still to run (past regionClock), or
+	// over. They go in the order they ran out (at the same moment, in the order
+	// declared), each looked at again first: one before it may have cancelled it
+	// or started it again. `expired` (id, its definition, whose it is: null for a
+	// shared one) is told of those with handlers. One that ran out counts as a
+	// shared change, so the environment reconciles even in ticks without writes.
+	advance(dt, expired = null) {
+		const was = this.clock, now = this.clock += dt, vars = this.campaign.variables, due = [];
+		for (const id in vars) {
+			const d = vars[id], since = this.regionVars.has(id) ? this.regionClock : was;
+			if (d.type !== 'timer') continue;
+			const look = (at, player) => { if (at > since && at <= now) due.push({ id, d, player, at }); };
+			if (d.scope === 'shared') look(this.shared.get(id), null);
+			else for (const [player, own] of this.personal) look(own.get(id), player);
+		}
+		this.regionClock = now;
+		for (const { id, d, player, at } of due.sort((a, b) => a.at - b.at)) {
+			if (this.get(id, player) !== at) continue;
+			if (player === null) this.sharedRev++;
+			if (d.expired) expired?.(id, d, player);
 		}
 	}
 
@@ -159,7 +178,7 @@ export class Gameplay {
 	// snapshot: { event, region, segment, side, category ('ship', 'robot',
 	// 'object', 'powerup', 'projectile', 'reactor'), objectType (a campaign object's
 	// type, a robot's or powerup's id), instance, player, weapon (its id), damage,
-	// ship (the responsible player's live ship, for conditions and inventory) }.
+	// timer (its id), ship (the responsible player's live ship, for conditions and inventory) }.
 	run(handlers, occ) {
 		if (!handlers?.length) return;
 		const t = this.trace && { event: occ.event, occ: { ...occ, ship: undefined }, handlers: [] };
@@ -189,7 +208,7 @@ export class Gameplay {
 			case 'set': this.set(a.var, a.value, player); return { on: true, note: now() };
 			case 'inc': this.adjust(a.var, Math.abs(a.by ?? 1), player); return { on: true, note: now() };
 			case 'dec': this.adjust(a.var, -Math.abs(a.by ?? 1), player); return { on: true, note: now() };
-			case 'timer': this.setTimer(a.var, a.seconds, player); return { on: true, note: `${a.var} for ${a.seconds} s` };
+			case 'timer': this.setTimer(a.var, a.seconds, player); return { on: true, note: a.seconds > 0 ? `${a.var} for ${a.seconds} s` : `${a.var} cancelled` };
 			case 'give': case 'take': {
 				if (needs()) return skip('no responsible player');
 				// All or none; a grant that doesn't fit still continues execution.
@@ -226,7 +245,7 @@ export class Gameplay {
 	// ---- saving (the campaign's share of a solo session save)
 	save() {
 		return {
-			clock: this.clock,
+			clock: this.clock, regionClock: this.regionClock,
 			shared: [...this.shared],
 			personal: [...this.personal].map(([p, vars]) => [p, [...vars]]),
 			ending: this.pendingEnding,
@@ -234,10 +253,10 @@ export class Gameplay {
 	}
 	restore(s) {
 		this.clock = s.clock;
+		this.regionClock = s.regionClock ?? s.clock;
 		this.shared = new Map(s.shared);
 		this.personal = new Map(s.personal.map(([p, vars]) => [p, new Map(vars)]));
 		this.pendingEnding = s.ending ?? null;
-		for (const id of this._timersActive.keys()) this._timersActive.set(id, timerActive(this.shared.get(id), this.clock));
 		this.sharedRev++; // whoever watches must reevaluate
 	}
 }
@@ -290,15 +309,15 @@ export function checkConds(conds, campaign, scope, where) {
 	return out;
 }
 
-// Warnings for a slot's handlers.
-export function checkHandlers(handlers, campaign, where) {
+// Warnings for a slot's handlers (`scope`: of their conditions).
+export function checkHandlers(handlers, campaign, where, scope = 'interaction') {
 	const out = [];
 	if (handlers === undefined) return out;
 	if (!Array.isArray(handlers) || handlers.some(h => !Array.isArray(h))) return [`${where}: not a list of handlers (each an action list)`];
 	handlers.forEach((actions, i) => actions.forEach((a, j) => {
 		const at = `${where}[${i}].${j}`;
 		switch (a.do) {
-			case 'require': out.push(...checkConds(a.if, campaign, 'interaction', at)); break;
+			case 'require': out.push(...checkConds(a.if, campaign, scope, at)); break;
 			case 'set': case 'inc': case 'dec': case 'timer': {
 				const d = campaign.variables[a.var];
 				if (!d) { out.push(`${at}: no variable ${a.var}`); break; }
@@ -334,5 +353,21 @@ export function checkHandlers(handlers, campaign, where) {
 			default: out.push(`${at}: no action ${a.do}`);
 		}
 	}));
+	return out;
+}
+
+// Actions that need a responsible player, and those that name a level's own things.
+export const FOR_PLAYER = ['give', 'take', 'energy', 'shields', 'message', 'mark', 'end'], IN_LEVEL = ['mark', 'create', 'release', 'remove'];
+
+// Warnings for timer `d`'s `expired` handlers. A shared timer is no player's,
+// nothing happened to any object ('it'), and a campaign's own (`anywhere`)
+// runs out whatever level the player is in.
+export function checkExpired(d, campaign, where, anywhere) {
+	const shared = d.scope === 'shared', out = checkHandlers(d.expired, campaign, where, shared ? 'shared' : 'interaction');
+	for (const a of Array.isArray(d.expired) ? d.expired.flat() : []) {
+		if (shared && (FOR_PLAYER.includes(a.do) || campaign.variables[a.var]?.scope === 'personal')) out.push(`${where}: ${a.do}${a.var ? ` ${a.var}` : ''} needs a player, and a shared timer is nobody's`);
+		if (anywhere && IN_LEVEL.includes(a.do)) out.push(`${where}: ${a.do} is for a level's own things, and this timer can run out in any level`);
+		else if (a.object === 'it') out.push(`${where}: ${a.do}: a timer running out happens to no object`);
+	}
 	return out;
 }

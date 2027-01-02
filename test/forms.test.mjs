@@ -58,6 +58,18 @@ put(d, `entities|${thing}|on|hit|0|0`, { do: 'mark', object: 9999 });
 assert.ok(check(level, compileLevel(level), campaign).some(p => /no entity 9999/.test(p.text)));
 d.cancel();
 
+// ---- a timer's handlers: offered only what they can do (gameplay.js checkExpired).
+{
+	const level = { ...newLevel('Timers'), variables: { own: { type: 'timer' } } }, ids = ['all', 'each'];
+	const doc = { format: 'undermine-campaign', variables: { all: { scope: 'shared', type: 'timer' }, each: { scope: 'personal', type: 'timer' }, n: { scope: 'personal', type: 'number' } } };
+	const campaign = withRegionVariables(openCampaign(doc, 'timers'), level.variables);
+	const f = new Forms({ level, doc, campaign, gd, regions: [], weapons: [], texture: '', open: new Set(['variables', 'variables|own', 'c:variables', ...ids.map(id => `c:variables|${id}`)]), find: '', here: 0 });
+	const does = (html, at) => { const s = html.split(`data-at="${at}|expired|0|0"`)[1].split('</select>')[0]; return ['set', 'start timer', 'remove object', 'give item', 'add to', 'end the game'].filter(x => s.includes(`>${x}</option>`)).join(); };
+	assert.equal(does(f.region(), 'variables|own'), 'set,start timer,remove object,add to');
+	assert.equal(does(f.tables(), 'c:variables|all'), 'set,start timer,add to');
+	assert.equal(does(f.tables(), 'c:variables|each'), 'set,start timer,give item,add to,end the game');
+}
+
 // ---- every form of every level of ours.
 let forms = 0;
 const lost = html => { const m = /[^>]*\(not found\)/.exec(html); assert.ok(!m, `lost: ${m?.[0]}`); return html; };

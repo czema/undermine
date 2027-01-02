@@ -46,7 +46,9 @@ There is one campaign simulation clock. In-game maps, messages and terminals lea
 
 Each entry declares a stable ID, display name, description, scope, type and initial value. Types are Boolean, number, enumerated string and timer. Enumerated strings require a declared set. Numeric bounds are optional and inclusive. Clamp every numeric write to declared bounds, including increments and decrements. Validate initial values. Use ordinary variables for reputation and historical accomplishments. Reputation qualifies players for privileges without being spent.
 
-A timer stores an expiration relative to campaign time. Initialize from a duration, normally zero. A timer is active exactly while its expiration exceeds the current clock. SetTimer replaces the remaining duration. Zero immediately deactivates it. Reject negative durations. Both scopes are supported. Conditions test only active or inactive. No expiration callbacks.
+A timer stores an expiration relative to campaign time. Initialize from a duration, normally zero. A timer is active exactly while its expiration exceeds the current clock. SetTimer replaces the remaining duration. Zero immediately deactivates it. Reject negative durations. Both scopes are supported. Conditions test only active or inactive.
+
+A timer's definition can carry OnExpired handlers, run when the clock passes its expiration. This is a world event, as a side crossing is, unconnected to whatever started the timer. SetTimer with zero cancels: the timer is inactive at once and OnExpired does not fire, even if the timer had run out with its handlers still to run. An action so never causes an event. To make a timer run out now, set it to a small duration such as 0.1.
 
 ### Conditions and evaluation
 
@@ -78,6 +80,7 @@ Expose compatible event slots on authored instances. Each populated slot holds a
 - **Placed object** — OnContact on initial contact, OnHit on weapon impact, OnDestroyed after ordinary gameplay destruction and OnCollected after successful physical pickup. Offer only meaningful slots. Terminals respond to player bumps and never to shots. A shootable switch can respond without taking lethal damage.
 - **Segment side** — SideCrossed on the outgoing side of the segment being exited. A wall object is unnecessary. The facing side handles the reverse direction independently. A crossing fires once per actual transition. No SegmentEntered or SegmentExited slots.
 - **Terminal message option** — OnSelected when that option is selected. Reading, ignoring and closing have no designer event.
+- **Timer** — OnExpired when it runs out, on the variable's definition. Cancelled or started again first, it does not fire. A personal timer's responsible player is its owner; a shared timer has none.
 
 Do not expose player lifecycle events. Type definitions supply intrinsic behavior. Only individual authored placements carry object handlers. Spawned and ejected objects inherit intrinsic behavior with no authored bindings.
 
@@ -91,7 +94,7 @@ Capture immutable occurrence data before running handlers. Include the triggerin
 2. Evaluate each action against current live state and the immutable occurrence. Earlier changes are visible to later actions and handlers.
 3. A failed Require ends only its handler. Keep earlier changes. Continue with the next handler.
 4. Skip a player-dependent action without valid context and log a diagnostic. Never choose a substitute player or broadcast the effect. Unavailable live object targets produce a diagnostic and no operation.
-5. Actions cannot dispatch events, directly or indirectly. No event invocation, variable-change handlers, loops, branches or delayed event queues. Later simulation occurrences remain valid. For example, adding inventory never fires OnCollected. A newly created pickup can be collected on a subsequent physics update.
+5. Actions cannot dispatch events, directly or indirectly. No event invocation, variable-change handlers, loops, branches or delayed event queues. Later simulation occurrences remain valid, a timer running out among them. For example, adding inventory never fires OnCollected. A newly created pickup can be collected on a subsequent physics update.
 
 Direct physical targets must belong to the triggering region. A shared variable can affect other regions through declarative properties. Never load another region solely to run an action.
 
@@ -316,7 +319,7 @@ Use these cases as implementation checks. They are expected outcomes, not report
 1. **Directional crossing.** Fly A to B and back. Only the exited side fires each way. A projectile is ignored by default. Enable non-player crossings and verify the same projectile type now qualifies.
 2. **Flat execution.** Write a variable, fail Require, then read that write in a later handler. The write persists. No variable event occurs. Removing a delivered object never fires OnDestroyed.
 3. **Shared gate.** A qualified player opens a restricted door by projectile. Another player passes through. An unauthorized shot at the closed door fails. An emergency hold overrides ordinary access. Release it with a ship obstructing closure.
-4. **Expiration.** Start a 30-second timer, restart at second 20 and verify release at second 50. Repeat with the region unloaded. SetTimer with zero releases immediately on reconciliation. Restoring a solo save preserves remaining duration.
+4. **Expiration.** Start a 30-second timer, restart at second 20 and verify release at second 50. Repeat with the region unloaded. SetTimer with zero releases immediately on reconciliation and does not fire OnExpired. Running out fires it once, with the owner as responsible player for a personal timer and no player for a shared one. A region's timer that ran out while the region was unloaded fires once on return, and not again after another save, restore or reload. Of two that run out in one tick, the earlier can cancel the later. Restoring a solo save preserves remaining duration.
 5. **Persistence.** Leave a damaged robot, a destroyed robot, a dropped weapon and a blasted tunnel. Unload and reload. Preserve all four outcomes. With another player present the region instead continues running.
 6. **Independent knowledge.** One player blasts a wall outside the other's view. Verify stale geometry until observation. Decline transport and verify the destination location appears without geometry or an inferred return link.
 7. **Pickup boundaries.** At 18 of 20 missiles reject a four-pack intact. At 16 accept it. Reject a 30-second cloak with 16 seconds remaining and accept it at 15. Drop a shield upgrade and clamp excess without creating pickups.
@@ -342,7 +345,11 @@ What applies when the author writes nothing, consolidated from the sections abov
 
 - Scope defaults to shared for variables declared by a region; a campaign declaration states its scope. Region declarations of a campaign variable ID warn and are ignored.
 - Initial values: Boolean false, number 0, timer 0 (inactive), unless declared. Numeric writes clamp to declared inclusive bounds.
-- A timer stores its absolute expiration on the campaign clock and is active exactly while that exceeds the clock. SetTimer 0 deactivates immediately. A region's timer keeps expiring while the region is unloaded.
+- A timer stores its absolute expiration on the campaign clock and is active exactly while that exceeds the clock. SetTimer 0 deactivates immediately. A region's timer keeps expiring while the region is unloaded. A timer's initial value is a duration: it runs from the campaign's start, or for a region's timer from the first time the region is entered.
+- OnExpired runs at the start of the tick in which the clock passes the expiration, exactly once for each time the timer runs out, and never for SetTimer 0. Saving, restoring, reloading a region and later ticks do not run it again. Its handler may start the same timer again, which makes it repeat.
+- Timers that run out in the same tick run in the order they ran out, and at the same moment in the order they are declared (the campaign's before the region's, and a personal timer's players in the order they joined). Each is checked again before its turn: one that a handler before it cancelled or started again does not run.
+- A shared timer's handlers have no responsible player: actions that need one (items, energy, shields, ship messages, map marks, endings, personal variables) are skipped, and the editor neither offers them nor lets them pass unflagged. A personal timer's act for its owner.
+- A region's timer is active, inactive, or run out with its handlers still to run. Two stored times tell which: the timer's expiration, and the campaign clock when the region's timers were last checked. One that runs out while the player is elsewhere runs its handlers in the first tick after their return, once, however long ago that was; a timer its handler starts then runs from the return. A campaign's timer runs them on time in any region, so it cannot name a region's objects or segments.
 - ModifyShields floors at 1 (zero means dead and is reserved for weapons). ModifyEnergy floors at 0.
 - Zero energy is a state of its own: energy no longer trickles back (below 25 it otherwise does, slowly) until a pickup, an action or an energizing segment restores some. Only the mission can put a ship there, through ModifyEnergy or a draining segment. Weapons, flares and the afterburner never take the last unit. A segment draining energy suppresses the trickle while occupied.
 
